@@ -1092,16 +1092,28 @@ class QAStudio:
         visible before a provider connection exists.
         """
         org_id = self._tenant_project_scope_org_id()
-        if not org_id or getattr(self, "_tenant_project_scope_loading", False):
+        if not org_id:
+            return
+        # A load still "in flight" after 45 s is stuck (the request itself
+        # times out at 20 s): allow a fresh attempt instead of spinning forever.
+        if getattr(self, "_tenant_project_scope_loading", False) and (
+                time.time() - float(getattr(self, "_tenant_project_scope_started", 0) or 0) < 45):
             return
         if (getattr(self, "_tenant_project_scope_org", "") == org_id
                 and getattr(self, "_tenant_project_scope_loaded", False)):
             return
         self._tenant_project_scope_loading = True
+        self._tenant_project_scope_started = time.time()
         self._tenant_project_scope_org = org_id
 
         def work():
-            ok, result = auth.get_tenant_overview(org_id)
+            # An exception here used to leave _loading=True forever, and the
+            # guard above then refused every retry — the endless spinner seen
+            # on mobile. Any failure now ends as the normal error state.
+            try:
+                ok, result = auth.get_tenant_overview(org_id)
+            except Exception as ex:
+                ok, result = False, str(ex)
             self._tenant_project_scope_loading = False
             self._tenant_project_scope_loaded = True
             if ok and isinstance(result, dict):
@@ -1129,7 +1141,7 @@ class QAStudio:
         projects = getattr(self, "_tenant_project_scope_projects", []) or []
         teams = getattr(self, "_tenant_project_scope_teams", []) or []
         is_admin = auth.can_manage_users(getattr(self, "user", None))
-        if loading:
+        if loading and not projects and not teams:
             content = ft.Row([
                 ft.ProgressRing(width=15, height=15, stroke_width=2, color=T.VIOLET),
                 ft.Text(strings.t("tenant_setup_projects_loading"), size=11.5, color=T.INK_3),
@@ -1298,6 +1310,31 @@ class QAStudio:
         except Exception:
             threading.Thread(target=_work, daemon=True).start()
 
+    def _apply_session_defaults(self):
+        """Start a session from Settings' saved defaults: output language,
+        generator (Titles/Steps) and test style (Manual/Automation).
+
+        Setup's picks are per-run overrides (persist=False) and must not
+        survive a sign-out → sign-in. Before, a value Settings had never
+        explicitly saved (creds without "tool"/"case_style") was simply left
+        as whatever Setup last picked, and case_style was never reset at all
+        — reported live on mobile: "I pick something else in Setup, log out
+        and back in, Setup keeps it instead of my Settings default". Missing
+        values now fall back to PREF_DEFAULTS, exactly what Settings shows."""
+        D = self.PREF_DEFAULTS
+        c = getattr(self, "creds", None) or {}
+        _l = str(c.get("lang") or "").strip().lower()
+        self.lang = _l if _l in E.LANGUAGES else D["lang"]
+        self.run_lang = self.lang
+        _t = c.get("tool")
+        self.tool = _t if _t in ("titles", "steps") else D["tool"]
+        _cs = c.get("case_style")
+        self.case_style = _cs if _cs in ("manual", "automation") else D["case_style"]
+        try:
+            E.set_output_lang(self.run_lang)
+        except Exception:
+            pass
+
     def _on_secure_creds_ready(self):
         """Mobile only: fired by secure_store_mobile once its async OS-
         keychain read lands — the first launch, and again after every
@@ -1323,6 +1360,13 @@ class QAStudio:
         _sp = self.creds.get("provider")
         self._provider_choice = (_sp if _sp in E.AI_CONFIG
                                  else (E.active_providers()[:1] or ["anthropic"])[0])
+        # The keychain read lands AFTER _switch_user_creds() ran on an empty
+        # pre-bootstrap dict, so re-apply Settings' defaults now that the real
+        # saved values exist (else Setup kept the previous session's picks).
+        try:
+            self._apply_session_defaults()
+        except Exception:
+            pass
         # See secure_store_mobile.py's _bootstrap()/consume_bio_revert():
         # a biometric-gated read that just failed auto-turns the Settings
         # toggle back off rather than leaving it silently, permanently
@@ -1552,10 +1596,7 @@ class QAStudio:
         except Exception:
             pass
         try:
-            if self.creds.get("lang"):
-                _saved = str(self.creds.get("lang")).strip().lower()
-                self.lang = _saved if _saved in E.LANGUAGES else "ar"
-            self.run_lang = self.lang   # a fresh session resets the run override
+            self._apply_session_defaults()   # Setup's per-run picks → Settings defaults
             _uil = str(self.creds.get("ui_lang") or "").strip().lower()
             self.ui_lang = _uil if _uil in E.LANGUAGES else "en"
             strings.set_ui_lang(self.ui_lang)
@@ -1563,9 +1604,6 @@ class QAStudio:
                 self.page.rtl = strings.ui_is_rtl()
             except Exception:
                 pass
-            _t = self.creds.get("tool")
-            if _t in ("titles", "steps"):
-                self.tool = _t
         except Exception:
             pass
         try:
@@ -3443,6 +3481,15 @@ class QAStudio:
                 self._save_git_creds()
             except Exception:
                 pass
+        # Setup's "Organization project scope" card (projects + teams) used to
+        # be fetched once per app session, so a project added in Organizations
+        # or a membership changed in Users never showed on Setup until a
+        # restart (reported live: added "Smart Services", assigned self in
+        # Users, Setup still said "No project access yet"). Refetch on every
+        # fresh entry into Setup; the card keeps showing the previous list
+        # while the new one loads (no spinner flash).
+        if screen == "setup" and self.active != "setup":
+            self._tenant_project_scope_loaded = False
         # AI Usage previously only fetched once per app launch (screen() only
         # calls _load() when _usage_report is still None) — so re-opening the
         # nav item after usage had already been generated once just showed

@@ -50,7 +50,9 @@ def _init(app):
                  ("_tenant_project_source", "manual"),
                  ("_tenant_provider_catalogs", {}),
                  ("_tenant_provider_loading", ""),
-                 ("_tenant_provider_error", "")):
+                 ("_tenant_provider_error", ""),
+                 ("_orgs_expanded", set()), ("_orgs_people", None),
+                 ("_orgs_people_loading", False), ("_orgs_people_at", 0.0)):
         if not hasattr(app, k):
             setattr(app, k, v)
 
@@ -147,6 +149,42 @@ def _load(app, force=False):
             except Exception:
                 app.ui_safe(lambda: app.render(preserve_rail=True))
     threading.Thread(target=_work, daemon=True).start()
+
+
+def _load_people(app, force=False):
+    """Users per organization for the expandable organization rows.
+
+    Kept separate from the Users screen's own cache (_users_list): that screen
+    also fetches tenant overviews when IT loads, and pre-filling its list from
+    here would make it skip that step."""
+    _init(app)
+    if app._orgs_people_loading:
+        return
+    import time as _time
+    if app._orgs_people is not None and not force:
+        return
+    if force and app._orgs_people is not None and _time.time() - float(app._orgs_people_at or 0) < 20:
+        return
+    app._orgs_people_loading = True
+
+    def _work():
+        try:
+            ok, res = auth.admin_list_users()
+        except Exception as ex:
+            ok, res = False, str(ex)
+        app._orgs_people_loading = False
+        app._orgs_people = res if (ok and isinstance(res, list)) else []
+        app._orgs_people_at = _time.time()
+        _refresh_orgs_part(app, "directory")
+    threading.Thread(target=_work, daemon=True).start()
+
+
+def _role_label(role):
+    role = str(role or "Viewer")
+    if role in auth.SUPER_ROLES:
+        role = "SuperAdmin"          # legacy "Admin" is shown as Super Admin
+    key = "role_" + role.lower()
+    return strings.t(key) if key in strings._STRINGS.get("en", {}) else role
 
 
 def _audit_since(period):
@@ -308,6 +346,7 @@ def screen(app):
 
     _load(app)
     _load_sender_audit(app)
+    _load_people(app, force=True)
     busy = bool(app._orgs_busy)
     editing = app._orgs_edit_id
     form_open = bool(app._orgs_form_open)
@@ -533,9 +572,30 @@ def screen(app):
             ft.Text(contact, size=11, color=T.INK_3, weight=ft.FontWeight.W_500,
                     no_wrap=False, expand=True),
         ], spacing=3, expand=True))
-        actions = []
+        expanded = oid in (app._orgs_expanded or set())
+        people_all = app._orgs_people
+        org_people = [u for u in (people_all or []) if str(u.get("org_id") or "") == str(oid)]
+
+        def _toggle(e=None, x=oid):
+            opened = set(app._orgs_expanded or set())
+            opened.symmetric_difference_update({x})
+            app._orgs_expanded = opened
+            _refresh_directory()
+
+        count_txt = (strings.t("orgs_people_count", count=len(org_people))
+                     if people_all is not None else "")
+        chevron = ft.Container(
+            ft.Row([
+                *([ft.Text(count_txt, size=10.5, weight=ft.FontWeight.BOLD, color=T.INK_3)]
+                  if count_txt else []),
+                ft.Icon(ft.Icons.EXPAND_LESS if expanded else ft.Icons.EXPAND_MORE,
+                        size=20, color=T.INK_3),
+            ], spacing=4, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            on_click=_toggle, ink=True, border_radius=8, padding=6,
+            tooltip=strings.t("orgs_people_toggle"))
+        actions = [chevron]
         if _is_super:
-            actions = [
+            actions += [
                 ft.Container(
                     ft.Icon(ft.Icons.EDIT_OUTLINED, size=18, color=T.INK_3),
                     on_click=(None if row_busy else (lambda e, x=oid: _open_form(x))),
@@ -553,6 +613,38 @@ def screen(app):
         ], spacing=6) if (_mobile and actions) else ft.Row(
             [avatar, identity, *actions], spacing=12,
             vertical_alignment=ft.CrossAxisAlignment.CENTER))
+        if expanded:
+            if people_all is None:
+                people_rows = [ft.Row([
+                    ft.ProgressRing(width=14, height=14, stroke_width=2, color=T.VIOLET),
+                    ft.Text(strings.t("orgs_people_loading"), size=11.5, color=T.INK_3)], spacing=8)]
+            elif not org_people:
+                people_rows = [ft.Text(strings.t("orgs_people_empty"), size=11.5, color=T.INK_3)]
+            else:
+                people_rows = []
+                for u in sorted(org_people, key=lambda r: (str(r.get("name") or r.get("email") or "").lower())):
+                    nm = str(u.get("name") or "").strip()
+                    em = str(u.get("email") or "").strip()
+                    people_rows.append(ft.Row([
+                        ft.Icon(ft.Icons.PERSON_OUTLINE, size=16, color=T.VIOLET_INK),
+                        ft.Column([
+                            ft.Text(nm or em or "—", size=12, weight=ft.FontWeight.W_700, color=T.INK,
+                                    no_wrap=False),
+                            *([ft.Text(em, size=10.5, color=T.INK_3, no_wrap=False)] if (nm and em) else []),
+                        ], spacing=1, expand=True),
+                        ft.Container(
+                            ft.Text(_role_label(u.get("role")), size=9.5, weight=ft.FontWeight.BOLD,
+                                    color=T.VIOLET_INK, no_wrap=True),
+                            padding=ft.Padding.symmetric(vertical=2, horizontal=8),
+                            bgcolor=T.VIOLET_SOFT, border_radius=999),
+                    ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            row_content = ft.Column([
+                row_content,
+                ft.Container(ft.Column(people_rows, spacing=8),
+                             padding=ft.Padding.only(top=10, left=46),
+                             border=ft.Border.only(top=ft.BorderSide(1, T.BORDER)),
+                             margin=ft.Margin.only(top=10)),
+            ], spacing=0)
         return ft.Container(
             row_content,
             padding=ft.Padding.symmetric(vertical=12, horizontal=14),
@@ -975,9 +1067,10 @@ def screen(app):
                 # The Users page caches tenant overviews for membership
                 # checkboxes. A newly added project must invalidate that cache
                 # so it is immediately assignable when the admin opens Users.
-                if action in ("upsert_project", "upsert_team"):
+                if action in ("upsert_project", "upsert_team", "delete_team"):
                     app._users_tenant_overviews = {}
                     app._users_list_uid = None
+                    app._tenant_project_scope_loaded = False   # Setup's teams card
                 if callable(on_success):
                     app.ui_safe(on_success)
                 _load_tenant_overview(app, selected_org, force=True)
@@ -1177,6 +1270,68 @@ def screen(app):
         team_name.value = ""
         _refresh_team_editor()
 
+    def _delete_team(team, data):
+        """Delete a team. When people are assigned, the same dialog lets the
+        admin move them to another team of this organization (or remove them
+        from teams) — the server moves them first, then deletes the team."""
+        from main import danger_btn
+        team_id = str(team.get("id") or "")
+        team_label = str(team.get("name") or team_id)
+        member_ids = [str(m.get("user_id") or "") for m in (data.get("team_memberships") or [])
+                      if isinstance(m, dict) and str(m.get("team_id") or "") == team_id]
+        others = [t for t in (data.get("teams") or [])
+                  if isinstance(t, dict) and str(t.get("id") or "") != team_id]
+
+        def _go(reassign_to=""):
+            _tenant_save("delete_team", team_id=team_id, reassign_to=reassign_to or "",
+                         on_success=_clear_team_edit)
+
+        if not member_ids:
+            app._confirm(strings.t("tenant_delete_team_title"),
+                         strings.t("tenant_delete_team_body", name=team_label),
+                         lambda: _go(""), yes_label=strings.t("tenant_delete_team_yes"), danger=True,
+                         icon=ft.Icons.DELETE_OUTLINE)
+            return
+        people = {str(u.get("id") or ""): (str(u.get("name") or "").strip() or str(u.get("email") or ""))
+                  for u in (app._orgs_people or []) if isinstance(u, dict)}
+        names = [people.get(uid) or uid[:8] for uid in member_ids]
+        target = ft.Dropdown(
+            value=(str(others[0].get("id")) if others else "__none__"), dense=True, filled=True,
+            bgcolor=T.CARD, border_color=T.BORDER, focused_border_color=T.VIOLET, text_size=12.5,
+            options=[*[ft.DropdownOption(key=str(t.get("id")), text=str(t.get("name") or t.get("id")))
+                       for t in others],
+                     ft.DropdownOption(key="__none__", text=strings.t("tenant_delete_team_none"))])
+
+        def _confirm_delete(e=None):
+            choice = str(target.value or "__none__")
+            app._close_dialog()
+            _go("" if choice == "__none__" else choice)
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Row([ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=20, color=T.AMBER),
+                          ft.Text(strings.t("tenant_delete_team_title"), size=16,
+                                  weight=ft.FontWeight.W_800, color=T.INK)], spacing=9),
+            content=ft.Container(width=420, content=ft.Column([
+                ft.Text(strings.t("tenant_delete_team_body", name=team_label), size=13, color=T.INK_2,
+                        weight=ft.FontWeight.W_500, no_wrap=False),
+                ft.Container(height=8),
+                ft.Text(strings.t("tenant_delete_team_members", count=len(member_ids),
+                                  names=", ".join(names)),
+                        size=12, color=T.AMBER, weight=ft.FontWeight.W_600, no_wrap=False),
+                ft.Container(height=12),
+                field_label(strings.t("tenant_delete_team_move")),
+                ft.Container(target, padding=ft.Padding.only(top=4)),
+            ], spacing=0, tight=True)),
+            actions=[
+                ghost_btn(strings.t("dlg_cancel"), on_click=lambda e: app._close_dialog()),
+                danger_btn(strings.t("tenant_delete_team_yes"), icon=ft.Icons.DELETE_OUTLINE,
+                           on_click=_confirm_delete),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+            shape=ft.RoundedRectangleBorder(radius=T.R_LG))
+        app._show_dialog(dlg)
+
     def _start_team_edit(team):
         # The stable row id keeps every existing membership attached while the
         # human-readable team name is changed.
@@ -1261,12 +1416,20 @@ def screen(app):
             team_counts[membership.get("team_id")] = team_counts.get(membership.get("team_id"), 0) + 1
         for team in data.get("teams", []) if isinstance(data.get("teams"), list) else []:
             label = f"{team.get('name')}  ·  {team_counts.get(team.get('id'), 0)} assigned"
+            del_btn = ft.Container(
+                ft.Icon(ft.Icons.DELETE_OUTLINE, size=18, color=T.RED),
+                on_click=lambda e, t=dict(team), d=data: _delete_team(t, d),
+                ink=True, border_radius=8, padding=8,
+                tooltip=strings.t("tenant_tip_delete_team"))
             if _mobile:
                 teams_out.append(ft.Column([
                     ft.Text(label, size=11.5, color=T.INK_3, no_wrap=False),
-                    ghost_btn(strings.t("tenant_edit_team"), icon=ft.Icons.EDIT_OUTLINED,
-                              on_click=lambda e, t=dict(team): _start_team_edit(t),
-                              tooltip=strings.t("tenant_tip_edit_team")),
+                    ft.Row([
+                        ghost_btn(strings.t("tenant_edit_team"), icon=ft.Icons.EDIT_OUTLINED,
+                                  on_click=lambda e, t=dict(team): _start_team_edit(t),
+                                  tooltip=strings.t("tenant_tip_edit_team")),
+                        del_btn,
+                    ], spacing=6),
                 ], spacing=5))
             else:
                 teams_out.append(ft.Row([
@@ -1274,6 +1437,7 @@ def screen(app):
                     ghost_btn(strings.t("tenant_edit_team"), icon=ft.Icons.EDIT_OUTLINED,
                               on_click=lambda e, t=dict(team): _start_team_edit(t),
                               tooltip=strings.t("tenant_tip_edit_team")),
+                    del_btn,
                 ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if not teams_out:
             teams_out = [ft.Text(strings.t("tenant_no_teams"), size=11.5, color=T.INK_3)]

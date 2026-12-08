@@ -429,6 +429,39 @@ Deno.serve(async (req: Request) => {
       await admin.from("team_memberships").delete().eq("team_id", teamId); if (members.length) { const { error } = await admin.from("team_memberships").insert(members); if (error) return out({ error: error.message }, 500); }
       await writeAudit(admin, orgId, caller, "team.memberships.updated", "team", teamId, { members: before }, { members }); return out({ ok: true });
     }
+    if (action === "delete_team") {
+      // Delete one team. Its members are optionally moved to another team of
+      // the SAME organization first (reassign_to); the move happens before
+      // anything is deleted, so a failed move leaves the team untouched.
+      const teamId = str(body.team_id, 80), reassignTo = str(body.reassign_to, 80);
+      const team = (await admin.from("organization_teams").select("*").eq("id", teamId).maybeSingle()).data;
+      if (!team || team.org_id !== orgId) return out({ error: "Team not found in this organization." }, 404);
+      const members = (await admin.from("team_memberships").select("user_id,role").eq("team_id", teamId)).data ?? [];
+      let moved = 0;
+      if (reassignTo) {
+        if (reassignTo === teamId) return out({ error: "Choose a different team to move members to." }, 400);
+        const target = (await admin.from("organization_teams").select("id,org_id").eq("id", reassignTo).maybeSingle()).data;
+        if (!target || target.org_id !== orgId) return out({ error: "Target team not found in this organization." }, 404);
+        if (members.length) {
+          const already = new Set(((await admin.from("team_memberships").select("user_id").eq("team_id", reassignTo)).data ?? [])
+            .map((row: any) => row.user_id));
+          const rows = members.filter((m: any) => !already.has(m.user_id))
+            .map((m: any) => ({ team_id: reassignTo, user_id: m.user_id, role: m.role === "lead" ? "lead" : "member" }));
+          if (rows.length) {
+            const { error } = await admin.from("team_memberships").insert(rows);
+            if (error) return out({ error: error.message }, 500);
+          }
+          moved = rows.length;
+        }
+      }
+      const { error: membershipError } = await admin.from("team_memberships").delete().eq("team_id", teamId);
+      if (membershipError) return out({ error: membershipError.message }, 500);
+      const { error: teamError } = await admin.from("organization_teams").delete().eq("id", teamId).eq("org_id", orgId);
+      if (teamError) return out({ error: teamError.message }, 500);
+      await writeAudit(admin, orgId, caller, "team.deleted", "team", teamId, { team, members }, {},
+        { reassigned_to: reassignTo || null, moved });
+      return out({ ok: true, moved, removed: members.length });
+    }
     if (["suspend", "reactivate", "force_signout", "recovery_email", "recovery_link"].includes(action)) {
       const userId = str(body.user_id, 80), { data: userData } = await admin.auth.admin.getUserById(userId), target = userData?.user as User | undefined;
       if (!target || (!isSuper && (orgOf(target) !== callerOrg || SUPER.has(roleOf(target))))) return out({ error: "That user is outside your administration scope." }, 403);

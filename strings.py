@@ -14303,6 +14303,102 @@ _PERF_REFINE_I18N = {
 for _language, _values in _PERF_REFINE_I18N.items():
     _STRINGS[_language].update(_values)
 
+_TEAM_DELETE_ORG_PEOPLE_I18N = {
+    "en": {
+        "tenant_tip_delete_team": "Delete this team",
+        "tenant_delete_team_title": "Delete team",
+        "tenant_delete_team_body": "Delete the team “{name}”? This can't be undone.",
+        "tenant_delete_team_members": "{count} assigned: {names}",
+        "tenant_delete_team_move": "Move them to",
+        "tenant_delete_team_none": "No team (just remove them)",
+        "tenant_delete_team_yes": "Delete team",
+        "orgs_people_toggle": "Show the users assigned to this organization",
+        "orgs_people_loading": "Loading users…",
+        "orgs_people_empty": "No users are assigned to this organization yet.",
+        "orgs_people_count": "{count} users"
+    },
+    "ar": {
+        "tenant_tip_delete_team": "حذف هذا الفريق",
+        "tenant_delete_team_title": "حذف الفريق",
+        "tenant_delete_team_body": "حذف الفريق “{name}”؟ لا يمكن التراجع عن ذلك.",
+        "tenant_delete_team_members": "{count} مُعيَّن: {names}",
+        "tenant_delete_team_move": "انقلهم إلى",
+        "tenant_delete_team_none": "بدون فريق (إزالتهم فقط)",
+        "tenant_delete_team_yes": "حذف الفريق",
+        "orgs_people_toggle": "عرض المستخدمين المعيَّنين لهذه المؤسسة",
+        "orgs_people_loading": "جارٍ تحميل المستخدمين…",
+        "orgs_people_empty": "لا يوجد مستخدمون معيَّنون لهذه المؤسسة بعد.",
+        "orgs_people_count": "{count} مستخدم"
+    },
+    "fr": {
+        "tenant_tip_delete_team": "Supprimer cette équipe",
+        "tenant_delete_team_title": "Supprimer l'équipe",
+        "tenant_delete_team_body": "Supprimer l'équipe « {name} » ? Cette action est irréversible.",
+        "tenant_delete_team_members": "{count} affecté(s) : {names}",
+        "tenant_delete_team_move": "Les déplacer vers",
+        "tenant_delete_team_none": "Aucune équipe (simplement les retirer)",
+        "tenant_delete_team_yes": "Supprimer l'équipe",
+        "orgs_people_toggle": "Afficher les utilisateurs affectés à cette organisation",
+        "orgs_people_loading": "Chargement des utilisateurs…",
+        "orgs_people_empty": "Aucun utilisateur n'est encore affecté à cette organisation.",
+        "orgs_people_count": "{count} utilisateurs"
+    },
+    "tr": {
+        "tenant_tip_delete_team": "Bu ekibi sil",
+        "tenant_delete_team_title": "Ekibi sil",
+        "tenant_delete_team_body": "“{name}” ekibi silinsin mi? Bu işlem geri alınamaz.",
+        "tenant_delete_team_members": "{count} atanmış: {names}",
+        "tenant_delete_team_move": "Şuraya taşı",
+        "tenant_delete_team_none": "Ekip yok (yalnızca çıkar)",
+        "tenant_delete_team_yes": "Ekibi sil",
+        "orgs_people_toggle": "Bu kuruluşa atanmış kullanıcıları göster",
+        "orgs_people_loading": "Kullanıcılar yükleniyor…",
+        "orgs_people_empty": "Bu kuruluşa henüz atanmış kullanıcı yok.",
+        "orgs_people_count": "{count} kullanıcı"
+    },
+    "es": {
+        "tenant_tip_delete_team": "Eliminar este equipo",
+        "tenant_delete_team_title": "Eliminar equipo",
+        "tenant_delete_team_body": "¿Eliminar el equipo «{name}»? No se puede deshacer.",
+        "tenant_delete_team_members": "{count} asignados: {names}",
+        "tenant_delete_team_move": "Moverlos a",
+        "tenant_delete_team_none": "Sin equipo (solo quitarlos)",
+        "tenant_delete_team_yes": "Eliminar equipo",
+        "orgs_people_toggle": "Mostrar los usuarios asignados a esta organización",
+        "orgs_people_loading": "Cargando usuarios…",
+        "orgs_people_empty": "Aún no hay usuarios asignados a esta organización.",
+        "orgs_people_count": "{count} usuarios"
+    },
+    "de": {
+        "tenant_tip_delete_team": "Dieses Team löschen",
+        "tenant_delete_team_title": "Team löschen",
+        "tenant_delete_team_body": "Team „{name}“ löschen? Das kann nicht rückgängig gemacht werden.",
+        "tenant_delete_team_members": "{count} zugewiesen: {names}",
+        "tenant_delete_team_move": "Verschieben nach",
+        "tenant_delete_team_none": "Kein Team (nur entfernen)",
+        "tenant_delete_team_yes": "Team löschen",
+        "orgs_people_toggle": "Benutzer dieser Organisation anzeigen",
+        "orgs_people_loading": "Benutzer werden geladen…",
+        "orgs_people_empty": "Dieser Organisation sind noch keine Benutzer zugewiesen.",
+        "orgs_people_count": "{count} Benutzer"
+    },
+    "nl": {
+        "tenant_tip_delete_team": "Dit team verwijderen",
+        "tenant_delete_team_title": "Team verwijderen",
+        "tenant_delete_team_body": "Team “{name}” verwijderen? Dit kan niet ongedaan worden gemaakt.",
+        "tenant_delete_team_members": "{count} toegewezen: {names}",
+        "tenant_delete_team_move": "Verplaatsen naar",
+        "tenant_delete_team_none": "Geen team (alleen verwijderen)",
+        "tenant_delete_team_yes": "Team verwijderen",
+        "orgs_people_toggle": "Gebruikers van deze organisatie tonen",
+        "orgs_people_loading": "Gebruikers laden…",
+        "orgs_people_empty": "Er zijn nog geen gebruikers aan deze organisatie toegewezen.",
+        "orgs_people_count": "{count} gebruikers"
+    }
+}
+for _language, _values in _TEAM_DELETE_ORG_PEOPLE_I18N.items():
+    _STRINGS[_language].update(_values)
+
 def t(key, **kw):
     """Look up a UI string by key in the current UI language, falling back to
     English, then to the key itself. Optional kwargs are applied via str.format."""
