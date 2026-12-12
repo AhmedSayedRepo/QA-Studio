@@ -870,7 +870,15 @@ def resend_confirmation(email):
 
 
 def sign_out():
-    """Revoke the session server-side (best effort) and wipe the encrypted cache."""
+    """Revoke THIS device's session server-side (best effort) and wipe the
+    encrypted cache.
+
+    scope=local is deliberate. GoTrue's /logout defaults to the GLOBAL scope, which
+    deletes EVERY session the user has: signing out (or idle auto-logout) on the
+    desktop also killed the phone's stored refresh token, so the next fingerprint
+    unlock got "refresh_token_not_found" and fell back to the login screen.
+    Admin-side revocation (suspend, revoke, org move) still ends all sessions via
+    public.admin_revoke_user_sessions."""
     # Refresh first: after an idle auto-logout the cached JWT has often expired,
     # and GoTrue then refuses /logout and the refresh token stays valid.
     try:
@@ -882,7 +890,7 @@ def sign_out():
         token = fresh_token or (data or {}).get("access_token")
         if token:
             try:
-                _client().post(f"{SUPABASE_URL}/auth/v1/logout",
+                _client().post(f"{SUPABASE_URL}/auth/v1/logout?scope=local",
                                headers={"Authorization": f"Bearer {token}"},
                                timeout=_TIMEOUT)
             except Exception:
