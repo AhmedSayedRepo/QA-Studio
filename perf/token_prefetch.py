@@ -44,6 +44,8 @@ class LoginConfig:
     timeout_s: int = 20
 
 
+_MAX_LOGIN_BODY = 1_048_576   # 1 MiB cap on the login response body
+
 def _dig(obj, path: str):
     cur = obj
     for part in [p for p in (path or "").split(".") if p]:
@@ -72,7 +74,10 @@ def make_http_login(cfg: LoginConfig) -> LoginFn:
                                      method=cfg.method or "POST")
         try:
             with urllib.request.urlopen(req, timeout=cfg.timeout_s) as resp:
-                body = resp.read().decode("utf-8", "replace")
+                raw = resp.read(_MAX_LOGIN_BODY + 1)
+                if len(raw) > _MAX_LOGIN_BODY:
+                    return "", "login response too large"
+                body = raw.decode("utf-8", "replace")
                 status = getattr(resp, "status", 0)
                 if cfg.token_header:
                     token = resp.headers.get(cfg.token_header, "") or ""

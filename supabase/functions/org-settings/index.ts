@@ -66,11 +66,30 @@ function orgOf(user: { app_metadata?: Record<string, unknown> }): string {
 }
 
 function canWriteSettings(user: { app_metadata?: Record<string, unknown> }): boolean {
+  if (isRevoked(user)) return false;
   const role = user.app_metadata?.role;
   return role === "Admin" || role === "SuperAdmin" || role === "OrgManager";
 }
 
+// A soft-revoked account has an explicit, empty capability list (Users screen
+// "Revoke access"). Such an account holds no administrative authority, whatever
+// its role still says.
+function isRevoked(u: any): boolean {
+  const caps = u?.app_metadata?.caps;
+  return Array.isArray(caps) && caps.length === 0;
+}
+
+// Same lifecycle gate as tenant-admin and ai-usage: a suspended account, or one
+// whose access has expired, may not act through this function.
+async function isActive(admin: any, userId: string): Promise<boolean> {
+  const { data, error } = await admin.from("user_lifecycle")
+    .select("status,access_expires_at").eq("user_id", userId).maybeSingle();
+  if (error || !data) return true; // legacy accounts are admitted until lifecycle backfill runs
+  return data.status === "active" && (!data.access_expires_at || Date.parse(data.access_expires_at) > Date.now());
+}
+
 function isSuperAdmin(user: { app_metadata?: Record<string, unknown> }): boolean {
+  if (isRevoked(user)) return false;
   const role = user.app_metadata?.role;
   return role === "Admin" || role === "SuperAdmin";
 }
@@ -115,6 +134,15 @@ function json(body: unknown, status = 200): Response {
 }
 
 function asEmailSetting(row: Record<string, unknown> | null | undefined) {
+  // SECURITY: an inherited sender belongs to another organization (by default
+  // the platform org of the SuperAdmin who created this one). Its Gmail App
+  // Password gives full mailbox access, so it is never returned to members of
+  // the inheriting organization: that organization sets its own sender.
+  const inherited = typeof row?.inherited_from_org_id === "string" && row.inherited_from_org_id !== "";
+  if (inherited) {
+    return { sender: "", sender_name: "", app_password: "",
+             inherited_from_org_id: row!.inherited_from_org_id as string };
+  }
   return {
     sender: typeof row?.sender === "string" ? row.sender : "",
     sender_name: typeof row?.sender_name === "string" ? row.sender_name : "",
@@ -143,6 +171,7 @@ Deno.serve(async (req: Request) => {
   const admin = createClient(url, serviceKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  if (!await isActive(admin, who.user.id)) return json({ error: "Your account is suspended or expired." }, 403);
 
   try {
     if (req.method === "GET") {
@@ -209,13 +238,18 @@ Deno.serve(async (req: Request) => {
         if (senderChangesError) return json({ error: senderChangesError.message }, 500);
         const { data: allOrgs, error: allOrgsError } = await admin.from("orgs").select("id");
         if (allOrgsError) return json({ error: allOrgsError.message }, 500);
-        const { data: tests, error: testsError } = await admin
+        // Latest test per org, read per org so that one org's many tests
+        // cannot push other orgs' results out of a shared row limit.
+        const testRows = await Promise.all((allOrgs ?? []).map((o: { id: string }) => admin
           .from("organization_settings_audit")
           .select("org_id, event, created_at")
+          .eq("org_id", o.id)
           .in("event", ["email_test_succeeded", "email_test_failed"])
           .order("created_at", { ascending: false })
-          .limit(500);
+          .limit(1)));
+        const testsError = testRows.find((r: { error: unknown }) => r.error)?.error as { message: string } | undefined;
         if (testsError) return json({ error: testsError.message }, 500);
+        const tests = testRows.flatMap((r: { data: unknown[] | null }) => r.data ?? []) as Array<Record<string, unknown>>;
 
         const senderByOrg = new Map<string, Record<string, unknown>>();
         for (const row of senderChanges ?? []) {
@@ -239,10 +273,9 @@ Deno.serve(async (req: Request) => {
           const sender = typeof value.sender === "string" ? value.sender.trim() : "";
           const secretId = typeof value.app_password_secret_id === "string"
             ? value.app_password_secret_id.trim() : "";
-          if (sender && secretId) return true;
-          const source = typeof value.inherit_from_org_id === "string"
-            ? value.inherit_from_org_id.trim() : "";
-          return source && source !== org ? hasConfiguredSender(source, depth + 1) : false;
+          // An inherited sender is not usable by this org: its password is
+          // withheld (see asEmailSetting), so only an own sender counts.
+          return Boolean(sender && secretId);
         };
         const staleBefore = Date.now() - 30 * 24 * 60 * 60 * 1000;
         const emailHealth = (allOrgs ?? []).map((org: { id?: unknown }) => {
@@ -315,6 +348,16 @@ Deno.serve(async (req: Request) => {
       if ("error" in target) return target.error;
       const action = typeof body.action === "string" ? body.action : "save_email";
       if (action === "email_test") {
+        // Throttle: at most 20 recorded tests per org per hour.
+        const since = new Date(Date.now() - 3600_000).toISOString();
+        const { count: recent, error: cntErr } = await admin
+          .from("organization_settings_audit")
+          .select("id", { count: "exact", head: true })
+          .eq("org_id", target.orgId)
+          .in("event", ["email_test_succeeded", "email_test_failed"])
+          .gte("created_at", since);
+        if (cntErr) return json({ error: cntErr.message }, 500);
+        if ((recent ?? 0) >= 20) return json({ error: "Too many email tests. Try again later." }, 429);
         const success = typeof body.success === "boolean" ? body.success : false;
         const errorText = typeof body.error === "string" ? body.error : null;
         const { error } = await admin.rpc("log_org_email_test", {

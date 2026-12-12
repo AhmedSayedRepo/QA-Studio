@@ -15,7 +15,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flet-open-file"
-version = "0.1.0"
+version = "0.2.0"
 description = "Flet open-local-file control (routes an .apk to the Android installer)"
 requires-python = ">=3.9"
 dependencies = []

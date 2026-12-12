@@ -1,6 +1,6 @@
 name: flet_open_file
 description: Flet open-local-file control
-version: 0.1.0
+version: 0.2.0
 publish_to: none
 
 environment:
@@ -16,6 +16,10 @@ dependencies:
   # package installer. A raw file:// URI would throw FileUriExposedException
   # on API 24+, and url_launcher does not handle install intents.
   open_filex: ^4.5.0
+
+  # Launches Android intents. Used only for the key-rotation reinstall:
+  # ACTION_DELETE (the system uninstall prompt) with an app-settings fallback.
+  android_intent_plus: ^6.1.0
 
   # Resolved by `flet build` to the app's bundled Flet Flutter package — same
   # relative path flet-secure-storage 0.85.3 and flet_local_auth ship.

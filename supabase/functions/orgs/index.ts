@@ -31,6 +31,23 @@ function orgOf(u: AppUser) {
 }
 const isSuper = (role: string) => SUPER_ROLES.includes(role);
 
+// A soft-revoked account has an explicit, empty capability list (Users screen
+// "Revoke access"). Such an account holds no administrative authority, whatever
+// its role still says.
+function isRevoked(u: any): boolean {
+  const caps = u?.app_metadata?.caps;
+  return Array.isArray(caps) && caps.length === 0;
+}
+
+// Same lifecycle gate as tenant-admin and ai-usage: a suspended account, or one
+// whose access has expired, may not act through this function.
+async function isActive(admin: any, userId: string): Promise<boolean> {
+  const { data, error } = await admin.from("user_lifecycle")
+    .select("status,access_expires_at").eq("user_id", userId).maybeSingle();
+  if (error || !data) return true; // legacy accounts are admitted until lifecycle backfill runs
+  return data.status === "active" && (!data.access_expires_at || Date.parse(data.access_expires_at) > Date.now());
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
@@ -48,9 +65,10 @@ Deno.serve(async (req) => {
   const callerOrg = orgOf(who.user);
   const callerIsSuper = isSuper(callerRole);
   const callerIsManager = callerRole === "OrgManager";
-  if (!callerIsSuper && !callerIsManager) return json({ error: "Admins only." }, 403);
+  if ((!callerIsSuper && !callerIsManager) || isRevoked(who.user)) return json({ error: "Admins only." }, 403);
 
   const admin = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  if (!await isActive(admin, who.user.id)) return json({ error: "Your account is suspended or expired." }, 403);
 
   try {
     if (req.method === "GET") {
@@ -76,12 +94,18 @@ Deno.serve(async (req) => {
         const id = (body.id || "").toString().trim();
         if (!id) return json({ error: "Organization id is required." }, 400);
         // Block deletion while users are still assigned to this org.
-        const { data: list, error: lErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-        if (lErr) return json({ error: lErr.message }, 500);
-        const inUse = (list.users || []).filter((u) => {
-          const am = (u.app_metadata) || {};
-          return (typeof am.org_id === "string" ? am.org_id : "") === id;
-        }).length;
+        // Check every page of users, not just the first 1000.
+        let inUse = 0;
+        for (let page = 1; page <= 1000; page++) {
+          const { data: list, error: lErr } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+          if (lErr) return json({ error: lErr.message }, 500);
+          const users = list.users || [];
+          inUse += users.filter((u) => {
+            const am = (u.app_metadata) || {};
+            return (typeof am.org_id === "string" ? am.org_id : "") === id;
+          }).length;
+          if (users.length < 1000) break;
+        }
         if (inUse > 0) {
           return json({ error: inUse + " user(s) are still in this organization. Reassign them first." }, 409);
         }

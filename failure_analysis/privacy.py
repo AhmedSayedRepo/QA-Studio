@@ -14,11 +14,13 @@ _SECRET_NAME = re.compile(
     r"password|passwd|passcode|pwd|authorization|cookie|api.?key|access.?token|"
     r"refresh.?token|id.?token|client.?secret|session|secret|credential|signature|"
     r"(?:^|[_-])(?:token|auth|key|sig)(?:$|[_-])", re.I)
+# Bounded repeats and a word-start anchor keep this linear: an unanchored
+# [\w-]* on both sides went quadratic on long word runs (seconds per 8 KB).
 _ASSIGNMENT = re.compile(
-    r'''(?i)(["']?(?:[\w-]*(?:password|passwd|passcode|pwd|secret|token|api[_-]?key|cookie|authorization|session)[\w-]*|auth|key|sig|signature)["']?\s*[:=]\s*)(\[REDACTED\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n,;&}\]]+)''')
+    r'''(?i)(?<![\w-])(["']?(?:[\w-]{0,64}?(?:password|passwd|passcode|pwd|secret|token|api[_-]?key|cookie|authorization|session)[\w-]{0,64}|auth|key|sig|signature)["']?[ \t]{0,32}[:=][ \t]{0,32})(\[REDACTED\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n,;&}\]]+)''')
 _AUTH_LINE = re.compile(r"(?im)\b(?:authorization|proxy-authorization|set-cookie|cookie)\s*[:=][^\r\n]+")
 _BEARER = re.compile(r"(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.\-]+")
-_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", re.I)
+_URL = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://[^\s<>\"']+", re.I)
 _DATA_URL = re.compile(r"\bdata:[^\s<>\"']+", re.I)
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
 

@@ -45,7 +45,7 @@ from urllib.parse import urlparse
 from . import adf
 from .base import Backend, Capability
 from .errors import NotConfigured, NotFound, TrackerError
-from .http import TrackerSession
+from .http import TrackerSession, require_strict_host
 from .models import (
     Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
     TestCase, User,
@@ -105,6 +105,8 @@ def validate_site_url(url, allow_any_host=False):
     if not host:
         raise NotConfigured("Jira site URL has no host.",
                             remedy="Enter the full site, e.g. https://your-team.atlassian.net")
+    # Check the host in the form the HTTP stack will use (see http.py).
+    require_strict_host(raw, host, "Jira site", "https://your-team.atlassian.net")
 
     # Literal IPs are never a legitimate Jira site and are the SSRF vector.
     try:

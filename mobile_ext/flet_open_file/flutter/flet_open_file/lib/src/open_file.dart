@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flet/flet.dart';
 import 'package:flutter/material.dart';
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:open_filex/open_filex.dart';
 
 /// Dart side of flet_open_file. Mirrors flet_local_auth's service pattern.
@@ -33,6 +34,33 @@ class OpenFileService extends FletService {
           return res.type.name;
         } catch (e) {
           debugPrint("OpenFileService.open error: $e");
+          return "error";
+        }
+      case "uninstall":
+        // Key-rotation reinstall: Android can't update over an APK signed
+        // with a different key, so the app offers to remove itself first.
+        // ACTION_DELETE shows the system "Uninstall this app?" prompt (needs
+        // REQUEST_DELETE_PACKAGES). If that is refused, open the app's
+        // settings page, where the user taps Uninstall themselves.
+        final pkg = (args?["package"] ?? "") as String;
+        if (pkg.isEmpty) return "error";
+        try {
+          await AndroidIntent(
+            action: "android.intent.action.DELETE",
+            data: "package:$pkg",
+          ).launch();
+          return "done";
+        } catch (e) {
+          debugPrint("OpenFileService.uninstall delete error: $e");
+        }
+        try {
+          await AndroidIntent(
+            action: "android.settings.APPLICATION_DETAILS_SETTINGS",
+            data: "package:$pkg",
+          ).launch();
+          return "settings";
+        } catch (e) {
+          debugPrint("OpenFileService.uninstall settings error: $e");
           return "error";
         }
       default:

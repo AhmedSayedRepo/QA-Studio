@@ -715,7 +715,21 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _same_origin(self):
+        """Only this installer's own page may drive it. Any web page can send a
+        request to 127.0.0.1: a cross-site one carries a foreign Origin, and a
+        DNS-rebinding one a foreign Host, so both must name this server."""
+        port = self.server.server_address[1]
+        own = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if (self.headers.get("Host") or "").strip().lower() not in own:
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        return not origin or origin in {"http://" + h for h in own}
+
     def do_GET(self):
+        if not self._same_origin():
+            self._send(403, "forbidden", "text/plain")
+            return
         if self.path in ("/", "/index.html"):
             self._send(200, _page())
         elif self.path == "/events":
@@ -724,6 +738,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
 
     def do_POST(self):
+        if not self._same_origin():
+            self._send(403, "forbidden", "text/plain")
+            return
         if self.path == "/install":
             if not _STATE["started"]:
                 try:
@@ -973,7 +990,9 @@ def _open_app_window(url):
     if exe:
         try:
             import tempfile
-            prof = os.path.join(tempfile.gettempdir(), "qastudio_installer_profile")
+            # A fresh private profile each run (mkdtemp is owner-only): a fixed
+            # name in a shared temp folder could be pre-created by someone else.
+            prof = tempfile.mkdtemp(prefix="qastudio_installer_profile_")
             flags = 0x08000000 if os.name == "nt" else 0
             _log(f"opening chromeless app window via {os.path.basename(exe)}")
             proc = subprocess.Popen(

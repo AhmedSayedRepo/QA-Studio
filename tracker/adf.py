@@ -221,6 +221,12 @@ def _render(node):
     return _render_nodes(content)
 
 
+def _plain_html(value):
+    """Non-ADF text is escaped (SECURITY: it is untrusted tracker text); line
+    breaks are kept as <br> so it still reads the same."""
+    return _esc(value).replace("\r\n", "\n").replace("\n", "<br>")
+
+
 def to_html(value):
     """ADF (dict or JSON string) → safe HTML. Passes plain strings through
     escaped, so a caller can hand it either representation."""
@@ -232,9 +238,9 @@ def to_html(value):
             try:
                 value = json.loads(stripped)
             except ValueError:
-                return value            # already HTML/plain text
+                return _plain_html(value)
         else:
-            return value
+            return _plain_html(value)
     if not isinstance(value, dict):
         return _esc(value)
     return _render(value).strip()

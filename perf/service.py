@@ -16,7 +16,9 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import re
-from typing import List, Optional, Tuple
+from collections import Counter
+from typing import Iterable, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from .extract import AIExtractor, HeuristicExtractor
 from .models import (DataSource, Extraction, LoadProfile, PerfResult, PerfScenario)
@@ -55,18 +57,62 @@ def rebase(scenarios: List[PerfScenario], base_url: str) -> List[PerfScenario]:
     return out
 
 
+def _abs_host(url: str) -> Optional[str]:
+    """Hostname of an absolute, untemplated URL; None for a relative or
+    {{placeholder}} URL (those always target the system under test)."""
+    u = (url or "").strip()
+    if not re.match(r"(?i)^https?://", u):
+        return None
+    # Only a placeholder IN THE HOST makes the URL "the system under test"; a
+    # ${x} or {{x}} in the path or query must not exempt a third-party host.
+    netloc = u.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "{{" in netloc or "${" in netloc:
+        return None
+    return (urlparse(u).hostname or "").lower() or None
+
+
+def _site_of(host: str) -> str:
+    """Last two labels (app.example.com -> example.com): the app's own site."""
+    return ".".join(host.split(".")[-2:])
+
+
+def _app_hosts(scenarios: List[PerfScenario]) -> set:
+    """The system under test: the site (example.com) of the host most requests
+    go to. A HAR also holds third-party calls (analytics, CDNs, widgets) that
+    must never get the app's credentials."""
+    counts = Counter(h for sc in scenarios for r in sc.requests
+                     if (h := _abs_host(r.url)))
+    if not counts:
+        return set()
+    return {_site_of(counts.most_common(1)[0][0])}
+
+
+def _gets_auth(url: str, sites: set) -> bool:
+    """True for a relative/placeholder URL, or a host on one of `sites`
+    (the site itself or any of its subdomains)."""
+    h = _abs_host(url)
+    return h is None or any(h == s or h.endswith("." + s) for s in sites)
+
+
 def with_auth(scenarios: List[PerfScenario], auth_value: str,
-              header: str = "Authorization") -> List[PerfScenario]:
-    """Inject an auth header (e.g. 'Bearer eyJ…') onto every request - the fix for
-    a SANITIZED HAR whose credentials Chrome stripped. No-op when auth_value empty;
-    an existing same-named header is overwritten."""
+              header: str = "Authorization",
+              hosts: Optional[Iterable[str]] = None) -> List[PerfScenario]:
+    """Inject an auth header (e.g. 'Bearer eyJ…') onto the requests to the system
+    under test - the fix for a SANITIZED HAR whose credentials Chrome stripped.
+    `hosts` limits it to those hostnames (default: the host most requests go to);
+    requests to other hosts keep their headers as they were. No-op when
+    auth_value is empty; an existing same-named header is overwritten."""
     v = (auth_value or "").strip()
     if not v:
         return scenarios
+    allowed = {h.lower() for h in hosts} if hosts else _app_hosts(scenarios)
     out: List[PerfScenario] = []
     for sc in scenarios:
         reqs = []
         for r in sc.requests:
+            if not _gets_auth(r.url, allowed):
+                reqs.append(r)
+                continue
             h = dict(r.headers or {})
             h[header] = v
             reqs.append(dataclasses.replace(r, headers=h))
@@ -152,6 +198,17 @@ def correlate(scenarios: List[PerfScenario],
     return out
 
 
+def _strip_var_refs(req, var: str):
+    """A copy of `req` whose url, headers and body no longer reference `var`
+    (as ${var} or {{var}}), so the value is never sent with it."""
+    import dataclasses as _dc
+    pat = re.compile(r"\$\{\s*%s\s*\}|\{\{\s*%s\s*\}\}" % (re.escape(var), re.escape(var)))
+    clean = lambda v: pat.sub("", v) if isinstance(v, str) else v
+    return _dc.replace(req, url=clean(req.url),
+                       headers={clean(k): clean(v) for k, v in (req.headers or {}).items()},
+                       body=clean(req.body))
+
+
 def with_login(scenarios: List[PerfScenario], login_request, token_var: str = "token",
                token_json_path: str = "", regex: str = "") -> List[PerfScenario]:
     """In-test login: PREPEND a login request to every scenario, extract the token
@@ -164,10 +221,19 @@ def with_login(scenarios: List[PerfScenario], login_request, token_var: str = "t
     ex = Extraction(var=token_var, json_path=(token_json_path or ""), regex=(regex or ""))
     login = _dc.replace(login_request, extractions=list(login_request.extractions) + [ex])
     auth_hdr = {"Authorization": "Bearer {{" + token_var + "}}"}
+    # The token goes only to the login host (or, for a relative login URL, the
+    # host most requests go to), never to third-party hosts of the scenario.
+    login_host = _abs_host(login_request.url)
+    allowed = _app_hosts(scenarios) | ({_site_of(login_host)} if login_host else set())
     out: List[PerfScenario] = []
     for sc in scenarios:
         reqs = [login]
         for r in sc.requests:
+            if not _gets_auth(r.url, allowed):
+                # SECURITY: imported data may itself reference the token
+                # (${token} or {{token}}); a third-party request never gets it.
+                reqs.append(_strip_var_refs(r, token_var))
+                continue
             h = dict(r.headers or {})
             h.update(auth_hdr)
             reqs.append(_dc.replace(r, headers=h))

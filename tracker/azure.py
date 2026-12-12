@@ -124,7 +124,10 @@ class AzureBackend(Backend):
         `connect_azure_sdk(project)` ignores its `project` argument (the
         connection is org-level), so there is nothing to thread through here.
         """
-        if getattr(self._e, "_wit_client", None) is not None:
+        # A client built for a previous account (another org or PAT) must not
+        # be reused: reconnect unless it matches the current credentials.
+        ready = getattr(self._e, "azure_sdk_ready", None)
+        if ready() if callable(ready) else getattr(self._e, "_wit_client", None) is not None:
             return
         try:
             self._e.connect_azure_sdk(None)

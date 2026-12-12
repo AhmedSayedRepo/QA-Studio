@@ -951,7 +951,10 @@ def screen(app):
                 else backend_setup.label_for(source))
 
     def _provider_items(source):
-        values = (getattr(app, "_tenant_provider_catalogs", {}) or {}).get(source, [])
+        # Keyed by who is signed in (SECURITY): one user's tracker project
+        # list must never be shown to, or picked by, the next user.
+        values = (getattr(app, "_tenant_provider_catalogs", {}) or {}).get(
+            (_directory_scope(app), source), [])
         return [item for item in values if isinstance(item, dict) and item.get("key")]
 
     def _refresh_project_source_editor(update_fields=True):
@@ -1015,11 +1018,16 @@ def screen(app):
         app._tenant_provider_error = ""
         _refresh_project_source_editor(update_fields=False)
 
+        _cat_key = (_directory_scope(app), source)
+        app._tenant_provider_catalogs = {
+            k: v for k, v in (getattr(app, "_tenant_provider_catalogs", {}) or {}).items()
+            if isinstance(k, tuple) and k[0] == _cat_key[0] and k != _cat_key}
+
         def _work():
             try:
                 values = backend_setup.list_projects_for_backend(app, source)
                 app._tenant_provider_catalogs = {
-                    **(getattr(app, "_tenant_provider_catalogs", {}) or {}), source: values}
+                    **(getattr(app, "_tenant_provider_catalogs", {}) or {}), _cat_key: values}
                 app._tenant_provider_error = (strings.t("tenant_provider_projects_empty", source=_source_label(source))
                                                if not values else "")
             except Exception as ex:

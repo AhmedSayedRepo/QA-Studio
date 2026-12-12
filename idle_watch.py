@@ -58,7 +58,17 @@ def start_idle_watch(app):
                 if not (auth.configured() and getattr(app, "user", None)):
                     continue
                 if getattr(app, "_idle_warning_active", False):
-                    continue                         # countdown dialog owns it now
+                    # The countdown dialog owns it now, unless its deadline
+                    # passed long ago (dialog failed or its thread died):
+                    # then sign out here so auto-logout can't stay off.
+                    _dl = getattr(app, "_idle_warn_deadline", 0) or (
+                        getattr(app, "_last_activity", time.time())
+                        + idle_minutes(app) * 60)
+                    if idle_minutes(app) > 0 and time.time() > _dl + 30:
+                        app._idle_warn_cancel = True
+                        app._idle_warning_active = False
+                        app.ui_safe(lambda: sign_out(app))
+                    continue
                 idle = idle_minutes(app) * 60
                 if idle <= 0:                        # auto-logout disabled
                     app._last_activity = time.time()
@@ -75,13 +85,27 @@ def start_idle_watch(app):
                 remaining = idle - (time.time() - getattr(app, "_last_activity", time.time()))
                 if remaining <= min(app.IDLE_WARN_SECONDS, idle):
                     app._idle_warning_active = True
-                    app.ui_safe(lambda: show_idle_warning(app))
+                    app._idle_warn_deadline = 0
+                    app.ui_safe(lambda: _show_idle_warning_safe(app))
             except Exception:
                 pass
     try:
         threading.Thread(target=_loop, daemon=True).start()
     except Exception:
         pass
+
+
+def _show_idle_warning_safe(app):
+    """show_idle_warning, but a failure to open the dialog signs the user out
+    instead of leaving _idle_warning_active stuck on (auto-logout off)."""
+    try:
+        show_idle_warning(app)
+    except Exception:
+        app._idle_warning_active = False
+        try:
+            sign_out(app)
+        except Exception:
+            pass
 
 
 def warn_msg(s):

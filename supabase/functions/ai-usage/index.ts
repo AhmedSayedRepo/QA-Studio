@@ -148,7 +148,10 @@ Deno.serve(async (req: Request) => {
       // constrained to their own user_id below, so there's no request shape
       // that leaks another user's rows to a non-Admin caller.
       const callerRole = (who.user.app_metadata as Record<string, unknown>)?.role;
-      const isAdmin = callerRole === "Admin" || callerRole === "SuperAdmin" || callerRole === "OrgManager";
+      // A soft-revoked account (explicit empty caps list) gets own rows only.
+      const callerCaps = (who.user.app_metadata as Record<string, unknown>)?.caps;
+      const revoked = Array.isArray(callerCaps) && callerCaps.length === 0;
+      const isAdmin = !revoked && (callerRole === "Admin" || callerRole === "SuperAdmin" || callerRole === "OrgManager");
 
       const q = new URL(req.url).searchParams;
       const start = q.get("start"); // 'YYYY-MM-DD', inclusive

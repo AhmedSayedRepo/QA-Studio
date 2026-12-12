@@ -341,6 +341,8 @@ const state = { total: 0, done: 0, passed: 0, failed: 0, skipped: 0, current: ''
 
 // One progress row per browser (shown with two or more).
 function laneOf(name) {
+  // Lane names are drawn into the page as HTML: keep them to plain characters.
+  name = String(name).replace(/[^A-Za-z0-9 _.-]/g, '').slice(0, 40) || 'browser';
   if (!state.browsers[name]) state.browsers[name] = { total: 0, done: 0, passed: 0, failed: 0, skipped: 0 };
   return state.browsers[name];
 }
@@ -506,9 +508,22 @@ function start(total) {
   state.total = Math.max(Number(total) || 0, 1);
   state.started = Date.now();
   server = http.createServer((req, res) => {
+    // DNS rebinding: a page whose name now points at 127.0.0.1 sends its own
+    // Host. Only this server's own loopback names may read or post.
+    const own = server.address() ? server.address().port : 0;
+    const host = String(req.headers.host || '').trim().toLowerCase();
+    if (host !== '127.0.0.1:' + own && host !== 'localhost:' + own) {
+      res.statusCode = 403; res.end(); return;
+    }
     if (req.method === 'POST' && req.url === '/event') {
+      // Only the test workers post here (Node http, JSON, no Origin). A web
+      // page can reach 127.0.0.1 too: it always sends an Origin header, and a
+      // "simple" cross-site request cannot use the JSON content type.
+      if (req.headers.origin || !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
+        res.statusCode = 403; res.end(); req.destroy(); return;
+      }
       let body = '';
-      req.on('data', (c) => { body += c; });
+      req.on('data', (c) => { body += c; if (body.length > 65536) { body = ''; req.destroy(); } });
       req.on('end', () => { try { apply(JSON.parse(body)); } catch (e) { /* ignore */ } res.end('ok'); });
       return;
     }
@@ -1975,7 +1990,8 @@ class Healer {
     try {
       const d = await this.pendingDownload;
       this.pendingDownload = null;
-      const file = d.suggestedFilename();
+      // The name comes from the site under test: keep only a plain file name.
+      const file = require('path').basename(String(d.suggestedFilename() || 'download')).replace(/^\\.+$/, 'download') || 'download';
       await d.saveAs(require('path').join('downloads', file));
       return file.toLowerCase().includes(String(name).toLowerCase());
     } catch (e) { console.log('[heal] assertDownloaded failed: ' + e.message); return false; }
@@ -2683,7 +2699,7 @@ function openFile(file) {
 
 function esc(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function stripAnsi(s) { return String(s || '').replace(/\\u001b\\[[0-9;]*m/g, ''); }
 function secs(ms) {
@@ -3145,7 +3161,7 @@ function detailedHtml(run, frameworkReport, dir) {
           if (size <= budget) { src = dataUri(x.screenshot); budget -= size; }
         } catch (e2) { /* link instead */ }
         if (!src) src = 'file:///' + path.resolve(x.screenshot).replace(/\\/g, '/');
-        out.push("<div class='lbl'>Screenshot</div><img class='shot' loading='lazy' alt='Screenshot' src='" + src + "'>");
+        out.push("<div class='lbl'>Screenshot</div><img class='shot' loading='lazy' alt='Screenshot' src='" + esc(src) + "'>");
       }
       const hasVideo = !!(x.video && exists(x.video));
       if (hasVideo) {

@@ -37,6 +37,25 @@ from .errors import (
     TrackerError, Unavailable,
 )
 
+
+# A DNS hostname as the HTTP stack will read it: letters, digits, hyphens and
+# dots only. urllib.parse and urllib3 split some inputs differently (a
+# backslash ends the authority for urllib3 but not for urlparse), so a host
+# check made on urlparse's view is only valid when the host has no such
+# characters at all.
+import re as _re
+_STRICT_HOST_RE = _re.compile(
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
+
+
+def require_strict_host(raw: str, host: str, what: str, example: str) -> None:
+    """Raise NotConfigured unless *raw* is free of characters that parsers
+    disagree on and *host* is a plain DNS hostname."""
+    from .errors import NotConfigured
+    if any(c in (raw or "") for c in "\\\t\r\n ") or not _STRICT_HOST_RE.fullmatch(host or ""):
+        raise NotConfigured(f"{what} URL has an invalid host.",
+                            remedy=f"Enter the host only, e.g. {example}")
+
 DEFAULT_TIMEOUT = 30
 DEFAULT_MAX_ATTEMPTS = 5
 _MAX_BACKOFF = 30.0

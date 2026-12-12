@@ -45,9 +45,21 @@ def _rows_from_csv(path):
 _DATA_SHEETS = {"data", "test data", "testdata", "data sets", "datasets", "data set"}
 
 
-def _sheet_rows(sheet):
-    values = sheet.iter_rows(values_only=True)
+# SECURITY: openpyxl fills in every row number a sheet skips, so a tiny file
+# can claim row 1,000,000,000. Bound what one import reads.
+MAX_ROWS = 10000
+MAX_COLS = 256
+
+
+def _bounded_rows(sheet):
+    """Rows 2..MAX_ROWS (header first), at most MAX_COLS wide, empty rows skipped."""
+    values = sheet.iter_rows(values_only=True, max_row=MAX_ROWS, max_col=MAX_COLS)
     header = next(values, None)
+    return header, (row for row in values if any(v is not None and v != "" for v in row))
+
+
+def _sheet_rows(sheet):
+    header, values = _bounded_rows(sheet)
     if not header or not any(_text(v) for v in header):
         return None
     keys = [_header(v) for v in header]
@@ -144,8 +156,7 @@ def _rows_from_xlsx(path):
         for sheet in book.worksheets:
             if _header(sheet.title) in _DATA_SHEETS:
                 continue
-            values = sheet.iter_rows(values_only=True)
-            header = next(values, None)
+            header, values = _bounded_rows(sheet)
             if not header or not any(_text(v) for v in header):
                 continue
             keys = [_header(v) for v in header]

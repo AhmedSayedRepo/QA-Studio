@@ -532,7 +532,12 @@ class QAStudio:
         # that method's biometric-gate block and secure_store_mobile.py's
         # bio_required()/bio_gate_passed().
         try:
-            if (auth.configured() and not self._biometric_login_gate_active()
+            # WEB_MODE serves this process to browser connections: a cached
+            # desktop session must never be handed to whoever connects, so web
+            # mode always starts at the sign-in screen.
+            _web_mode = _os.environ.get("WEB_MODE", "").strip() in ("1", "true", "yes")
+            if (auth.configured() and not _web_mode
+                    and not self._biometric_login_gate_active()
                     and not self._hello_gate_active()):
                 _u0 = auth.acquire_silent()
                 if _u0:
@@ -1294,12 +1299,22 @@ class QAStudio:
         if now - getattr(self, "_last_revalidate", 0.0) < 25:
             return
         self._last_revalidate = now
+        start_user = getattr(self, "user", None)
+        start_id = (start_user or {}).get("id")
+
         def _work():
             try:
                 fresh = auth.revalidate()
                 if fresh is None:
                     return
-                before = auth.caps_for(getattr(self, "user", None))
+                # SECURITY: the user may have signed out (or switched account)
+                # while the request ran. Never sign them back in from here.
+                cur = getattr(self, "user", None)
+                if (cur is None or getattr(self, "_user_signed_out", False)
+                        or not start_id or (cur or {}).get("id") != start_id
+                        or fresh.get("id") != start_id):
+                    return
+                before = auth.caps_for(cur)
                 self.user = fresh
                 if auth.caps_for(fresh) != before:
                     self.ui_safe(self.render)      # caps changed → re-gate
@@ -1628,9 +1643,15 @@ class QAStudio:
         # same reset).
         try:
             E.reset_session_credentials(org=self.creds.get("org"),
-                                        pat=self.creds.get("pat"))
+                                        pat=self.creds.get("pat"),
+                                        gmail=self.creds.get("gmail") or "",
+                                        gmail_sender=self.creds.get("gmail_sender") or "",
+                                        gmail_sender_name=self.creds.get("gmail_sender_name") or "")
         except Exception:
             pass
+        # The previous account's tracker member list (names, emails).
+        self._members_cache = None
+        self._members_cache_project = None
         # Re-sync the Automation screen's fields from the NOW-correct per-user
         # creds — same pattern as theme/lang/tool just above. These are otherwise
         # only ever seeded ONCE, in __init__, and __init__ runs BEFORE
@@ -10767,6 +10788,12 @@ class QAStudio:
                        "download/android-apk/qa-studio.apk")
 
                 def _show():
+                    if res.get("reinstall"):
+                        # The published APK is signed with a NEW release key:
+                        # Android can't update in place, so walk the user
+                        # through download -> uninstall -> install instead.
+                        self._show_reinstall_update(res, url)
+                        return
                     remote_v = str(res.get("remote") or "")
                     local_v = str(res.get("local") or "")
                     # Version transition pill: your current build → the new one,
@@ -11005,6 +11032,122 @@ class QAStudio:
                 self.ui_safe(lambda m=str(ex)[:120]:
                              self._err(strings.t("main_update_dl_failed", err=m)))
         self._bg(work)
+
+    @staticmethod
+    def _android_package_name():
+        """This app's Android package id, read from Flet's app storage path
+        (/data/user/0/<package>/... or /data/data/<package>/...)."""
+        import os
+        import re as _re
+        for key in ("FLET_APP_STORAGE_DATA", "FLET_APP_STORAGE_TEMP", "HOME"):
+            m = _re.search(r"/data/(?:user/\d+|data)/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)/",
+                           (os.environ.get(key) or "") + "/")
+            if m:
+                return m.group(1)
+        return "com.qastudio.qa_studio"   # flet build --org com.qastudio --project "QA Studio"
+
+    def _show_reinstall_update(self, res, url):
+        """Update popup for a release-key rotation (see mobile_signing.py).
+
+        Android refuses to install an APK over one signed with a different key,
+        so this update can't be done in place. Once the app is uninstalled it
+        can't show anything, so the order matters:
+          1. Download: the browser saves the APK to the phone's Downloads, which
+             survives the uninstall (app storage does not), with a "tap to
+             open" notification.
+          2. Uninstall: the system "Uninstall this app?" prompt (or the app's
+             settings page if that is refused).
+          3. The user opens the download and taps Install."""
+        remote_v = str(res.get("remote") or "")
+        local_v = str(res.get("local") or "")
+
+        def _pill(text, ink, bg):
+            return ft.Container(
+                content=ft.Text(text, size=12.5, weight=ft.FontWeight.W_700, color=ink),
+                bgcolor=bg, border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4))
+
+        header = ft.Row([
+            ft.Container(
+                content=ft.Icon(ft.Icons.RESTART_ALT_ROUNDED, size=22, color=T.AMBER),
+                width=42, height=42, bgcolor=T.AMBER_SOFT,
+                border_radius=12, alignment=ft.Alignment.CENTER),
+            ft.Column([
+                ft.Text(strings.t("mu_reinstall_title"), size=16,
+                        weight=ft.FontWeight.BOLD, color=T.INK, no_wrap=False),
+                ft.Text(strings.t("mu_reinstall_sub"), size=11.5,
+                        color=T.INK_2, no_wrap=False),
+            ], spacing=1, tight=True, expand=True),
+        ], spacing=13, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        status = ft.Text("", size=11.5, color=T.GREEN, visible=False,
+                         weight=ft.FontWeight.W_600)
+        body = ft.Container(
+            content=ft.Column([
+                ft.Row([_pill(f"v{local_v}", T.INK_2, T.CARD_2),
+                        ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, size=16, color=T.INK_3),
+                        _pill(f"v{remote_v}", T.GREEN, T.GREEN_SOFT)],
+                       spacing=8, tight=True,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Text(strings.t("mu_reinstall_body"), size=12.5, color=T.INK_2),
+                ft.Container(
+                    content=ft.Text(strings.t("mu_reinstall_steps"), size=12.5,
+                                    color=T.INK, weight=ft.FontWeight.W_600),
+                    bgcolor=T.CARD_2, border_radius=10, padding=12),
+                status,
+            ], spacing=12, tight=True),
+            width=min(340, (self.page.width or 400) - 64))
+
+        def _say(msg, ok=True):
+            status.value = msg
+            status.color = T.GREEN if ok else T.RED
+            status.visible = True
+            try:
+                status.update()
+            except Exception:
+                pass
+
+        def _download(e):
+            # Browser download on purpose: it lands in the public Downloads
+            # folder, which survives the uninstall in step 2.
+            self._open_url(url)
+            _say(strings.t("mu_reinstall_dl_started"))
+
+        def _uninstall(e):
+            pkg = self._android_package_name()
+
+            async def _go():
+                res_u = "error"
+                try:
+                    import flet_open_file as _fof
+                    svc = _fof.OpenFile()
+                    self.page.services.append(svc)
+                    self.page.update()
+                    res_u = str(await svc.uninstall(pkg) or "error")
+                except Exception as ex:
+                    try:
+                        import diag_log
+                        diag_log.log("update_reinstall.uninstall", ex)
+                    except Exception:
+                        pass
+                if res_u not in ("done", "settings"):
+                    self.ui_safe(lambda: _say(
+                        strings.t("mu_reinstall_uninstall_failed"), ok=False))
+            try:
+                self.page.run_task(_go)
+            except Exception:
+                _say(strings.t("mu_reinstall_uninstall_failed"), ok=False)
+
+        dlg = ft.AlertDialog(
+            modal=False, title=header, content=body, scrollable=True,
+            actions=[
+                ghost_btn(strings.t("main_later"), on_click=lambda e: self._close_dialog()),
+                green_btn(strings.t("main_download_btn"), icon=ft.Icons.DOWNLOAD_ROUNDED,
+                          on_click=_download, ignore_ro=True),
+                ghost_btn(strings.t("mu_reinstall_uninstall"),
+                          icon=ft.Icons.DELETE_OUTLINE_ROUNDED, on_click=_uninstall,
+                          ignore_ro=True),
+            ])
+        self._show_dialog(dlg)
 
     def _mobile_download_popup(self, path, label=None):
         """Mobile export DELIVERY. Desktop exports 'reveal in Explorer'; a phone
@@ -12182,7 +12325,12 @@ if __name__ == "__main__":
     # Force web mode explicitly with:  set WEB_MODE=1
     _web = os.environ.get("WEB_MODE", "").strip() in ("1", "true", "yes")
     if _web:
-        _launch(view=ft.AppView.WEB_BROWSER)
+        # Bind the web server to this machine only. FLET_SERVER_IP still
+        # overrides it for an operator who means to expose it.
+        if hasattr(ft, "run"):
+            ft.run(main, view=ft.AppView.WEB_BROWSER, host="127.0.0.1")
+        else:
+            ft.app(target=main, view=ft.AppView.WEB_BROWSER, host="127.0.0.1")
     else:
         # Native desktop window. Login is handled entirely inside the Flet app by
         # the sign-in gate (_login_gate) — there is no WebView2/pywebview anymore,

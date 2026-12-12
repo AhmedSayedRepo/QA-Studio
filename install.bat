@@ -1,7 +1,10 @@
 @echo off
 setlocal
 title QA Studio Installer
-cd /d "%~dp0"
+rem Run from a trusted folder, never the Downloads folder this file sits in:
+rem cmd.exe looks for py/python/powershell/where in the current folder first.
+set "NoDefaultCurrentDirectoryInExePath=1"
+cd /d "%TEMP%"
 
 echo.
 echo   ===========================================================
@@ -141,6 +144,7 @@ rem Only Python 3.12: on another version (3.13 / 3.14 ...) some pinned packages 
 rem no ready-made build and pip fails, so a missing 3.12 is installed instead.
 if not defined PY ( python -c "import sys; sys.exit(0 if sys.version_info[:2]==(3,12) else 1)" >nul 2>&1 && ( set "PY=python" & set "PYW=pythonw" ) )
 goto :eof
+
 
 
 

@@ -417,9 +417,13 @@ def apply_biometric_setting(want_bio, on_done=None):
         # Disabling only flips the pref. This removes the entire wipe-risk class.
         if _local_auth is not None:
             try:
-                if want_bio:
+                # SECURITY: turning the gate OFF also needs the owner's
+                # biometric/PIN, or anyone holding the unlocked phone could
+                # disable it for every later launch.
+                if want_bio or _bio_required:
                     ok = await _authenticate(
-                        "Confirm to enable biometric unlock")
+                        "Confirm to enable biometric unlock" if want_bio
+                        else "Confirm to turn off biometric unlock")
                     if not ok:
                         raise RuntimeError("authentication was not completed")
                 _bio_required = want_bio
@@ -441,7 +445,7 @@ def apply_biometric_setting(want_bio, on_done=None):
             gate = fss.SecureStorage(
                 android_options=fss.AndroidOptions(
                     reset_on_error=False, migrate_on_algorithm_change=True,
-                    enforce_biometrics=want_bio),
+                    enforce_biometrics=want_bio or _bio_required),
                 ios_options=fss.IOSOptions())
             try:
                 _page.services.append(gate)
@@ -456,6 +460,11 @@ def apply_biometric_setting(want_bio, on_done=None):
                 if back != _SENTINEL_VAL:
                     raise RuntimeError("verification read came back empty")
             else:
+                if _bio_required:
+                    # Reading the biometric-bound sentinel shows the OS prompt;
+                    # no successful read, no disabling.
+                    if await gate.get(_SENTINEL_KEY) != _SENTINEL_VAL:
+                        raise RuntimeError("authentication was not completed")
                 # Best-effort remove; the pref flip below is what actually
                 # disables the gate, so a failed delete is harmless.
                 for _m in ("remove", "delete"):
@@ -810,7 +819,7 @@ def _is_empty_creds(d):
                 or (d.get("keys") or {}) or has_saved_login)
 
 
-def save(d):
+def save(d, intentional=False):
     """Update the cache immediately, then fire off the real write. Never
     blocks. Returns False (no-op) if init() hasn't run / isn't available —
     caller (store.py) falls back to its existing file-based path.
@@ -845,7 +854,10 @@ def save(d):
     #
     # Storing "no credentials" has no legitimate purpose: clearing one field
     # still writes a populated dict minus that value, which this never blocks.
-    if _is_empty_creds(d):
+    # `intentional`: the user removed their last saved login on purpose. That
+    # write must land (SECURITY: else the password stays in the vault and is
+    # filled in again), but only once the vault has been read this launch.
+    if _is_empty_creds(d) and not (intentional and _cache is not None):
         try:
             import diag_log
             diag_log.log_warn(

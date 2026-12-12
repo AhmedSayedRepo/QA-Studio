@@ -161,8 +161,8 @@ _used_insecure_fallback = False   # set True the first time a save() falls throu
 
 
 def used_insecure_fallback():
-    """True once this process has saved credentials with plain base64 instead
-    of DPAPI/Fernet — i.e. effectively unencrypted on disk. Callers (main.py)
+    """True once this process tried to save credentials with no DPAPI/Fernet
+    backend; the save was refused (nothing written unencrypted). Callers (main.py)
     can poll this after a save/load to surface a one-time warning to the
     user; store.py itself stays UI-agnostic and never shows anything."""
     return _used_insecure_fallback
@@ -180,16 +180,16 @@ def _encrypt(plain):
             return _FERNET_MAGIC + Fernet(_fernet_key()).encrypt(plain)
         except Exception as ex:
             if _diag: _diag.log("store._encrypt.fernet", ex)
-    # Last-resort fallback only — not real encryption. Flagged (not just
-    # logged) so a caller with UI access can warn the user their credentials
-    # are being stored in effectively-plaintext form.
+    # SECURITY: never write new credentials as plain base64 (it is not
+    # encryption). Refuse the save instead; legacy base64 files can still be
+    # READ by _decrypt so an old install migrates on the next good save.
     global _used_insecure_fallback
     _used_insecure_fallback = True
     if _diag:
         _diag.log_warn("store._encrypt",
-                        "DPAPI and Fernet both unavailable — saving credentials "
-                        "with base64 only (NOT encrypted).")
-    return base64.b64encode(plain)
+                        "DPAPI and Fernet both unavailable — credentials NOT "
+                        "saved (refusing unencrypted base64).")
+    raise RuntimeError("No encryption backend available for the credential store")
 
 
 def _decrypt(raw):
@@ -254,14 +254,14 @@ def load():
     return _load_from_file()
 
 
-def save(d):
+def save(d, intentional=False):
     # Mobile: write-through the in-memory cache immediately and dispatch the
     # real OS-keychain write in the background (see secure_store_mobile.py
     # for why this can never block). Returns True/False the same as the file
     # path so callers don't need to know which backend is active.
     if _mobile is not None:
         try:
-            if _mobile.save(d):
+            if _mobile.save(d, intentional=intentional):
                 return True
         except Exception:
             pass
@@ -282,8 +282,19 @@ def save(d):
     try:
         os.makedirs(CRED_DIR, exist_ok=True)
         blob = _encrypt(json.dumps(d).encode("utf-8"))
-        with open(CRED_FILE, "wb") as f:
-            f.write(blob)
+        # Owner-only (0600) from creation, then swap in atomically, so the
+        # file is never briefly world-readable under a permissive umask.
+        tmp = CRED_FILE + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, blob)
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        except Exception:
+            pass
+        os.replace(tmp, CRED_FILE)
         return True
     except Exception:
         return False

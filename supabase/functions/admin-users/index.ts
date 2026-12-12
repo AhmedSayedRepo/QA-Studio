@@ -49,6 +49,34 @@ function orgOf(u: any): string {
 const isSuper = (role: string) => SUPER_ROLES.includes(role);
 const isManager = (role: string) => role === "OrgManager";
 
+// A soft-revoked account has an explicit, empty capability list (Users screen
+// "Revoke access"). Such an account holds no administrative authority, whatever
+// its role still says.
+function isRevoked(u: any): boolean {
+  const caps = u?.app_metadata?.caps;
+  return Array.isArray(caps) && caps.length === 0;
+}
+// A custom caps list (null = the role preset applies).
+function capsOf(u: any): string[] | null {
+  const caps = u?.app_metadata?.caps;
+  return Array.isArray(caps) ? caps.filter((c: any) => typeof c === "string") : null;
+}
+
+// End every session of a user (GoTrue keeps refresh tokens through a ban or an
+// admin password change). Best effort: the caller already changed the account.
+async function revokeSessions(admin: any, userId: string) {
+  try { await admin.rpc("admin_revoke_user_sessions", { p_user_id: userId }); } catch (_) { /* logged by caller's audit */ }
+}
+
+// Same lifecycle gate as tenant-admin and ai-usage: a suspended account, or one
+// whose access has expired, may not act through this function.
+async function isActive(admin: any, userId: string): Promise<boolean> {
+  const { data, error } = await admin.from("user_lifecycle")
+    .select("status,access_expires_at").eq("user_id", userId).maybeSingle();
+  if (error || !data) return true; // legacy accounts are admitted until lifecycle backfill runs
+  return data.status === "active" && (!data.access_expires_at || Date.parse(data.access_expires_at) > Date.now());
+}
+
 // Strong, human-friendly temporary password (skips ambiguous chars like O/0/l/1)
 // using the Web Crypto RNG. 16 chars across 4 classes so it satisfies any
 // Supabase password policy; the invitee is forced to change it on first sign-in.
@@ -102,7 +130,13 @@ Deno.serve(async (req) => {
   const callerOrg = orgOf(who.user);
   const callerIsSuper = isSuper(callerRole);
   const callerIsManager = isManager(callerRole);
-  if (!callerIsSuper && !callerIsManager) {
+  if ((!callerIsSuper && !callerIsManager) || isRevoked(who.user)) {
+    return json({ error: "User management is restricted to admins." }, 403);
+  }
+  // A manager whose custom caps list does not grant user management (a
+  // SuperAdmin narrowed it) has no user-management authority here either.
+  const callerCaps = capsOf(who.user);
+  if (callerIsManager && callerCaps && !callerCaps.includes("act.manage_users")) {
     return json({ error: "User management is restricted to admins." }, 403);
   }
   // An OrgManager with no org can't scope anything — refuse rather than leak.
@@ -113,6 +147,7 @@ Deno.serve(async (req) => {
   const admin = createClient(url!, serviceKey!, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  if (!await isActive(admin, who.user.id)) return json({ error: "Your account is suspended or expired." }, 403);
 
   // May the caller act on this target user?
   const inScope = (targetUser: any) => {
@@ -164,15 +199,22 @@ Deno.serve(async (req) => {
         const { data: list, error: lErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
         if (lErr) return json({ error: lErr.message }, 500);
         const target = (list.users || []).find((u) => (u.email || "").toLowerCase() === addEmail);
-        if (!target) return json({ error: "No signed-up user with that email was found." }, 404);
+        // SECURITY: an Org Manager gets ONE answer for "no such user", "a
+        // SuperAdmin" and "in another org", so this can't be used to probe
+        // which emails exist on the platform or where they belong.
+        const notAvailable = () => json({ error: "No user with that email is available to add to your organization." }, 404);
+        if (!target) return callerIsManager ? notAvailable() : json({ error: "No signed-up user with that email was found." }, 404);
         const tOrg = orgOf(target);
         let addRole = (body.role || "Member").toString();
         if (callerIsManager) {
-          if (isSuper(roleOf(target))) return json({ error: "You can't manage that user." }, 403);
+          if (isSuper(roleOf(target))) return notAvailable();
           if (tOrg === callerOrg) return json({ error: "That user is already in your organization." }, 409);
-          if (tOrg) return json({ error: "That user is already in another organization." }, 409);
+          if (tOrg) return notAvailable();
           if (!MANAGER_ASSIGNABLE.includes(addRole)) addRole = "Member";
-          const { error } = await admin.auth.admin.updateUserById(target.id, { app_metadata: { org_id: callerOrg, role: addRole } });
+          // joined_via marks an account that existed before this org added it:
+          // only a SuperAdmin may issue recovery credentials for it (tenant-admin),
+          // so adding someone can never be turned into taking over their account.
+          const { error } = await admin.auth.admin.updateUserById(target.id, { app_metadata: { org_id: callerOrg, role: addRole, joined_via: "add_existing" } });
           if (error) return json({ error: error.message }, 500);
           await audit(admin, callerOrg, who.user.id, target.id, "user.organization_assigned", { org_id: tOrg, role: roleOf(target) }, { org_id: callerOrg, role: addRole });
           return json({ ok: true, id: target.id, email: addEmail, org_id: callerOrg, role: addRole });
@@ -184,6 +226,12 @@ Deno.serve(async (req) => {
         if (sOrg) sMeta.org_id = sOrg;
         const { error } = await admin.auth.admin.updateUserById(target.id, { app_metadata: sMeta });
         if (error) return json({ error: error.message }, 500);
+        // Same as the update path: a move drops the old org's memberships and
+        // ends the user's sessions.
+        if (sOrg && tOrg && sOrg !== tOrg) {
+          await admin.rpc("admin_detach_user_from_org", { p_user_id: target.id, p_org_id: tOrg });
+        }
+        if (sOrg && sOrg !== tOrg) await revokeSessions(admin, target.id);
         await audit(admin, sOrg || tOrg, who.user.id, target.id, "user.organization_assigned", { org_id: tOrg, role: roleOf(target) }, { org_id: sOrg || tOrg, role: addRole });
         return json({ ok: true, id: target.id, email: addEmail, org_id: sOrg, role: addRole });
       }
@@ -243,8 +291,19 @@ Deno.serve(async (req) => {
         }
         meta.role = newRole;
       }
+      // A manager may not change their own role or capabilities.
+      if (callerIsManager && userId === who.user.id && (body.role !== undefined || body.caps !== undefined)) {
+        return json({ error: "You can't change your own role or permissions." }, 403);
+      }
       if (body.caps !== undefined) {
-        if (!Array.isArray(body.caps)) return json({ error: "caps must be an array." }, 400);
+        if (!Array.isArray(body.caps) || body.caps.length > 100 ||
+            body.caps.some((c: any) => typeof c !== "string" || !/^[a-z]+\.[a-z_]{1,40}$/.test(c))) {
+          return json({ error: "caps must be an array of permission keys." }, 400);
+        }
+        // A narrowed manager can't grant a permission they don't hold.
+        if (callerIsManager && callerCaps && body.caps.some((c: string) => !callerCaps.includes(c))) {
+          return json({ error: "You can't grant a permission you don't have." }, 403);
+        }
         meta.caps = body.caps;
       }
       // org: only a super admin may (re)assign; a manager may never move a user
@@ -268,6 +327,16 @@ Deno.serve(async (req) => {
       }
       const { data: upd, error: updErr } = await admin.auth.admin.updateUserById(userId, updatePayload);
       if (updErr) return json({ error: updErr.message }, 500);
+      // Moving a user out of an org: drop their old project/team memberships.
+      // Revoke or move: end their sessions so the old JWT claims stop at once.
+      const oldOrg = orgOf(tgt.user);
+      const orgChanged = meta.org_id !== undefined && meta.org_id !== oldOrg;
+      if (orgChanged && oldOrg) {
+        await admin.rpc("admin_detach_user_from_org", { p_user_id: userId, p_org_id: oldOrg });
+      }
+      if (orgChanged || (Array.isArray(meta.caps) && meta.caps.length === 0)) {
+        await revokeSessions(admin, userId);
+      }
       await audit(admin, (meta.org_id !== undefined ? meta.org_id : orgOf(tgt.user)), who.user.id, userId,
                   "user.updated", { role: roleOf(tgt.user), org_id: orgOf(tgt.user), caps: tgt.user.app_metadata?.caps || null, name: tgt.user.user_metadata?.name || tgt.user.user_metadata?.full_name || "" },
                   { role: meta.role !== undefined ? meta.role : roleOf(tgt.user), org_id: meta.org_id !== undefined ? meta.org_id : orgOf(tgt.user), caps: meta.caps !== undefined ? meta.caps : tgt.user.app_metadata?.caps || null, name: setName ? nm : tgt.user.user_metadata?.name || tgt.user.user_metadata?.full_name || "" });

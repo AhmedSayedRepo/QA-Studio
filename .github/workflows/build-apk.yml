@@ -237,12 +237,12 @@ jobs:
             echo "::error::re-running this workflow."
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > qa-studio-release.jks
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/qa-studio-release.jks"
 
       - name: Build APK
         working-directory: /tmp/mobile
         env:
-          FLET_ANDROID_SIGNING_KEY_STORE: /tmp/mobile/qa-studio-release.jks
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/qa-studio-release.jks
           FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -297,7 +297,7 @@ jobs:
       - name: Patch host Activity to FlutterFragmentActivity + rebuild
         working-directory: /tmp/mobile
         env:
-          FLET_ANDROID_SIGNING_KEY_STORE: /tmp/mobile/qa-studio-release.jks
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/qa-studio-release.jks
           FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

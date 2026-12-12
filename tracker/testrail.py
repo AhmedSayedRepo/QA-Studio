@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 
 from .base import Backend, Capability
 from .errors import NotConfigured, TrackerError
-from .http import TrackerSession
+from .http import TrackerSession, require_strict_host
 from .models import (
     Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TestCase, User,
 )
@@ -71,6 +71,8 @@ def validate_testrail_url(url, allow_any_host=False):
     if not host:
         raise NotConfigured("TestRail URL has no host.",
                             remedy="e.g. https://your-org.testrail.io")
+    # Check the host in the form the HTTP stack will use (see http.py).
+    require_strict_host(raw, host, "TestRail", "https://your-org.testrail.io")
     try:
         addr = ipaddress.ip_address(host.strip("[]"))
     except ValueError:

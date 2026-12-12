@@ -548,7 +548,13 @@ def set_credentials(provider=None, api_key=None, pat=None, gmail=None,
         GMAIL_SENDER_NAME = gmail_sender_name.strip()
 
 
-def reset_session_credentials(org="", pat=""):
+_DEFAULT_GMAIL_SENDER = GMAIL_SENDER
+_DEFAULT_GMAIL_SENDER_NAME = GMAIL_SENDER_NAME
+_DEFAULT_API_KEYS = {p: (c or {}).get("api_key", "") for p, c in AI_CONFIG.items()}
+
+
+def reset_session_credentials(org="", pat="", gmail="", gmail_sender="",
+                              gmail_sender_name=""):
     """Explicitly reset the per-account engine globals (AZURE_ORG, AZURE_PAT)
     to a specific account's own saved values (or blank) — called on every
     account switch (main.py's _switch_user_creds).
@@ -568,9 +574,23 @@ def reset_session_credentials(org="", pat=""):
     originally happened — some call sites did it, some didn't) so any FUTURE
     per-account global follows the same explicit-reset rule from one obvious
     place instead of needing to be independently rediscovered."""
-    global AZURE_ORG, AZURE_PAT
+    global AZURE_ORG, AZURE_PAT, GMAIL_APP_PASS, GMAIL_SENDER, GMAIL_SENDER_NAME
     AZURE_ORG = (org or "").strip()
     AZURE_PAT = pat or ""
+    # The SDK clients carry the previous account's org and PAT.
+    clear_azure_sdk()
+    # SECURITY: the previous account's mail App Password and AI keys must not
+    # survive a switch (they were sent and synced by the next account). Each
+    # account reconnects with its own saved keys after a switch.
+    GMAIL_APP_PASS = gmail or ""
+    GMAIL_SENDER = (gmail_sender or "").strip() or _DEFAULT_GMAIL_SENDER
+    GMAIL_SENDER_NAME = (gmail_sender_name or "").strip() or _DEFAULT_GMAIL_SENDER_NAME
+    for _p, _k in _DEFAULT_API_KEYS.items():
+        if _p in AI_CONFIG:
+            AI_CONFIG[_p]["api_key"] = _k
+    # Caches filled from the previous account's tracker.
+    _project_members_cache.clear()
+    _FIELD_REF_CACHE.clear()
 
 
 def current_model(provider=None):
@@ -2313,10 +2333,25 @@ def parse_json_robust(raw):
 # ═══════════════════════════════════════════════════════════════════════════════
 _wit_client = None
 _test_client = None
+# (AZURE_ORG, AZURE_PAT) the SDK clients above were built with. A client built
+# for one signed-in account must never serve the next one after a switch.
+_sdk_identity = None
+
+
+def clear_azure_sdk():
+    """Drop the SDK clients (called when the per-account credentials change)."""
+    global _wit_client, _test_client, _sdk_identity
+    _wit_client = _test_client = _sdk_identity = None
+
+
+def azure_sdk_ready():
+    """True when SDK clients exist AND were built for the current AZURE_ORG/PAT."""
+    return _wit_client is not None and _sdk_identity == (AZURE_ORG, AZURE_PAT)
+
 
 def connect_azure_sdk(project):
     """Initialize the azure-devops SDK clients. Returns (wit_client, test_client)."""
-    global _wit_client, _test_client
+    global _wit_client, _test_client, _sdk_identity
     from azure.devops.connection import Connection
     from msrest.authentication import BasicAuthentication
     # The SDK path (every work-item create/update/read) never goes through
@@ -2327,6 +2362,7 @@ def connect_azure_sdk(project):
     conn = Connection(base_url=org_url, creds=creds)
     _wit_client  = conn.clients.get_work_item_tracking_client()
     _test_client = conn.clients.get_test_client()
+    _sdk_identity = (AZURE_ORG, AZURE_PAT)
     return _wit_client, _test_client
 
 
@@ -2381,7 +2417,7 @@ def _match_identity(name, allowed):
 def assign_tester(project, work_item_id, value, field_ref):
     """Write the identity/picklist field on one work item. Raises on failure."""
     from azure.devops.v7_0.work_item_tracking.models import JsonPatchOperation
-    if _wit_client is None:
+    if not azure_sdk_ready():
         connect_azure_sdk(project)
     patch = [JsonPatchOperation(op="add", path=f"/fields/{field_ref}", value=value)]
     _wit_client.update_work_item(patch, id=int(work_item_id))
@@ -2672,7 +2708,7 @@ def create_child_tasks(project, items, pat=None, cb=None):
     from azure.devops.v7_0.work_item_tracking.models import JsonPatchOperation
     pat = pat or AZURE_PAT
     cb = cb or (lambda *a, **k: None)
-    if _wit_client is None:
+    if not azure_sdk_ready():
         connect_azure_sdk(project)
     ok, created, errors = 0, [], []
     for it in items:
@@ -2841,11 +2877,35 @@ def _resolve_ac_links(criteria, project, cb=None, cache=None, current_id=None):
     return criteria + "\n\n" + "\n\n".join(blocks)
 
 
+_SHOT_FORMATS = ["PNG", "JPEG", "GIF", "WEBP"]
+_SHOT_MAX_BYTES = 20 * 1024 * 1024
+_SHOT_MAX_PIXELS = 40_000_000
+
+
 def _downscale_image(raw_bytes, max_dim=1024):
+    """Re-encode a tracker screenshot as a small JPEG.
+
+    SECURITY: the attachment is untrusted. Only the four web raster formats
+    are decoded (an EPS named .png would otherwise run Ghostscript), the
+    pixel count is bounded before decoding, and a rejected image returns
+    (None, None) so the caller drops it instead of sending the raw bytes."""
     try:
         from PIL import Image
         import io
-        img = Image.open(io.BytesIO(raw_bytes))
+        import warnings
+        if not raw_bytes or len(raw_bytes) > _SHOT_MAX_BYTES:
+            return None, None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            img = Image.open(io.BytesIO(raw_bytes), formats=_SHOT_FORMATS)
+            if str(img.format or "").upper() not in _SHOT_FORMATS:
+                return None, None
+            w0, h0 = img.size
+            if w0 * h0 > _SHOT_MAX_PIXELS or max(w0, h0) > 16384:
+                return None, None
+            if img.format == "JPEG":
+                img.draft("RGB", (max_dim, max_dim))
+            img.load()
         if img.mode in ("RGBA", "P", "LA"):
             img = img.convert("RGB")
         w, h = img.size
@@ -2856,7 +2916,7 @@ def _downscale_image(raw_bytes, max_dim=1024):
         img.save(out, format="JPEG", quality=80)
         return out.getvalue(), "image/jpeg"
     except Exception:
-        return raw_bytes, None
+        return None, None
 
 
 def fetch_story_screenshots(story):
@@ -2869,10 +2929,13 @@ def fetch_story_screenshots(story):
         if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
             continue
         try:
-            r = requests.get(rel.url, auth=("", AZURE_PAT), timeout=30)
+            with requests.get(rel.url, auth=("", AZURE_PAT), timeout=30, stream=True) as r:
+                body = r.raw.read(_SHOT_MAX_BYTES + 1, decode_content=True) if r.status_code == 200 else b""
             if r.status_code == 200:
-                raw, mt = _downscale_image(r.content)
-                media = mt or ("image/png" if ext == ".png" else "image/jpeg")
+                raw, mt = _downscale_image(body)
+                if raw is None:
+                    continue                 # not a safe, bounded raster image
+                media = mt or "image/jpeg"
                 shots.append({"b64": base64.b64encode(raw).decode(), "media_type": media, "name": fname})
         except Exception:
             pass
@@ -7467,6 +7530,23 @@ def export_usage_json(report):
     return p
 
 
+# ── Spreadsheet export safety ─────────────────────────────────────────────────
+# Exported cells carry tracker and user text (titles, names). openpyxl stores
+# any string that starts with "=" as a formula, which Excel then runs. These
+# exports never write formulas of their own, so every such value is kept as
+# literal text.
+
+def xlsx_literal_strings(wb):
+    """Turn every formula-looking string cell of an openpyxl workbook into text."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f" and isinstance(cell.value, str):
+                    cell.data_type = "s"
+    return wb
+
+
+
 def export_usage_xlsx(report):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -7504,6 +7584,7 @@ def export_usage_xlsx(report):
     for c, w in zip("ABCDEFGHI", (26, 28, 12, 22, 22, 8, 13, 13, 12)):
         ws.column_dimensions[c].width = w
     p = os.path.join(_usage_out_dir(), _usage_stamp(report) + ".xlsx")
+    xlsx_literal_strings(wb)
     wb.save(p)
     return p
 
@@ -13473,6 +13554,43 @@ def _ver_newer(remote, local):
 # writes AFTER a successful build. See check_mobile_update.
 MOBILE_RELEASE_TAG = "android-apk"
 MOBILE_VERSION_ASSET = "mobile-version.txt"
+MOBILE_EPOCH_ASSET = "mobile-signing-epoch.txt"
+
+
+def local_signing_epoch():
+    """The release-key epoch this APK was built with (mobile_signing.py)."""
+    try:
+        import mobile_signing
+        return int(mobile_signing.SIGNING_EPOCH)
+    except Exception:
+        return 1
+
+
+def remote_signing_epoch(timeout=6):
+    """Epoch of the PUBLISHED APK (mobile-signing-epoch.txt next to it). A
+    missing or unreadable marker means "same key" (None), never a reinstall."""
+    import time as _t
+    try:
+        r = requests.get(dist_download_url(MOBILE_EPOCH_ASSET, MOBILE_RELEASE_TAG)
+                         + f"?_={int(_t.time())}", headers={"Cache-Control": "no-cache"},
+                         timeout=timeout, allow_redirects=True)
+        if r.status_code == 200:
+            m = re.fullmatch(r"\s*(\d{1,4})\s*", r.text or "")
+            if m:
+                return int(m.group(1))
+    except Exception:
+        pass
+    return None
+
+
+def _with_reinstall_flag(res, timeout=6):
+    """Mark an available update as reinstall-only when the published APK was
+    signed with a newer release key than this one (see mobile_signing.py)."""
+    res["reinstall"] = False
+    if res.get("update"):
+        remote = remote_signing_epoch(timeout)
+        res["reinstall"] = bool(remote and remote > local_signing_epoch())
+    return res
 
 def check_mobile_update(timeout=6):
     """MOBILE update check — reads the version of the APK that is ACTUALLY
@@ -13501,9 +13619,11 @@ def check_mobile_update(timeout=6):
                          timeout=timeout, allow_redirects=True)
         if r.status_code == 200 and _clean_ver(r.text or ""):
             remote = _clean_ver(r.text or "")
-            return {"update": _ver_newer(remote, local), "local": local,
-                    "remote": remote, "error": None,
-                    "apk_url": dist_download_url("qa-studio.apk", MOBILE_RELEASE_TAG)}
+            return _with_reinstall_flag(
+                {"update": _ver_newer(remote, local), "local": local,
+                 "remote": remote, "error": None,
+                 "apk_url": dist_download_url("qa-studio.apk", MOBILE_RELEASE_TAG)},
+                timeout)
     except Exception:
         pass
     url = (f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/"
@@ -20489,6 +20609,19 @@ def _java_str(s):
             .replace("\n", " ").replace("\r", " ").replace("\t", " "))
 
 
+def _java_comment(s):
+    """Make tracker text safe inside a Java /* ... */ comment.
+
+    A story title or id comes from the tracker or an uploaded sheet. A '*/' in
+    it would close the comment and turn the rest of the text into Java source
+    of the generated test class. _java_str already doubles backslashes, so a
+    \\u002a\\u002f unicode escape cannot rebuild the terminator either."""
+    out = _java_str(s)
+    while "*/" in out:
+        out = out.replace("*/", "* /")
+    return out.replace("/*", "/ *")
+
+
 def _java_ident(s, fallback):
     out = re.sub(r"[^A-Za-z0-9_]", "", (s or "").title().replace(" ", ""))
     if not out or not (out[0].isalpha() or out[0] == "_"):
@@ -20737,7 +20870,7 @@ def generate_selfhealing_test_class(story, cases, pkg, seed_sink=None):
     L.append("import org.testng.annotations.DataProvider;")
     L.append("import org.testng.annotations.Test;")
     L.append("")
-    L.append("/** Story %s — %s */" % (sid, _java_str(story.get("title", ""))))
+    L.append("/** Story %s — %s */" % (_java_comment(sid), _java_comment(story.get("title", ""))))
     L.append("public class %s extends BaseTest {" % cls)
     # Read by ReportMailer so the reports show the story title, not the class name.
     L.append('    public static final String QA_STORY = "%s";'
@@ -21270,7 +21403,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
     // ---- HTML (tables + inline styles: same look in Gmail/Outlook/browser) ----
     private static String esc(String v) {
-        return v == null ? "" : v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\"", "&quot;");
+        return v == null ? "" : v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&#39;");
     }
     private static String secs(long ms) {
         long s = Math.round(ms / 1000.0);
@@ -22178,6 +22311,17 @@ def git_clone_for_push(repo_dir, remote_url, token, branch="main", cb=None):
     import base64
     import subprocess
     cb = cb or (lambda *a, **k: None)
+    # SECURITY: the URL and branch come from a tenant's run parameters. Only a
+    # validated https remote is cloned, and "--" ends option parsing so a value
+    # that starts with "-" can never be read as a git option.
+    remote_url = str(remote_url or "").strip()
+    branch = str(branch or "main").strip()
+    ok_url, _msg = _validate_remote_url(remote_url)
+    local_repo = os.path.isabs(remote_url) and os.path.isdir(remote_url)   # tests / local mirrors
+    if not local_repo and (not ok_url or not remote_url.startswith("https://")):
+        return False, "Repository URL must be a valid https:// git URL."
+    if not branch or branch.startswith("-") or any(c in branch for c in " \t\r\n~^:?*[\\"):
+        return False, "Branch name is not valid."
     os.makedirs(repo_dir, exist_ok=True)
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if str(remote_url).startswith("https://") and token:
@@ -22185,7 +22329,7 @@ def git_clone_for_push(repo_dir, remote_url, token, branch="main", cb=None):
                     "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + base64.b64encode(
                         ("x-access-token:%s" % token).encode()).decode()})
     try:
-        p = subprocess.run(["git", "clone", "--branch", branch, "--single-branch", remote_url, repo_dir],
+        p = subprocess.run(["git", "clone", "--branch", branch, "--single-branch", "--", remote_url, repo_dir],
                            capture_output=True, text=True, env=env, timeout=600)
     except Exception as exc:
         return False, "git clone failed: %s" % exc

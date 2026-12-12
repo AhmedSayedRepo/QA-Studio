@@ -24,3 +24,11 @@ class OpenFile(Service):
         Never raises — failures come back as a string so the caller can fall
         back to the share sheet."""
         return str(await self._invoke_method("open", {"path": path}) or "")
+
+    async def uninstall(self, package: str) -> str:
+        """Show Android's "Uninstall this app?" prompt for `package` (needs
+        REQUEST_DELETE_PACKAGES). Returns "done" when the prompt was opened,
+        "settings" when only the app's system settings page could be opened
+        (the user taps Uninstall there), or "error". Never raises."""
+        return str(await self._invoke_method(
+            "uninstall", {"package": package}) or "")

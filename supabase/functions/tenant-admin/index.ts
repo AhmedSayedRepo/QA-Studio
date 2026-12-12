@@ -151,6 +151,14 @@ function imagePayload(body: Body): { bytes: Uint8Array; mime: string; extension:
   } catch (_) { return null; }
 }
 
+// user_metadata is writable by the user through the Auth API, so a stored
+// avatar_path is trusted only when it is exactly the path that upload_avatar
+// builds for this user. Anything else is treated as no avatar.
+function ownAvatarPath(user: User, path: unknown): string {
+  const clean = str(path, 500);
+  const ok = new RegExp(`^avatars/${user.id.replace(/[^0-9a-fA-F-]/g, "")}\\.(jpg|png|webp)$`).test(clean);
+  return ok ? clean : "";
+}
 async function signedAsset(admin: any, path: unknown): Promise<string> {
   const clean = str(path, 500);
   if (!clean) return "";
@@ -189,7 +197,10 @@ Deno.serve(async (req: Request) => {
   const { data: who, error: whoErr } = await client.auth.getUser(token);
   const caller = who?.user as User | undefined;
   if (whoErr || !caller) return out({ error: "Invalid or expired token." }, 401);
-  const callerRole = roleOf(caller), callerOrg = orgOf(caller), isSuper = SUPER.has(callerRole), isAdmin = ADMINS.has(callerRole);
+  // A soft-revoked account (explicit empty caps list) keeps its role label but no
+  // administrative authority.
+  const callerRevoked = capsOf(caller)?.length === 0;
+  const callerRole = roleOf(caller), callerOrg = orgOf(caller), isSuper = !callerRevoked && SUPER.has(callerRole), isAdmin = !callerRevoked && ADMINS.has(callerRole);
   const query = new URL(req.url).searchParams;
   const body: Body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   const requestedAction = str(body.action, 80);
@@ -213,7 +224,7 @@ Deno.serve(async (req: Request) => {
         const metadata = obj(caller.user_metadata);
         return out({
           organization_logo_url: await signedAsset(admin, profile?.logo_url),
-          avatar_url: await signedAsset(admin, metadata.avatar_path),
+          avatar_url: await signedAsset(admin, ownAvatarPath(caller, metadata.avatar_path)),
         });
       }
       if (query.get("view") === "audit") {
@@ -292,13 +303,17 @@ Deno.serve(async (req: Request) => {
       // membership needed for the assignment editor.
       let projectMembers: any = admin.from("project_memberships").select("project_id,user_id,access_level,created_at");
       let teamMembers: any = admin.from("team_memberships").select("team_id,user_id,role,created_at");
-      if (pids.size) projectMembers = projectMembers.in("project_id", [...pids]);
-      if (tids.size) teamMembers = teamMembers.in("team_id", [...tids]);
+      // Always scope to this organization's ids. These run with the service role,
+      // so an organization with no projects (or no teams) must get an empty list
+      // here, never an unfiltered query over every tenant's memberships.
+      projectMembers = projectMembers.in("project_id", [...pids]);
+      teamMembers = teamMembers.in("team_id", [...tids]);
       if (!isAdmin) {
         projectMembers = projectMembers.eq("user_id", caller.id);
         teamMembers = teamMembers.eq("user_id", caller.id);
       }
-      const [pms, tms] = await Promise.all([projectMembers, teamMembers]);
+      const none = { data: [], error: null };
+      const [pms, tms] = await Promise.all([pids.size ? projectMembers : none, tids.size ? teamMembers : none]);
       for (const result of [pms, tms]) if (result.error) return out({ error: result.error.message }, 500);
       const projectMemberships = pms.data ?? [];
       const teamMemberships = tms.data ?? [];
@@ -339,7 +354,7 @@ Deno.serve(async (req: Request) => {
     }
     if (action === "remove_avatar") {
       const before = obj(caller.user_metadata);
-      const path = str(before.avatar_path, 500);
+      const path = ownAvatarPath(caller, before.avatar_path);
       if (path) {
         const { error: removeError } = await admin.storage.from(ASSET_BUCKET).remove([path]);
         if (removeError) return out({ error: removeError.message }, 500);
@@ -380,7 +395,15 @@ Deno.serve(async (req: Request) => {
     }
     if (action === "upsert_project") {
       const id = str(body.id, 80), external_key = str(body.external_key, 160), name = str(body.name, 240); if (!external_key || !name) return out({ error: "Project key and name are required." }, 400);
-      const before = id ? (await admin.from("organization_projects").select("*").eq("id", id).eq("org_id", orgId).maybeSingle()).data ?? {} : {};
+      // Without an id the upsert is keyed on (org_id, external_key): read that
+      // row too, so its current source is checked before it is overwritten.
+      const before = (id
+        ? (await admin.from("organization_projects").select("*").eq("id", id).eq("org_id", orgId).maybeSingle()).data
+        : (await admin.from("organization_projects").select("*").eq("org_id", orgId).eq("external_key", external_key).maybeSingle()).data) ?? {};
+      // An id names an existing row: it must belong to this organization. The
+      // upsert below is keyed on id, so a foreign id would otherwise move another
+      // tenant's project into this organization.
+      if (id && !before.id) return out({ error: "Project not found in this organization." }, 404);
       const previousSource = str(before.source_backend, 40) || "manual";
       const source_backend = str(body.source_backend, 40) || previousSource;
       if (!PROJECT_SOURCES.has(source_backend)) return out({ error: "Unsupported project backend." }, 400);
@@ -416,6 +439,7 @@ Deno.serve(async (req: Request) => {
     if (action === "upsert_team") {
       const id = str(body.id, 80), name = str(body.name, 240); if (!name) return out({ error: "Team name is required." }, 400);
       const before = id ? (await admin.from("organization_teams").select("*").eq("id", id).eq("org_id", orgId).maybeSingle()).data ?? {} : {};
+      if (id && !before.id) return out({ error: "Team not found in this organization." }, 404);
       const { data, error } = await admin.from("organization_teams").upsert(id ? { id, org_id: orgId, name, description: str(body.description, 2000) || null } : { org_id: orgId, name, description: str(body.description, 2000) || null }, { onConflict: id ? "id" : "org_id,name" }).select().single(); if (error) return out({ error: error.message }, 500);
       await writeAudit(admin, orgId, caller, "team.upserted", "team", data.id, before, data); return out({ ok: true, team: data });
     }
@@ -472,19 +496,33 @@ Deno.serve(async (req: Request) => {
       // administrator to the explicit recovery flow, which safely changes the
       // password and consequently ends that user's active Supabase session.
       if (action === "force_signout") {
-        return out({ error: "Use Send recovery credentials to end this user's sessions securely." }, 409);
+        // End every session of the user (database function; GoTrue's signOut
+        // needs the user's own session JWT, which an administrator never has).
+        const { error: sErr } = await admin.rpc("admin_revoke_user_sessions", { p_user_id: userId });
+        if (sErr) return out({ error: sErr.message }, 500);
+        await writeAudit(admin, orgOf(target), caller, "user.sessions_revoked", "user", userId, {}, {}, { email: target.email });
+        return out({ ok: true });
       }
       if (action === "recovery_email" || action === "recovery_link") {
         // Password changes terminate the target user's Supabase session. Do
         // not call admin.signOut(userId): that API expects a session JWT and a
         // UUID would be sent to GoTrue as a malformed token.
+        // An account that existed before an Org Manager added it to this org
+        // (admin-users add_existing_email) is not the manager's to recover:
+        // that would hand them someone else's account.
+        if (!isSuper && (target.app_metadata as any)?.joined_via === "add_existing") {
+          return out({ error: "Only a SuperAdmin can issue recovery credentials for this account." }, 403);
+        }
         const tempPassword = temporaryPassword();
-        const metadata = { ...(target.app_metadata ?? {}), must_reset: true };
+        // GoTrue merges app_metadata keys, so send only the flag: writing back
+        // a full copy could undo a concurrent role/caps/org change.
         const { error: resetError } = await admin.auth.admin.updateUserById(userId, {
           password: tempPassword,
-          app_metadata: metadata,
+          app_metadata: { must_reset: true },
         });
         if (resetError) return out({ error: resetError.message }, 500);
+        // An admin password change does not end sessions in GoTrue: do it here.
+        await admin.rpc("admin_revoke_user_sessions", { p_user_id: userId });
         // Never record the temporary password in audit data or persistent app
         // state. It exists only in this authenticated function response.
         await writeAudit(admin, orgOf(target), caller, "user.recovery_credentials_issued", "user", userId, {}, { must_reset: true }, { email: target.email });
@@ -495,7 +533,7 @@ Deno.serve(async (req: Request) => {
       const status = action === "suspend" ? "suspended" : "active", row = { user_id: userId, org_id: orgOf(target), status, access_expires_at: expires, suspended_at: status === "suspended" ? new Date().toISOString() : null, suspended_by: status === "suspended" ? caller.id : null, suspension_reason: status === "suspended" ? str(body.reason, 500) || null : null, updated_at: new Date().toISOString(), updated_by: caller.id };
       const { error } = await admin.from("user_lifecycle").upsert(row, { onConflict: "user_id" }); if (error) return out({ error: error.message }, 500);
       const { error: authError } = await admin.auth.admin.updateUserById(userId, { ban_duration: status === "suspended" ? "876000h" : "none" }); if (authError) return out({ error: authError.message }, 500);
-      if (status === "suspended") await admin.auth.admin.signOut(userId, "global"); await writeAudit(admin, orgOf(target), caller, `user.lifecycle.${status}`, "user", userId, before, row, { reason: row.suspension_reason }); return out({ ok: true });
+      if (status === "suspended") await admin.rpc("admin_revoke_user_sessions", { p_user_id: userId }); await writeAudit(admin, orgOf(target), caller, `user.lifecycle.${status}`, "user", userId, before, row, { reason: row.suspension_reason }); return out({ ok: true });
     }
     return out({ error: "Unsupported administration action." }, 400);
   } catch (error) { return out({ error: String(error) }, 500); }

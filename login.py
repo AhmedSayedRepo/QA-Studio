@@ -51,7 +51,7 @@ def _remove_login(app, email):
     app.creds["saved_logins"] = [l for l in _saved_logins(app)
                                  if (l.get("email") or "").lower() != (email or "").lower()]
     try:
-        store.save(app.creds)
+        store.save(app.creds, intentional=True)
     except Exception:
         pass
 

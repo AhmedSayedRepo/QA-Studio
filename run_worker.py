@@ -257,9 +257,15 @@ def _cb(kind, payload):
     """The engine's cb — same (kind, payload) protocol as the desktop UI.
     Also mirrored to stdout so the Actions job log doubles as a raw trace."""
     global _ev_seq
+    # SECURITY: payloads hold tenant data (stories, logs, results) and the
+    # Actions job log may be readable by people who are not trusted with it.
+    # The raw trace is opt-in (QA_WORKER_TRACE=1); by default only the kind.
     try:
-        line = json.dumps({"kind": kind, "payload": payload}, ensure_ascii=False)
-        print(line[:2000], flush=True)
+        if os.environ.get("QA_WORKER_TRACE") == "1":
+            line = json.dumps({"kind": kind, "payload": payload}, ensure_ascii=False)
+            print(line[:2000], flush=True)
+        else:
+            print(json.dumps({"kind": kind}), flush=True)
     except Exception:
         pass
     pd = payload if isinstance(payload, dict) else {"value": payload}

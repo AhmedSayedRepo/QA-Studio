@@ -1767,6 +1767,7 @@ def export_xlsx(app):
     for c, wdt in zip("ABCDEFGH", _widths):
         ws.column_dimensions[c].width = wdt
     p = os.path.join(_out_dir(), _stamp(app) + ".xlsx")
+    E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)
     return p
 
@@ -1976,8 +1977,9 @@ def export_pdf(app):
     def _id_cell(sid):                       # story id -> clickable Azure link
         return Paragraph(
             f'<link href="{_wi_url(d["project"], sid, d)}"><u>{sid}</u></link>', _id_style)
-    elems = [Paragraph(_ar(d.get("report_title") or "Regression Test Plan"), styles["Title"]),
-             Paragraph(_ar(d['plan_name'] or d['project']),
+    from xml.sax.saxutils import escape as _xml_escape   # Paragraph text is markup
+    elems = [Paragraph(_ar(_xml_escape(d.get("report_title") or "Regression Test Plan")), styles["Title"]),
+             Paragraph(_ar(_xml_escape(d['plan_name'] or d['project'])),
                        styles["Normal"]),
              Spacer(1, 8 * mm)]
     # Sprint Plan has no test-case counts → drop the cases column/total.

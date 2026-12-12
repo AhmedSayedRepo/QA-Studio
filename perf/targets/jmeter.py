@@ -33,13 +33,36 @@ from ..ports import (CancelCheck, OnEvent, PerfRunCancelled, PerfTarget,
 _VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
+# A ${ that does not open a plain variable reference: a function call such as
+# ${__groovy(...)}, or a nested ${...${...}}. Plain ${name} references only read
+# a JMeter variable and stay live for scenarios that already use them.
+_LITERAL_FN_RE = re.compile(r"(\\*)\$\{(?![A-Za-z_][A-Za-z0-9_.]*\})")
+
+
+def _neutralize_jm(s: str) -> str:
+    """Make the ${ function calls in the scenario text literal for JMeter.
+
+    Step text, HAR values and curl input are data. JMeter evaluates ${...} in
+    a sampler field, so a literal ${__groovy(...)} there runs as code when the
+    plan runs. JMeter reads \\${ as a literal ${, and \\\\ as one backslash,
+    so the backslashes before a ${ are doubled and one more is added."""
+    return _LITERAL_FN_RE.sub(lambda m: m.group(1) * 2 + "\\${", s or "")
+
+
 def _to_jm(s: str) -> str:
-    """IR placeholder {{var}} -> JMeter ${var}."""
-    return _VAR_RE.sub(r"${\1}", s or "")
+    """IR placeholder {{var}} -> JMeter ${var}. A function call or nested ${
+    that the scenario text itself holds is made literal first."""
+    return _VAR_RE.sub(r"${\1}", _neutralize_jm(s or ""))
 
 
 def _x(s: str) -> str:
     return escape(_to_jm(s or ""))
+
+
+def _xn(s: str) -> str:
+    """XML-escape a name field (test name, header name, method) after making
+    its ${ function calls literal: JMeter evaluates functions there too."""
+    return escape(_neutralize_jm(s or ""))
 
 
 def _split_url(url: str):
@@ -56,7 +79,7 @@ def _split_url(url: str):
 
 def _testplan(title: str) -> str:
     return (
-        f'<TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="{escape(title)}" enabled="true">'
+        f'<TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="{_xn(title)}" enabled="true">'
         '<boolProp name="TestPlan.functional_mode">false</boolProp>'
         '<boolProp name="TestPlan.serialize_threadgroups">false</boolProp>'
         '<elementProp name="TestPlan.user_defined_variables" elementType="Arguments" '
@@ -119,7 +142,7 @@ def _csv_dataset(data: DataSource) -> str:
 def _transaction(name: str) -> str:
     return (
         f'<TransactionController guiclass="TransactionControllerGui" testclass="TransactionController" '
-        f'testname="{escape(name)}" enabled="true">'
+        f'testname="{_xn(name)}" enabled="true">'
         '<boolProp name="TransactionController.parent">false</boolProp>'
         '<boolProp name="TransactionController.includeTimers">false</boolProp>'
         '</TransactionController>'
@@ -128,7 +151,7 @@ def _transaction(name: str) -> str:
 
 def _sampler(req: PerfRequest) -> str:
     proto, domain, port, path = _split_url(req.url)
-    name = f"{req.method} {path}"
+    name = f"{_neutralize_jm(req.method)} {path}"
     body_arg = ""
     raw = "false"
     if req.body:
@@ -149,7 +172,7 @@ def _sampler(req: PerfRequest) -> str:
         f'<stringProp name="HTTPSampler.port">{escape(port)}</stringProp>'
         f'<stringProp name="HTTPSampler.protocol">{escape(proto)}</stringProp>'
         f'<stringProp name="HTTPSampler.path">{escape(path)}</stringProp>'
-        f'<stringProp name="HTTPSampler.method">{escape(req.method)}</stringProp>'
+        f'<stringProp name="HTTPSampler.method">{_xn(req.method)}</stringProp>'
         f'<boolProp name="HTTPSampler.postBodyRaw">{raw}</boolProp>'
         '<boolProp name="HTTPSampler.follow_redirects">true</boolProp>'
         '<boolProp name="HTTPSampler.use_keepalive">true</boolProp>'
@@ -169,7 +192,7 @@ def _headermanager(req: PerfRequest) -> str:
             continue
         rows += (
             '<elementProp name="" elementType="Header">'
-            f'<stringProp name="Header.name">{escape(k)}</stringProp>'
+            f'<stringProp name="Header.name">{_xn(k)}</stringProp>'
             f'<stringProp name="Header.value">{_x(v)}</stringProp>'
             '</elementProp>'
         )
@@ -218,8 +241,8 @@ def _extractor_children(req: PerfRequest) -> str:
         if ex.json_path:
             out += (
                 '<JSONPostProcessor guiclass="JSONPostProcessorGui" testclass="JSONPostProcessor" '
-                f'testname="Extract {escape(ex.var)}" enabled="true">'
-                f'<stringProp name="JSONPostProcessor.referenceNames">{escape(ex.var)}</stringProp>'
+                f'testname="Extract {_xn(ex.var)}" enabled="true">'
+                f'<stringProp name="JSONPostProcessor.referenceNames">{_xn(ex.var)}</stringProp>'
                 f'<stringProp name="JSONPostProcessor.jsonPathExprs">{escape(ex.json_path)}</stringProp>'
                 '<stringProp name="JSONPostProcessor.match_numbers">1</stringProp>'
                 '</JSONPostProcessor><hashTree/>'
@@ -227,9 +250,9 @@ def _extractor_children(req: PerfRequest) -> str:
         elif ex.regex:
             out += (
                 '<RegexExtractor guiclass="RegexExtractorGui" testclass="RegexExtractor" '
-                f'testname="Extract {escape(ex.var)}" enabled="true">'
+                f'testname="Extract {_xn(ex.var)}" enabled="true">'
                 '<stringProp name="RegexExtractor.useHeaders">false</stringProp>'
-                f'<stringProp name="RegexExtractor.refname">{escape(ex.var)}</stringProp>'
+                f'<stringProp name="RegexExtractor.refname">{_xn(ex.var)}</stringProp>'
                 f'<stringProp name="RegexExtractor.regex">{escape(ex.regex)}</stringProp>'
                 '<stringProp name="RegexExtractor.template">$1$</stringProp>'
                 '<stringProp name="RegexExtractor.match_number">1</stringProp>'

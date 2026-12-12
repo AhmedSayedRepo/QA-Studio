@@ -28,6 +28,7 @@ import engine as E
 import backend_setup
 import strings
 import image_assets
+from xml.sax.saxutils import escape as _xml_escape
 
 # A story can get up to this many child tasks in one "Create child tasks" run
 # (a batch/patch of tasks per story) — keeps a single run bounded and the UI
@@ -741,6 +742,7 @@ def _tm_export_xlsx(app, res):
     for c, w in zip("ABCDEF", [10, 46, 30, 14, 20, 20]):
         ws.column_dimensions[c].width = w
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".xlsx")
+    E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)
     return p
 
@@ -762,8 +764,11 @@ def _tm_export_pdf(app, res):
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".pdf")
     doc = SimpleDocTemplate(p, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm)
     elems = [Paragraph(R._ar("Task Workload Report"), styles["Title"]),
-             Paragraph(R._ar(f"{app.project} · {res.get('iteration', '')} · "
-                            f"{res.get('assignee_name') or res.get('assignee', '')}"), styles["Normal"]),
+             # Paragraph parses its text as markup (<img>, <a>, <font>): escape
+             # the tracker values so a name cannot inject tags.
+             Paragraph(R._ar(_xml_escape(f"{app.project} · {res.get('iteration', '')} · "
+                                         f"{res.get('assignee_name') or res.get('assignee', '')}")),
+                       styles["Normal"]),
              Spacer(1, 8 * mm)]
     data = [["ID", "Title", "Story", "State", "Est.", "Completed"]]
     for t in res.get("tasks", []):

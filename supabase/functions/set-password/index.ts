@@ -64,14 +64,21 @@ Deno.serve(async (req) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Preserve the user's existing app_metadata (role / org_id / caps); only clear
-  // the forced-reset flag alongside the new password.
-  const existing = (who.user.app_metadata) || {};
-  const meta = { ...existing };
-  delete meta.must_reset;
+  // An inactive or expired account may not change its password (and so clear
+  // must_reset) on its own.
+  const { data: life } = await admin.from("user_lifecycle")
+    .select("status,access_expires_at").eq("user_id", who.user.id).maybeSingle();
+  if (life?.status && life.status !== "active") return json({ error: "Your account is not active." }, 403);
+  if (life?.access_expires_at && Date.parse(life.access_expires_at) <= Date.now()) {
+    return json({ error: "Your account access has expired." }, 403);
+  }
+
+  // GoTrue merges app_metadata keys: send only the flag. Writing back the copy
+  // read at the start of this request could undo a concurrent revoke, role
+  // change or org move made by an admin in the meantime.
   const { error: upErr } = await admin.auth.admin.updateUserById(who.user.id, {
     password,
-    app_metadata: { ...meta, must_reset: false },
+    app_metadata: { must_reset: false },
   });
   if (upErr) return json({ error: upErr.message }, 500);
   return json({ ok: true });

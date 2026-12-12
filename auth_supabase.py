@@ -486,16 +486,13 @@ def _save_session(data):
 
 # ── Identity helpers ─────────────────────────────────────────────────────────
 def _role_of(user):
-    """Role from the SIGNED app_metadata (admin-set), then user_metadata, else the
-    least-privilege default. app_metadata is not user-editable, so it's the safe
-    source for authorization."""
+    """Role from the SIGNED app_metadata (admin-set) only, else the
+    least-privilege default. user_metadata is user-editable, so it must never
+    grant a role (SECURITY)."""
     if not user:
         return DEFAULT_ROLE
-    for src in (user.get("app_metadata") or {}, user.get("user_metadata") or {}):
-        role = src.get("role")
-        if role:
-            return role
-    return DEFAULT_ROLE
+    role = (user.get("app_metadata") or {}).get("role")
+    return role or DEFAULT_ROLE
 
 
 def _caps_raw(user):
@@ -874,9 +871,15 @@ def resend_confirmation(email):
 
 def sign_out():
     """Revoke the session server-side (best effort) and wipe the encrypted cache."""
+    # Refresh first: after an idle auto-logout the cached JWT has often expired,
+    # and GoTrue then refuses /logout and the refresh token stays valid.
+    try:
+        fresh_token = access_token()
+    except Exception:
+        fresh_token = ""
     with _lock:
         data = _load_session()
-        token = (data or {}).get("access_token")
+        token = fresh_token or (data or {}).get("access_token")
         if token:
             try:
                 _client().post(f"{SUPABASE_URL}/auth/v1/logout",
@@ -1109,8 +1112,12 @@ def admin_revoke_access(user_id):
     """Admin-only SOFT revoke: strip every capability so the account remains and the
     user can still sign in, but has access to nothing until a role is set again.
     Fully reversible (set any role to restore). Uses the existing admin-users Edge
-    Function — no backend change. Returns (ok, msg)."""
-    ok, err = _admin_post({"user_id": user_id, "caps": []})
+    Function. Returns (ok, msg).
+
+    The role is lowered to Viewer as well: the server functions authorise
+    administrators by role, so clearing only the caps left a revoked
+    OrgManager/SuperAdmin with full server-side admin rights."""
+    ok, err = _admin_post({"user_id": user_id, "role": "Viewer", "caps": []})
     return (True, "Access revoked.") if ok else (False, err)
 
 

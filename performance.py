@@ -32,6 +32,32 @@ from perf import token_prefetch
 from perf.models import DataSource, LoadProfile, WORKLOAD_PRESETS
 from perf.ports import PerfRunCancelled
 
+
+def _perf_tmp(name):
+    """A path under a private, per-user folder of the temp directory.
+
+    The plan (with its auth headers), the data CSV and the reports used fixed
+    names directly in the temp folder; on a shared POSIX /tmp another user
+    could pre-create them. The folder is created owner-only and is not used
+    when it is a link or someone else's."""
+    import getpass
+    import stat
+    try:
+        user = re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser()) or "user"
+    except Exception:
+        user = "user"
+    base = os.path.join(tempfile.gettempdir(), f"qastudio-{user}")
+    try:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        if os.name != "nt":
+            st = os.lstat(base)
+            if (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode)
+                    or st.st_uid != os.getuid() or st.st_mode & 0o077):
+                base = tempfile.mkdtemp(prefix="qastudio-")
+    except OSError:
+        base = tempfile.mkdtemp(prefix="qastudio-")
+    return os.path.join(base, name)
+
 # An empty, fillable skeleton (NOT a fake journey) - shown in the Paste-JSON box
 # so the user sees the exact shape to fill in. Use {{variable}} placeholders that
 # a Data CSV can fill; id/story_id are optional.
@@ -455,12 +481,12 @@ def _add_worker(app):
 def _emit_worker(app):
     try:
         custom = (_get(app, "_perf_out_dir", "") or "").strip()
-        out = custom or os.path.join(tempfile.gettempdir(), "qastudio_perf")
+        out = custom or _perf_tmp("qastudio_perf")
         try:
             os.makedirs(out, exist_ok=True)
         except Exception as ex:
             _logline(app, f"Can't use that output folder ({ex}); using a temp folder.", "warn")
-            out = os.path.join(tempfile.gettempdir(), "qastudio_perf")
+            out = _perf_tmp("qastudio_perf")
             os.makedirs(out, exist_ok=True)
         app._perf_out = out
         _persist_out_dir(app)          # remember a typed folder too
@@ -1018,7 +1044,7 @@ def screen(app, _fragment=False):
 
         def work():
             try:
-                path = os.path.join(tempfile.gettempdir(), "qastudio_perf_report.html")
+                path = _perf_tmp("qastudio_perf_report.html")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(_report_html(app, res))
                 os.startfile(path)
@@ -1100,7 +1126,7 @@ def screen(app, _fragment=False):
                 import engine as E
                 html = _report_html(app, res)
                 attach = []
-                tmp_html = os.path.join(tempfile.gettempdir(), "qastudio_perf_report.html")
+                tmp_html = _perf_tmp("qastudio_perf_report.html")
                 with open(tmp_html, "w", encoding="utf-8") as f:
                     f.write(html)
                 attach.append(tmp_html)
@@ -1108,7 +1134,7 @@ def screen(app, _fragment=False):
                 if rdir and os.path.isdir(rdir):
                     try:
                         zp = shutil.make_archive(
-                            os.path.join(tempfile.gettempdir(), "qastudio_perf_dashboard"),
+                            _perf_tmp("qastudio_perf_dashboard"),
                             "zip", rdir)
                         attach.append(zp)
                     except Exception:

@@ -21,6 +21,14 @@ import platform_caps
 import strings
 from ui import hover_field
 
+
+def _csv_safe(value):
+    """Prefix a CSV cell that a spreadsheet would run as a formula with '."""
+    if isinstance(value, str) and value.lstrip(" ").startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
 _ROLES = ["Viewer", "Member", "Admin"]
 _PAGE = 25   # users per page
 
@@ -770,7 +778,10 @@ def screen(app):
                     writer = csv.DictWriter(f, fieldnames=["email", "name", "organization", "role", "status", "confirmed", "last_sign_in_at", "access_expires_at", "created_at"])
                     writer.writeheader()
                     for u in rows:
-                        writer.writerow({k: u.get(k, "") for k in writer.fieldnames} | {"organization": u.get("org_id", "")})
+                        row = {k: u.get(k, "") for k in writer.fieldnames} | {"organization": u.get("org_id", "")}
+                        # Names are self-chosen: a cell that starts with = + - @
+                        # would run as a formula in Excel, so it is kept as text.
+                        writer.writerow({k: _csv_safe(v) for k, v in row.items()})
                 app.ui_safe(lambda: app._toast(f"User export saved: {path}"))
                 if not platform_caps.is_mobile():
                     platform_caps.open_folder(out_dir)
