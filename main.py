@@ -10754,7 +10754,15 @@ class QAStudio:
         def work():
             try:
                 st = auth.remote_credentials_status()
-                if not (st and st.get("has_pat") and st.get("has_key")):
+                _bk = backend_setup.active(self.creds)
+                _need_pat = backend_setup.reads_stories_from_azure(self.creds)
+                _ready = bool(st and st.get("has_key")
+                              and (st.get("has_pat") or not _need_pat))
+                if _ready and _bk != "azure":
+                    # The worker needs THIS backend's settings in the vault.
+                    _ts = auth.tracker_credentials_status()
+                    _ready = bool(_ts and _ts.get("tracker_backend") == _bk)
+                if not _ready:
                     self._unbusy()
                     self._err(strings.t("main_sync_creds_first"))
                     return
@@ -10765,7 +10773,8 @@ class QAStudio:
                     case_style=getattr(self, "case_style", "manual"),
                     email_recipients=[e.strip() for e in
                                       (getattr(self, "emails", "") or "").split(",")
-                                      if e.strip()])
+                                      if e.strip()],
+                    backend=_bk)
                 self._unbusy()
                 if ok:
                     self._toast(strings.t("main_remote_queued", id=str(res)[:8]))
@@ -11343,17 +11352,32 @@ class QAStudio:
                 key = (cfg.get("api_key") or "").strip()
                 model = ((cfg.get("deployment") if prov == "azure_openai"
                           else cfg.get("model")) or "").strip()
-                pat = (E.AZURE_PAT or "").strip()
-                org = (E.AZURE_ORG or "").strip()
-                if not pat or not key:
-                    self.ui_safe(lambda: self._err(
-                        strings.t("au_msg_connect_first_sync")))
+                # Remote runs read stories from Azure DevOps, so the Azure
+                # org/PAT is only required (and only sent) when Azure is the
+                # active story source. On Jira + Zephyr there is no PAT and
+                # demanding one blocked Sync with a wrong "connect Azure" error.
+                _azure_src = backend_setup.reads_stories_from_azure(self.creds)
+                pat = (E.AZURE_PAT or "").strip() if _azure_src else ""
+                org = (E.AZURE_ORG or "").strip() if _azure_src else ""
+                if not key or (_azure_src and not pat):
+                    _k = ("au_msg_connect_first_sync" if _azure_src
+                          else "au_msg_connect_ai_first_sync")
+                    self.ui_safe(lambda: self._err(strings.t(_k)))
                     return
                 ok, msg = auth.sync_remote_credentials(
                     org, pat, prov, key, model,
                     gmail_sender=(E.GMAIL_SENDER or "").strip(),
                     gmail_sender_name=(E.GMAIL_SENDER_NAME or "").strip(),
                     gmail_app_pass=(E.GMAIL_APP_PASS or "").strip())
+                # Non-Azure backends: also send the tracker settings + tokens
+                # (Jira site/email/token, Zephyr token, ...) so the remote
+                # worker can read stories and write cases on that tracker.
+                _bk = backend_setup.active(self.creds)
+                if ok and _bk != "azure":
+                    ok, _tmsg = auth.sync_tracker_credentials(_bk, self.creds)
+                    msg = (strings.t("au_msg_sync_tracker_ok",
+                                     backend=backend_setup.label_for(_bk))
+                           if ok else _tmsg)
                 st = auth.remote_credentials_status() if ok else None
                 def _apply():
                     (self._toast if ok else self._err)(msg)

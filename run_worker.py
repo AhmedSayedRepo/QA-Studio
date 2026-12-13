@@ -158,6 +158,40 @@ def _apply_credentials(E, run, need_azure=True):
     return "environment credentials (no created_by on the run)"
 
 
+def _run_backend(run):
+    """The tracker this run targets: params.backend (written by the app for
+    non-Azure backends), else Azure — every run queued before this existed."""
+    b = str(((run.get("params") or {}).get("backend") or "azure")).strip().lower()
+    return b or "azure"
+
+
+def _tracker_app(run):
+    """Minimal stand-in for the desktop `app` that backend_setup needs
+    (generation_ops only reads app.creds and records app._run_case_keys).
+    Its creds come from the user's Vault (worker_get_tracker_credentials), and
+    the vault's backend must match the run's, so a stale sync can't silently
+    send a Jira run's writes somewhere else. Returns None for Azure runs."""
+    backend = _run_backend(run)
+    if backend == "azure":
+        return None
+    uid = str(run.get("created_by") or "").strip()
+    if not uid:
+        raise SystemExit("non-Azure remote runs need created_by (per-user credentials)")
+    rows = _sb("POST", "rpc/worker_get_tracker_credentials",
+               payload={"p_user_id": uid}) or []
+    t = rows[0] if rows else None
+    if not t or (t.get("tracker_backend") or "") != backend:
+        raise SystemExit(f"user {uid} has no {backend} credentials on file — "
+                         "open the app on that backend and use Settings → "
+                         "Remote runs → Sync now")
+    creds = {"backend": backend}
+    creds.update({k: v for k, v in (t.get("tracker_config") or {}).items()})
+    creds.update({k: v for k, v in (t.get("tracker_secrets") or {}).items()})
+    import types
+    return types.SimpleNamespace(creds=creds, project=run.get("project") or "",
+                                 _run_case_keys=[], _stories_source_note="")
+
+
 def _automation_secrets(run):
     """Git token / test-account password / authenticator secret for an
     automation run: Supabase Vault via the service-role-only
@@ -458,10 +492,8 @@ def _email_report(E, run, status, summary, rpt):
         if _secs not in (None, "", 0):
             stats["Time"] = E._fmt_secs(_secs)
         plan_url = None
-        if run.get("project") and run.get("plan_id"):
-            # Remote runs are Azure-only today (run_worker has no `app` object
-            # for backend_setup to read creds from), so this stays a direct URL
-            # build. Revisit when remote runs learn about non-Azure backends.
+        if run.get("project") and run.get("plan_id") and _run_backend(run) == "azure":
+            # Azure plan link. Non-Azure runs have no Azure plan to link to.
             plan_url = (f"https://dev.azure.com/{E.AZURE_ORG}/{run['project']}"
                         f"/_testPlans/define?planId={run['plan_id']}")
         # Same structured-log shape as the desktop's email_log build (icon ·
@@ -480,7 +512,8 @@ def _email_report(E, run, status, summary, rpt):
             rpt.get("action_items", []), rpt.get("skipped_items", []),
             per_story=rpt.get("per_story", []), plan_url=plan_url,
             total_secs=_secs, log_lines=email_log,
-            org=E.AZURE_ORG, project=run.get("project"))
+            org=(E.AZURE_ORG if _run_backend(run) == "azure" else None),
+            project=run.get("project"))
         ok, err = E.send_report(to, f"QA Studio — {tool_name} report", html)
         if ok:
             _cb("log", {"tone": "ok", "msg": f"Report emailed to {', '.join(to)}"})
@@ -519,24 +552,41 @@ def main():
         E.set_output_lang(run.get("output_lang") or "ar")
         E.set_case_style(run.get("case_style") or "manual")
         _auto_file = run["kind"] == "automation" and bool((run.get("params") or {}).get("file"))
-        cred_src = _apply_credentials(E, run, need_azure=not _auto_file)
+        _tapp = None if run["kind"] == "automation" else _tracker_app(run)
+        _ops = None
+        if _tapp is None:
+            cred_src = _apply_credentials(E, run, need_azure=not _auto_file)
+        else:
+            import backend_setup
+            cred_src = _apply_credentials(
+                E, run, need_azure=backend_setup.reads_stories_from_azure(_tapp.creds))
+            # After _apply_credentials: a hybrid's Azure half needs the PAT set.
+            _ops = backend_setup.generation_ops(_tapp)
+            cred_src += f" · {backend_setup.label_for(_run_backend(run))}"
         _cb("log", {"msg": f"Remote run starting — credentials: {cred_src}", "tone": "dim"})
         E.clear_stop()
-        story_ids = [int(s) for s in (run.get("story_ids") or [])]
+        _params = run.get("params") or {}
+        if _tapp is not None:
+            # Exact tracker refs (strings) as the app sent them.
+            story_ids = [str(s) for s in (_params.get("story_refs") or [])]
+            plan_id = str(_params.get("plan_ref") or run.get("plan_id") or "")
+        else:
+            story_ids = [int(s) for s in (run.get("story_ids") or [])]
+            plan_id = run["plan_id"]
         if run["kind"] == "automation":
             res = _run_automation(E, run, cb)
             done_box.update(res)
             if res.get("status") in ("blocked", "error"):
                 status = "error"
         elif run["kind"] == "titles":
-            E.run_titles(run["project"], run["plan_id"], story_ids, cb,
+            E.run_titles(run["project"], plan_id, story_ids, cb,
                          should_stop=_should_stop, on_ai_error=_on_ai_error,
-                         gate=_gate)
+                         gate=_gate, ops=_ops)
         else:
-            E.run_steps(run["project"], run["plan_id"], story_ids, cb,
+            E.run_steps(run["project"], plan_id, story_ids, cb,
                         should_stop=_should_stop,
                         existing_mode=run.get("existing_mode") or "skip",
-                        on_ai_error=_on_ai_error, gate=_gate)
+                        on_ai_error=_on_ai_error, gate=_gate, ops=_ops)
         summary = done_box.get("summary")
         if _should_stop() or (done_box.get("reason") in ("stopped", "stop")):
             status = "stopped"

@@ -103,6 +103,7 @@ class FakeApp:
                "_login_parallax"}
 
     def _entrance(self, ctl, *a, **k):
+        self.entrances = getattr(self, "entrances", 0) + 1
         return ctl
 
 
@@ -222,6 +223,12 @@ class ResetCodeScreens(unittest.TestCase):
         _field(app.view, "6-digit code").value = "123 456"
         self.click("Verify code")
         self.assertTrue(app.user and app.user["must_reset"])
+        # The Set-your-password card fades in once, even when background work
+        # redraws it right after the code is accepted.
+        before = getattr(app, "entrances", 0)
+        app.render()
+        app.render()
+        self.assertEqual(getattr(app, "entrances", 0), before)
         t = _texts(app.view)
         self.assertIn("Set your password", t)
         self.assertIn("Code accepted. Choose a new password for your account.", t)

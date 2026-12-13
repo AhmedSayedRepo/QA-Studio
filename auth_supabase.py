@@ -1761,8 +1761,16 @@ def sync_remote_credentials(azure_org, azure_pat, ai_provider, ai_api_key, ai_mo
     return True, "Credentials synced — remote runs will execute as you."
 
 
+def _as_int_or_zero(v):
+    try:
+        return int(str(v).strip())
+    except Exception:
+        return 0
+
+
 def enqueue_remote_run(kind, project, plan_id, story_ids, existing_mode="skip",
-                       output_lang="ar", email_recipients=None, case_style="manual"):
+                       output_lang="ar", email_recipients=None, case_style="manual",
+                       backend=None):
     """INSERT a remote_runs row AS the signed-in user (created_by = auth uid →
     the worker resolves THIS user's vault credentials). The DB trigger
     auto-dispatches the GitHub Actions workflow within seconds. Returns
@@ -1785,9 +1793,15 @@ def enqueue_remote_run(kind, project, plan_id, story_ids, existing_mode="skip",
     if current_org_id() and project_id == "":
         return False, ("This project is not configured for your organization. "
                        "An organization manager must add it and assign you first.")
+    _non_azure = bool(backend) and backend != "azure"
     row = {"kind": "titles" if str(kind).startswith("title") else "steps",
-           "project": str(project or ""), "plan_id": int(plan_id),
-           "story_ids": [int(s) for s in (story_ids or [])],
+           "project": str(project or ""),
+           # Azure ids are integers. Jira/Zephyr refs are strings (often
+           # numeric, sometimes keys): the exact refs travel in params and the
+           # legacy integer columns get the numeric value, or 0.
+           "plan_id": _as_int_or_zero(plan_id) if _non_azure else int(plan_id),
+           "story_ids": ([_as_int_or_zero(s) for s in (story_ids or [])] if _non_azure
+                         else [int(s) for s in (story_ids or [])]),
            "existing_mode": existing_mode or "skip",
            "output_lang": output_lang or "ar",
            "email_recipients": [e.strip() for e in (email_recipients or []) if e.strip()],
@@ -1797,6 +1811,10 @@ def enqueue_remote_run(kind, project, plan_id, story_ids, existing_mode="skip",
     # database that hasn't applied the case_style migration yet.
     if case_style == "automation":
         row["case_style"] = "automation"
+    if _non_azure:
+        row["params"] = {"backend": str(backend),
+                         "plan_ref": str(plan_id),
+                         "story_refs": [str(s) for s in (story_ids or [])]}
     try:
         r = _client().post(f"{SUPABASE_URL}/rest/v1/remote_runs",
                            headers={"Authorization": f"Bearer {tok}",
@@ -2025,6 +2043,66 @@ def get_remote_run_status(run_id):
         rows = r.json()
         return (rows[0].get("status") if rows else None)
     except Exception:
+        return None
+
+
+# Tracker settings for remote runs on non-Azure backends. Non-secret values
+# (site, email, allow-host flags) and the tokens are sent separately; the
+# server keeps the tokens in Vault and never returns them.
+TRACKER_CONFIG_KEYS = ("jira_site", "jira_email", "jira_allow_any_host",
+                       "testrail_url", "testrail_email", "testrail_allow_any_host",
+                       "xray_base", "xray_client_id")
+TRACKER_SECRET_KEYS = ("jira_token", "zephyr_token", "testrail_key",
+                       "xray_client_secret")
+
+
+def sync_tracker_credentials(backend, creds):
+    """Upsert the caller's tracker backend + settings + tokens (rpc
+    set_my_tracker_credentials). Empty tokens leave the stored ones as they
+    are. Returns (ok, message)."""
+    if not configured():
+        return False, "Supabase isn't configured."
+    tok = access_token()
+    if not tok:
+        return False, "Not signed in."
+    creds = creds or {}
+    config = {k: creds[k] for k in TRACKER_CONFIG_KEYS
+              if isinstance(creds.get(k), (str, bool)) and creds.get(k) != ""}
+    secrets = {k: str(creds[k]).strip() for k in TRACKER_SECRET_KEYS
+               if str(creds.get(k) or "").strip()}
+    try:
+        r = _client().post(f"{SUPABASE_URL}/rest/v1/rpc/set_my_tracker_credentials",
+                           headers={"Authorization": f"Bearer {tok}"},
+                           json={"p_backend": str(backend or ""), "p_config": config,
+                                 "p_secrets": secrets or None},
+                           timeout=_TIMEOUT)
+    except Exception as ex:
+        if _diag: _diag.log("auth_supabase.sync_tracker_credentials", ex)
+        return False, f"Network error: {str(ex)[:120]}"
+    if r.status_code in (200, 204):
+        return True, "Tracker credentials synced."
+    return False, _friendly(r)
+
+
+def tracker_credentials_status():
+    """{tracker_backend, tracker_config, secret_keys, updated_at} via rpc
+    get_my_tracker_status — names of stored tokens only, never values.
+    None when signed out, nothing stored, or the server lacks the function."""
+    if not configured():
+        return None
+    tok = access_token()
+    if not tok:
+        return None
+    try:
+        r = _client().post(f"{SUPABASE_URL}/rest/v1/rpc/get_my_tracker_status",
+                           headers={"Authorization": f"Bearer {tok}"},
+                           json={}, timeout=_TIMEOUT)
+        if r.status_code != 200:
+            return None
+        rows = r.json()
+        return rows[0] if isinstance(rows, list) and rows else None
+    except Exception as ex:
+        if _diag: _diag.log("auth_supabase.tracker_credentials_status", ex)
         return None
 
 

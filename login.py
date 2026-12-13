@@ -479,6 +479,9 @@ def login_gate(app):
         verified reset code). A reset-code user carries must_reset, so the
         render below shows the Set-your-password form instead of the app."""
         app.user = user; app._auth_msg = None
+        # The next sign-in card (Set your password, or after a later sign-out)
+        # gets its fade-in again.
+        app._login_card_form = None
         # Clear the post-sign-out restore block (see main._sign_out /
         # _on_secure_creds_ready): the user has explicitly signed in
         # again, so later vault bootstraps may restore normally.
@@ -1226,7 +1229,17 @@ def login_gate(app):
     # Play the card entrance on show / mode-switch / theme-toggle, but NOT on the
     # busy re-render triggered by clicking Sign in (that made it flash/rebuild
     # right before the app opens).
-    _card_shown = card if busy else app._entrance(card, dy=0.06, scale=0.97, dur=480)
+    # Play the card's fade-in only when the card changes to a different form
+    # (sign in / sign up / code / set password). Background work often redraws
+    # the same form a moment later (session restore, account settings load,
+    # permission re-check); animating each of those made the Set-your-password
+    # screen flash twice after a reset code was accepted.
+    _form_key = ("reset" if reset_mode else "code" if code_mode
+                 else "signup" if signup else "signin")
+    _animate_card = (not busy) and getattr(app, "_login_card_form", None) != _form_key
+    if not busy:
+        app._login_card_form = _form_key
+    _card_shown = app._entrance(card, dy=0.06, scale=0.97, dur=480) if _animate_card else card
     centered_card = ft.Column([_card_shown],
                               alignment=ft.MainAxisAlignment.CENTER,
                               horizontal_alignment=ft.CrossAxisAlignment.CENTER,

@@ -257,7 +257,10 @@ class KeyRotationReinstall(unittest.TestCase):
             for k in keys:
                 self.assertTrue(strings._STRINGS[lang].get(k), (lang, k))
         import release_notes
-        self.assertIn("upd_note_security_hardening", release_notes.PENDING_RELEASE_NOTE_KEYS)
+        shipped = {k for ks in release_notes.RELEASE_NOTE_KEYS.values() for k in ks}
+        self.assertTrue(
+            "upd_note_security_hardening" in release_notes.PENDING_RELEASE_NOTE_KEYS
+            or "upd_note_security_hardening" in shipped)
 
     def test_uninstall_bridge(self):
         src = _read("mobile_ext", "flet_open_file", "flet_open_file", "open_file.py")

@@ -250,8 +250,9 @@ class ReleaseNotes(unittest.TestCase):
         import strings
         import release_notes
         keys = ("upd_note_security_hardening", "upd_note_security_sessions", "upd_note_security_files")
+        shipped = {k for ks in release_notes.RELEASE_NOTE_KEYS.values() for k in ks}
         for k in keys:
-            self.assertIn(k, release_notes.PENDING_RELEASE_NOTE_KEYS)
+            self.assertTrue(k in release_notes.PENDING_RELEASE_NOTE_KEYS or k in shipped, k)
             for lang in LANGS:
                 self.assertTrue(strings._STRINGS[lang].get(k), (lang, k))
 
