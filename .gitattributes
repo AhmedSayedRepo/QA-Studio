@@ -1,0 +1,41 @@
+# Files kept in the source repo but LEFT OUT of `git archive` (the public
+# qa-studio-src.zip that publish_dist.bat uploads and install.bat / the
+# self-update copy into every user's install folder). Not needed at runtime.
+
+# Tests
+tests/ export-ignore
+**/tests/ export-ignore
+
+# Backend source, CI, agent skills
+supabase/ export-ignore
+.github/ export-ignore
+.claude/ export-ignore
+
+# Repo meta + internal docs (security reviews, plans, roadmap)
+.gitignore export-ignore
+.gitattributes export-ignore
+*.md export-ignore
+
+# Release / build / dev helpers
+release.bat export-ignore
+push.ps1 export-ignore
+publish_dist.bat export-ignore
+build.bat export-ignore
+build-apk.bat export-ignore
+_check_release_notes.py export-ignore
+_stamp_release_notes.py export-ignore
+_suggest_version.py export-ignore
+_sync_to_install.py export-ignore
+
+# Landing page (deployed by Vercel from the source repo)
+vercel.json export-ignore
+vercel-build.sh export-ignore
+index.html export-ignore
+og-image*.png export-ignore
+
+# Junk / previews
+login_bg_assets_*backup*.py export-ignore
+.__crlftest export-ignore
+icon_size_preview.png export-ignore
+preview_*.png export-ignore
+qa-studio-avatar-circle-preview.png export-ignore

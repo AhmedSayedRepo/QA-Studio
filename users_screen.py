@@ -899,23 +899,15 @@ def screen(app):
             import engine
             engine.ensure_sender_creds()
             prefix = "users_recovery" if recovery else "users_invite"
-            html = (
-                "<div style=\"font-family:Segoe UI,Arial,sans-serif;color:#1b1f3a\">"
-                "<h2 style=\"margin:0 0 12px\">" + strings.t(prefix + "_email_heading") + "</h2>"
-                "<p style=\"margin:0 0 10px\">" + strings.t(prefix + "_email_line1") + "</p>"
-                "<p style=\"margin:0 0 14px\">" + strings.t(prefix + "_email_line2") + "</p>"
-                "<table style=\"border-collapse:collapse;margin:0 0 14px\">"
-                "<tr><td style=\"padding:4px 12px 4px 0;color:#6b7280\">"
-                + strings.t(prefix + "_email_email_label") + "</td>"
-                "<td style=\"padding:4px 0;font-weight:bold\">" + to_email + "</td></tr>"
-                "<tr><td style=\"padding:4px 12px 4px 0;color:#6b7280\">"
-                + strings.t(prefix + "_email_pw_label") + "</td>"
-                "<td style=\"padding:4px 0;font-weight:bold;font-family:Consolas,monospace\">"
-                + temp + "</td></tr>"
-                "</table>"
-                "<p style=\"margin:0;color:#6b7280;font-size:13px\">"
-                + strings.t(prefix + "_email_line3") + "</p></div>"
-            )
+            import auth_email
+            html = auth_email.credentials_email_html(
+                strings.t(prefix + "_email_heading"),
+                strings.t(prefix + "_email_line1"),
+                strings.t(prefix + "_email_line2"),
+                strings.t(prefix + "_email_email_label"), to_email,
+                strings.t(prefix + "_email_pw_label"), temp,
+                strings.t(prefix + "_email_line3"),
+                rtl=bool(getattr(strings, "ui_is_rtl", lambda: False)()))
             ok, err = engine.send_report(to_email, strings.t(prefix + "_email_subject"), html)
             return bool(ok), (err or "")
         except Exception as ex:

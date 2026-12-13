@@ -530,8 +530,33 @@ def _user_dict(user):
     }
 
 
-def _store_session(payload):
-    """Persist a token payload returned by GoTrue; returns the user dict."""
+def _with_recovery_flag(user_dict, data):
+    """A session opened with a "Reset password" code stays in the set-a-new-
+    password gate until the new password is saved. The server's must_reset is
+    not set for that case, so the flag lives in the local session record and is
+    applied here; it survives token refreshes, revalidation and app restarts."""
+    if user_dict and isinstance(data, dict) and data.get("recovery_pending"):
+        user_dict["must_reset"] = True
+    return user_dict
+
+
+def recovery_pending():
+    """True while a reset-code session still needs its new password."""
+    data = _load_session()
+    return bool(isinstance(data, dict) and data.get("recovery_pending"))
+
+
+def _store_session(payload, recovery_pending=None):
+    """Persist a token payload returned by GoTrue; returns the user dict.
+
+    recovery_pending: True opens a reset-code session, False clears the flag
+    (a normal password sign-in), None keeps it for the same user (refresh)."""
+    if recovery_pending is None:
+        prev = _session_data if isinstance(_session_data, dict) else None
+        prev_id = ((prev or {}).get("user") or {}).get("id")
+        new_id = (payload.get("user") or {}).get("id")
+        recovery_pending = bool(prev and prev.get("recovery_pending")
+                                and (not new_id or new_id == prev_id))
     expires_at = payload.get("expires_at")
     if not expires_at:
         expires_at = int(time.time()) + int(payload.get("expires_in", 3600))
@@ -541,8 +566,12 @@ def _store_session(payload):
         "expires_at": int(expires_at),
         "user": payload.get("user") or {},
     }
+    if not data["user"] and isinstance(_session_data, dict):
+        data["user"] = _session_data.get("user") or {}
+    if recovery_pending:
+        data["recovery_pending"] = True
     _save_session(data)
-    return _user_dict(data["user"])
+    return _with_recovery_flag(_user_dict(data["user"]), data)
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
@@ -568,7 +597,7 @@ def sign_up(email, password, name=None):
     payload = r.json()
     # When confirmations are on, GoTrue returns the user but no access_token.
     if payload.get("access_token"):
-        return True, "Account created and signed in.", _store_session(payload)
+        return True, "Account created and signed in.", _store_session(payload, recovery_pending=False)
     return (True,
             "Account created — check your email to confirm your address, then sign in.",
             None)
@@ -592,7 +621,7 @@ def sign_in(email, password):
         elif "invalid" in low or r.status_code in (400, 401):
             msg = "Incorrect email or password."
         return False, msg, None
-    return True, "Signed in.", _store_session(r.json())
+    return True, "Signed in.", _store_session(r.json(), recovery_pending=False)
 
 
 def _refresh(refresh_token):
@@ -667,7 +696,7 @@ def acquire_silent():
         if not data or not data.get("refresh_token"):
             return None
         if int(time.time()) < int(data.get("expires_at", 0)) - _REFRESH_SKEW:
-            return _user_dict(data.get("user"))         # still valid
+            return _with_recovery_flag(_user_dict(data.get("user")), data)  # still valid
         payload, dead = _refresh(data["refresh_token"])  # expired → refresh
         if payload and payload.get("access_token"):
             return _store_session(payload)
@@ -678,7 +707,7 @@ def acquire_silent():
         # token. Stay signed in on the cached identity — access_token() will refresh
         # again once connectivity returns. This is the fix for the biometric restore
         # bouncing to the login screen after the app sat killed for a while.
-        return _user_dict(data.get("user"))
+        return _with_recovery_flag(_user_dict(data.get("user")), data)
 
 
 def _looks_like_jwt(token):
@@ -822,6 +851,19 @@ def change_own_password(new_password):
         return False, "The ‘set-password’ Edge Function isn’t deployed yet."
     if r.status_code != 200:
         return False, _friendly(r)
+    # Supabase ends every session of the account when its password changes
+    # (the old access token then fails with "Session not found"), so sign in
+    # again with the new password to get a fresh session. This also completes
+    # a reset-code session (recovery_pending is cleared by sign_in).
+    email = ((current_user() or {}).get("email") or "").strip()
+    if email:
+        ok, _msg, _u = sign_in(email, pw)
+        if ok:
+            return True, "Password updated."
+    with _lock:
+        data = _load_session()
+        if isinstance(data, dict) and data.pop("recovery_pending", None):
+            _save_session(data)
     return True, "Password updated."
 
 
@@ -850,8 +892,46 @@ def request_password_reset(email):
     except Exception as ex:
         return False, f"Network error: {ex}"
     if r.status_code in (200, 201):
-        return True, "If that email exists, a reset link is on its way."
+        return True, "If that email has an account, a reset code is on its way."
     return False, _friendly(r)
+
+
+def verify_recovery_code(email, code):
+    """Exchange the code from the "Reset password" email for a session.
+
+    The Supabase "Reset password" template shows {{ .Token }} (a numeric code)
+    instead of a link, because the desktop/mobile app has no web page for a link
+    to land on. A valid code signs the user in; the returned user dict carries
+    must_reset=True so the sign-in card opens its "Set your password" form, and
+    the set-password Edge Function then stores the new password.
+
+    Returns (ok, reason, user|None). reason is "format", "invalid", "network"
+    or "" so the UI can show a localized message.
+    """
+    if not configured():
+        return False, "invalid", None
+    em = (email or "").strip()
+    tok = "".join(ch for ch in str(code or "") if not ch.isspace())
+    if not em or not tok.isdigit() or not (6 <= len(tok) <= 10):
+        return False, "format", None
+    try:
+        r = _client().post(f"{SUPABASE_URL}/auth/v1/verify",
+                           json={"type": "recovery", "email": em, "token": tok},
+                           timeout=_TIMEOUT)
+    except Exception:
+        return False, "network", None
+    if r.status_code != 200:
+        return False, "invalid", None
+    try:
+        payload = r.json()
+    except Exception:
+        return False, "invalid", None
+    if not payload.get("access_token"):
+        return False, "invalid", None
+    user = _store_session(payload, recovery_pending=True)
+    if not user:
+        return False, "invalid", None
+    return True, "", user
 
 
 def resend_confirmation(email):
@@ -901,7 +981,7 @@ def sign_out():
 def current_user():
     """The cached user dict (no network), or None."""
     data = _load_session()
-    return _user_dict(data.get("user")) if data else None
+    return _with_recovery_flag(_user_dict(data.get("user")), data) if data else None
 
 
 def revalidate():
@@ -936,7 +1016,7 @@ def revalidate():
         if data:
             data["user"] = raw
             _save_session(data)
-    return _user_dict(raw)
+    return _with_recovery_flag(_user_dict(raw), data)
 
 
 def caps_for(user):

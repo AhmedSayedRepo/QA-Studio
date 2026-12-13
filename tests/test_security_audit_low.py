@@ -218,7 +218,7 @@ class KeyRotationReinstall(unittest.TestCase):
                 self.status_code, self.text = 200, text
 
         def fake_get(url, **kw):
-            return R("2" if E.MOBILE_EPOCH_ASSET in url else "99.0.0")
+            return R(str(E.local_signing_epoch() + 1) if E.MOBILE_EPOCH_ASSET in url else "99.0.0")
 
         with mock.patch.object(E.requests, "get", side_effect=fake_get):
             res = E.check_mobile_update()
@@ -226,7 +226,7 @@ class KeyRotationReinstall(unittest.TestCase):
         self.assertTrue(res["reinstall"])
 
         def same_key(url, **kw):
-            return R("1" if E.MOBILE_EPOCH_ASSET in url else "99.0.0")
+            return R(str(E.local_signing_epoch()) if E.MOBILE_EPOCH_ASSET in url else "99.0.0")
 
         with mock.patch.object(E.requests, "get", side_effect=same_key):
             self.assertFalse(E.check_mobile_update()["reinstall"])

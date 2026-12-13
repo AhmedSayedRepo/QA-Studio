@@ -50,3 +50,8 @@ qastudio_perf/
 _to_delete/
 supabase/_migration_hold/
 _perf_english.json
+
+# Supabase CLI local cache (project ref, pooler host) and test cache
+supabase/.temp/
+.pytest_cache/
+.__crlftest

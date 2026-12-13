@@ -136,7 +136,7 @@ def _fernet_key():
     except Exception:
         pass
     key = Fernet.generate_key()
-    fd = os.open(_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_BINARY, 0o600)
     try:
         os.write(fd, key)
     finally:
@@ -192,7 +192,25 @@ def _encrypt(plain):
     raise RuntimeError("No encryption backend available for the credential store")
 
 
+# Windows opens os.open() files in TEXT mode unless O_BINARY is passed, which
+# turns every "\n" byte into "\r\n" on write. v4.1.7/v4.1.8 saved the
+# credential file that way, so the encrypted blob no longer decrypted and the
+# app read it as EMPTY (lost saved logins, keys, PAT...). Always write binary.
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _undo_text_mode(raw):
+    """Repair a file written by the text-mode bug above. Text mode only ever
+    inserts a "\r" before each "\n", so replacing every "\r\n" with "\n" is
+    an exact inverse. Only used when the magic header shows the damage."""
+    for magic in (_DPAPI_MAGIC, _FERNET_MAGIC):
+        if raw.startswith(magic[:-1] + b"\r\n"):
+            return raw.replace(b"\r\n", b"\n")
+    return raw
+
+
 def _decrypt(raw):
+    raw = _undo_text_mode(raw)
     if raw.startswith(_DPAPI_MAGIC):
         return _dpapi("CryptUnprotectData", raw[len(_DPAPI_MAGIC):])
     if raw.startswith(_FERNET_MAGIC):
@@ -285,7 +303,7 @@ def save(d, intentional=False):
         # Owner-only (0600) from creation, then swap in atomically, so the
         # file is never briefly world-readable under a permissive umask.
         tmp = CRED_FILE + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_BINARY, 0o600)
         try:
             os.write(fd, blob)
         finally:

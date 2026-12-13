@@ -3436,6 +3436,17 @@ class QAStudio:
             store.save(self.creds)
         except Exception:
             pass
+        # Desktop decides whether to show the walkthrough at launch from the
+        # SHARED pre-login file (creds.dat), but a signed-in user's save above
+        # lands in their per-user file. So if creds.dat ever lost "onboarded"
+        # (the v4.1.7 text-mode write bug wiped it), finishing the walkthrough
+        # while signed in never fixed it and it reopened on every launch.
+        # Mark the shared file too.
+        try:
+            if not platform_caps.is_mobile():
+                self._mark_shared_onboarded()
+        except Exception:
+            pass
         self._onboarding_open = False
         try:
             self._close_dialog()
@@ -3449,6 +3460,23 @@ class QAStudio:
         # which is exactly where they should be.
         if goto_setup and getattr(self, "user", None) is not None:
             self.goto("setup")
+
+    @staticmethod
+    def _mark_shared_onboarded():
+        """Set "onboarded" in the shared pre-login credential file (desktop),
+        leaving the active per-user file selection untouched."""
+        cur = store.CRED_FILE
+        shared = getattr(store, "_DEFAULT_FILE", cur)
+        if cur == shared:
+            return                       # the save above already wrote it
+        try:
+            store.CRED_FILE = shared
+            d = store.load()
+            if not d.get("onboarded"):
+                d["onboarded"] = True
+                store.save(d)
+        finally:
+            store.CRED_FILE = cur
 
     def _open_onboarding(self):
         # Match the walkthrough card to the theme actually on screen. At
@@ -5258,6 +5286,10 @@ class QAStudio:
             except TypeError:
                 self.model_dd = ft.Dropdown(**_dd_kwargs)
 
+        # Stable cell for the Model label + live/fallback status + refresh button,
+        # so a background model fetch can update the status in place.
+        self._model_label_cell = ft.Container(self._build_model_label())
+
         # Stable cell for the API-key row (see _build_ai_key_row): lets provider/
         # model changes patch just this row in place.
         self._ai_key_cell = ft.Container(self._build_ai_key_row(),
@@ -5300,9 +5332,7 @@ class QAStudio:
             field_label(strings.t("au_ai_provider"), req=True, info=strings.t("au_ai_provider_info"),
                         on_info=lambda e: self._show_help("provider")),
             ft.Container(hover_field(self.prov_dd), padding=ft.Padding.only(top=4, bottom=12)),
-            field_label(strings.t("au_model"), req=False, hint=self._model_src_hint(),
-                        info=strings.t("au_model_info"),
-                        on_info=lambda e: self._show_help("model")),
+            self._model_label_cell,
             ft.Container(hover_field(self.model_dd), padding=ft.Padding.only(top=4, bottom=12)),
             field_label(strings.t("au_api_key"), req=True, info=strings.t("au_api_key_info"),
                         on_info=lambda e: self._show_help("api_key")),
@@ -5916,6 +5946,7 @@ class QAStudio:
             self.model_dd.options = self._model_options(name)  # also kicks the live-catalogue refetch
             self.model_dd.update()
             self._sync_ai_key_cell()                           # key field + Save/Update button
+            self._sync_model_label()                           # list status chip
         except Exception:
             self.render()
 
@@ -5943,17 +5974,65 @@ class QAStudio:
             self.model_dd.options = self._model_options(name)
             self.model_dd.update()
             self._sync_ai_key_cell()
+            self._sync_model_label()
         except Exception:
             self.render()
 
     def _model_src_hint(self):
-        """Small label next to the Model field: 'live' or 'fallback list'."""
+        """Small chip next to the Model label: where the list came from and, for
+        the fallback list, WHY the live fetch failed (e.g. a key without
+        permission to list models), so an old list is never a silent mystery."""
         src = getattr(self, "_model_src", None)
+        if getattr(self, "_model_fetching", None) == getattr(self, "_provider_choice", None) \
+                and getattr(self, "_model_fetching", None):
+            return strings.t("au_models_checking")
         if src == "live":
-            return "live"
-        if src == "static":
-            return "fallback list"
+            return strings.t("au_models_live")
+        if src in ("cached", "static"):
+            base = strings.t("au_models_cached" if src == "cached" else "au_models_fallback")
+            code = getattr(self, "_model_err", "") or ""
+            if code.startswith("http:"):
+                why = strings.t("au_models_err_http", code=code[5:])
+            elif code:
+                why = strings.t("au_models_err_" + code)
+                if why == "au_models_err_" + code:
+                    why = strings.t("au_models_err_error")
+            else:
+                why = ""
+            return ("%s · %s" % (base, why)) if why else base
         return None
+
+    def _build_model_label(self):
+        """Model field label + status chip + a refresh button that re-fetches
+        the provider's live model list (bypassing the 24h cache)."""
+        lbl = field_label(strings.t("au_model"), req=False, hint=self._model_src_hint(),
+                          info=strings.t("au_model_info"),
+                          on_info=lambda e: self._show_help("model"))
+        if getattr(self, "readonly", False) or getattr(self, "connected", False):
+            return lbl
+        btn = ft.IconButton(icon=ft.Icons.REFRESH, icon_size=15, icon_color=T.INK_3,
+                            tooltip=strings.t("au_models_refresh"),
+                            on_click=self._refresh_models,
+                            style=ft.ButtonStyle(padding=ft.Padding.all(0)),
+                            width=24, height=24)
+        return ft.Row([lbl, btn], spacing=2, tight=True,
+                      vertical_alignment=ft.CrossAxisAlignment.START)
+
+    def _sync_model_label(self):
+        cell = getattr(self, "_model_label_cell", None)
+        if cell is None:
+            return
+        try:
+            cell.content = self._build_model_label()
+            cell.update()
+        except Exception:
+            pass   # not mounted (user navigated away) — next render shows it
+
+    def _refresh_models(self, e=None):
+        name = getattr(self, "_provider_choice", None)
+        if not name:
+            return
+        self._fetch_models_async(name, force=True)
 
     # ---- model selection ----
     def _model_has_key(self, name, model):
@@ -5984,31 +6063,45 @@ class QAStudio:
         if getattr(self, "_models_for", None) == name and getattr(self, "_model_choices", None) is not None:
             choices = self._model_choices
         else:
-            static = list(E.STATIC_MODELS.get(name, []))
+            try:
+                cached = E.cached_models(name, api_key=(self._saved_key(name) or None))
+            except Exception:
+                cached = None
+            first = list(cached or E.STATIC_MODELS.get(name, []))
             cur = self._saved_model(name)
-            if cur and cur not in static:
-                static = [cur] + static
-            self._model_choices = static
-            self._model_src = "static"
+            if cur and cur not in first:
+                first = [cur] + first
+            self._model_choices = first
+            self._model_src = "cached" if cached else "static"
+            self._model_err = ""
             self._models_for = name
-            choices = static
+            choices = first
             self._fetch_models_async(name)   # upgrade to live in the background
         return [self._model_option(name, m) for m in choices]
 
-    def _fetch_models_async(self, name):
-        """Fetch the live model catalogue off the UI thread, then re-render."""
-        if getattr(self, "readonly", False) or not self._saved_key(name):
-            return  # read-only viewers / no saved key → keep the static list (no
-                    # network call, so nothing to spin on)
+    def _fetch_models_async(self, name, force=False):
+        """Fetch the live model catalogue off the UI thread, then update the
+        dropdown + status chip in place. force=True skips the 24h disk cache
+        (the refresh button)."""
+        if getattr(self, "readonly", False):
+            return  # read-only viewers keep the list they have (no network call)
+        if not self._saved_key(name):
+            if getattr(self, "_model_src", None) == "static":
+                self._model_err = "no_key"
+            return  # no saved key → nothing to fetch with
         if getattr(self, "_model_fetching", None) == name:
             return  # a fetch for this provider is already in flight
         self._model_fetching = name
+        if force:
+            self._sync_model_label()   # show "checking…"
         def work():
             try:
                 key = self._saved_key(name)
-                models, src = E.list_models(provider=name, api_key=(key or None))
+                models, src = E.list_models(provider=name, api_key=(key or None),
+                                            force=force)
+                err = E.models_fetch_error(name) if src != "live" else ""
             except Exception:
-                models, src = (E.STATIC_MODELS.get(name, []), "static")
+                models, src, err = (E.STATIC_MODELS.get(name, []), "static", "error")
             # discard if the user switched provider again while we were fetching
             if getattr(self, "_provider_choice", None) != name:
                 self._model_fetching = None
@@ -6018,6 +6111,7 @@ class QAStudio:
                 models = [cur] + list(models)
             self._model_choices = models
             self._model_src = src
+            self._model_err = err
             self._models_for = name
             self._model_fetching = None
             self.ui_safe(lambda: self._apply_live_models(name))
@@ -6030,6 +6124,7 @@ class QAStudio:
         targeted update leaves both dropdowns' open/closed state alone."""
         if getattr(self, "_provider_choice", None) != name:
             return  # user switched provider again; this result is stale
+        self._sync_model_label()   # live / saved / fallback + reason
         dd = getattr(self, "model_dd", None)
         if dd is None:
             return
@@ -7769,9 +7864,14 @@ class QAStudio:
             self._err(strings.t("main_api_key_required_provider")); return
         self.creds["keys"][self._cred_slot(name)] = key
         pat = self._field_or_saved("pat_field", self.creds.get("pat", ""))
-        if not pat:
+        # The Azure DevOps PAT is required only on the Azure backend. Jira +
+        # Zephyr / TestRail never use it, and the hybrids check their own Azure
+        # PAT in backend_setup.validate_for_connect. Demanding it everywhere
+        # blocked Jira users whose saved settings had no PAT.
+        if not pat and backend_setup.is_azure(self.creds):
             self._err(strings.t("main_pat_required")); return
-        self.creds["pat"] = pat
+        if pat:
+            self.creds["pat"] = pat
         gmail = self._field_or_saved("gmail_field", self.creds.get("gmail", ""))
         self.creds["gmail"] = gmail
         # No fallback to E.AZURE_ORG here — that global can be holding whichever
@@ -7796,6 +7896,7 @@ class QAStudio:
             _ok, _err_msg = backend_setup.validate_for_connect(self)
             if not _ok:
                 self._err(_err_msg); return
+            pat = pat or self.creds.get("pat", "")   # hybrid's own Azure PAT
         sender = self._field_or_saved("sender_field", self.creds.get("gmail_sender", "")) or E.GMAIL_SENDER
         self.creds["gmail_sender"] = sender
         store.save(self.creds)

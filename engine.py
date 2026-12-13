@@ -961,7 +961,25 @@ def _openai_compat_models_http(base_url, key, timeout=15):
         headers["Authorization"] = f"Bearer {key.strip()}"
     r = requests.get(base + "/models", headers=headers, timeout=(timeout or 15))
     r.raise_for_status()
-    return [m.get("id") for m in ((r.json() or {}).get("data") or []) if m.get("id")]
+    return _ids_newest_first((r.json() or {}).get("data") or [], "created")
+
+
+def _ids_newest_first(items, date_field):
+    """Model ids from a /models payload, newest first when the provider gives a
+    creation time (OpenAI `created`, Azure `created_at`); alphabetical when it
+    gives none, so the dropdown order is stable either way."""
+    rows = [m for m in (items or []) if isinstance(m, dict) and m.get("id")]
+    def _ts(m):
+        v = m.get(date_field)
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    if rows and any(_ts(m) is not None for m in rows):
+        rows.sort(key=lambda m: (-(_ts(m) or 0.0), m["id"]))
+    else:
+        rows.sort(key=lambda m: m["id"])
+    return [m["id"] for m in rows]
 
 
 def _http_get_json(url, headers, timeout):
@@ -1040,7 +1058,7 @@ def _azure_models_http(cfg, timeout=15):
     ver = cfg.get("api_version", "2024-06-01")
     headers = {"api-key": (cfg.get("api_key") or "").strip()}
     data = _http_get_json(f"{endpoint}/openai/models?api-version={ver}", headers, timeout)
-    return [m.get("id") for m in ((data or {}).get("data") or []) if m.get("id")]
+    return _ids_newest_first((data or {}).get("data") or [], "created_at")
 
 
 def _gemini_http(cfg, prompt_text, images, max_tokens, timeout, want_json=False):
@@ -1666,9 +1684,14 @@ def validate_api_key(timeout=20):
 # Curated fallbacks shown when a live /models fetch fails or returns nothing.
 # Chat/vision-capable text models only (no embeddings / audio / image-gen).
 STATIC_MODELS = {
-    "anthropic": ["claude-sonnet-4-6", "claude-opus-4-7", "claude-haiku-4-5",
-                  "claude-3-7-sonnet-latest", "claude-3-5-sonnet-latest"],
-    "openai":    ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o4-mini"],
+    # Refreshed 2026-12-13. Only used when the live list can't be fetched and
+    # nothing is cached yet. o4-mini / o3 / gpt-5 are shut down by OpenAI and
+    # the claude-3.x aliases are retired, so they are no longer offered here.
+    "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+                  "claude-fable-5-2", "claude-opus-4-8", "claude-sonnet-4-6",
+                  "claude-haiku-4-5"],
+    "openai":    ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.5",
+                  "gpt-4.1", "gpt-4o"],
     "gemini":    ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite",
                   "gemini-3.1-pro-preview", "gemini-2.5-pro", "gemini-2.5-flash"],
     "nvidia":    ["meta/llama-3.1-70b-instruct", "meta/llama-3.1-8b-instruct",
@@ -1701,7 +1724,8 @@ def _is_chat_model_id(provider, mid):
     bad = ("embedding", "embed", "whisper", "tts", "audio", "speech",
            "moderation", "rerank", "guard", "safety", "transcribe", "ocr",
            "dall-e", "diffusion", "flux", "sdxl", "stable-diffusion",
-           "text-to-image", "image-to-image", "code-search")
+           "text-to-image", "image-to-image", "code-search",
+           "realtime", "gpt-image", "gpt-live")
     if any(b in s for b in bad):
         return False
     if provider == "openai":
@@ -1709,14 +1733,132 @@ def _is_chat_model_id(provider, mid):
         return s.startswith(("gpt-", "o1", "o3", "o4", "chatgpt"))
     return True
 
-def list_models(provider=None, api_key=None, base_url=None, timeout=15):
-    """Return (models, source) where source is 'live' or 'static'.
-    Fetches the provider's model catalogue with the SELECTED provider's key.
-    Falls back to STATIC_MODELS on any error so the dropdown is never empty.
+# ── Live model list: on-disk cache + last fetch error ─────────────────────────
+# The Setup dropdown used to fall back to STATIC_MODELS silently whenever the
+# live /models call failed, so users saw an old list with no idea why. Now the
+# reason is remembered (models_fetch_error) for the UI to show, and every
+# successful live list is cached on disk so it shows instantly next start and
+# still works offline. Entries are tied to a short hash of provider+key+URL, so
+# a different key never sees another key's list. The key itself is not stored.
+MODELS_CACHE_TTL = 24 * 3600          # refetch in the background after a day
+_MODELS_LAST_ERROR = {}               # provider -> error code ("" = last fetch ok)
+_models_cache_lock = _usage_threading.Lock()
+
+
+def _models_cache_path():
+    try:
+        import platform_caps as _pc_dir
+        d = _pc_dir.app_data_dir()
+    except Exception:
+        d = os.path.join(os.path.expanduser("~"), ".qastudio")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(d, "models_cache.json")
+
+
+def _models_key_fp(provider, key, base_url=None):
+    import hashlib
+    raw = "%s|%s|%s" % (provider, (base_url or "").strip(), (key or "").strip())
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _models_cache_read():
+    try:
+        with open(_models_cache_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _models_cache_get(provider, fp, max_age=None):
+    """Cached list for this provider+key, or None. max_age=None accepts any age
+    (used as the offline fallback after a failed live fetch)."""
+    ent = _models_cache_read().get(provider)
+    if not isinstance(ent, dict) or ent.get("fp") != fp:
+        return None
+    models = [m for m in (ent.get("models") or []) if isinstance(m, str) and m]
+    if not models:
+        return None
+    if max_age is not None:
+        try:
+            if time.time() - float(ent.get("ts") or 0) > max_age:
+                return None
+        except (TypeError, ValueError):
+            return None
+    return models
+
+
+def _models_cache_put(provider, fp, models):
+    with _models_cache_lock:
+        data = _models_cache_read()
+        data[provider] = {"fp": fp, "ts": int(time.time()), "models": list(models)}
+        p = _models_cache_path()
+        tmp = p + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(tmp, p)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+
+
+def _models_error_code(exc):
+    """Short, UI-translatable reason a live model fetch failed."""
+    status = _status_of(exc)
+    if status == 401:
+        return "auth"
+    if status == 403:
+        return "forbidden"       # e.g. OpenAI restricted key without Models: Read
+    if status == 429:
+        return "rate_limit"
+    try:
+        cat, _ = classify_ai_error(exc)
+    except Exception:
+        cat = "unknown"
+    if cat in ("auth", "network", "timeout", "rate_limit", "credit"):
+        return cat
+    if status:
+        return "http:%d" % status
+    return "error"
+
+
+def cached_models(provider, api_key=None, base_url=None):
+    """Last saved live list for this provider+key (any age), or None. No
+    network: the Setup screen uses it to show the real list instantly."""
+    cfg = AI_CONFIG.get(provider, {})
+    key = (api_key or cfg.get("api_key") or "").strip()
+    if key.startswith("your-") or "-here" in key:
+        key = ""
+    burl = base_url or cfg.get("base_url")
+    return _models_cache_get(provider, _models_key_fp(provider, key, burl), None)
+
+
+def models_fetch_error(provider):
+    """Why the last live model fetch for this provider failed ("" if it worked
+    or was never tried). Codes: auth, forbidden, network, timeout, rate_limit,
+    credit, empty, no_key, http:<status>, error."""
+    return _MODELS_LAST_ERROR.get(provider, "")
+
+
+def list_models(provider=None, api_key=None, base_url=None, timeout=15,
+                force=False, max_age=MODELS_CACHE_TTL):
+    """Return (models, source). source is 'live', 'cached' or 'static'.
+    Uses a fresh on-disk cache first (unless force=True), else fetches the
+    provider's catalogue with the SELECTED provider's key. On failure it falls
+    back to the last cached list for that key, then to STATIC_MODELS, so the
+    dropdown is never empty. The failure reason is kept in models_fetch_error().
     """
     p = provider or AI_PROVIDER
     cfg = AI_CONFIG.get(p, {})
     key = (api_key or cfg.get("api_key") or "").strip()
+    if key.startswith("your-") or "-here" in key:
+        key = ""                 # template placeholder, not a real key
     burl = base_url or cfg.get("base_url")
     static = STATIC_MODELS.get(p, [])
 
@@ -1724,8 +1866,14 @@ def list_models(provider=None, api_key=None, base_url=None, timeout=15):
     if p == "manus":
         return (static, "static")
 
+    fp = _models_key_fp(p, key, burl)
+    if not force:
+        hit = _models_cache_get(p, fp, max_age)
+        if hit:
+            return (hit, "cached")
+
     def _ok(lst):
-        # de-dupe, keep order, drop obvious non-chat ids, cap length
+        # de-dupe, keep order, drop obvious non-chat ids
         seen, out = set(), []
         for m in lst:
             m = (m or "").strip()
@@ -1736,33 +1884,37 @@ def list_models(provider=None, api_key=None, base_url=None, timeout=15):
             seen.add(m); out.append(m)
         return out
 
+    def _fallback(code):
+        _MODELS_LAST_ERROR[p] = code
+        old = _models_cache_get(p, fp, None)
+        return (old, "cached") if old else (static, "static")
+
+    if not key and p not in ("ollama",):
+        return _fallback("no_key")
+
     try:
         if p == "anthropic":
-            ids = _ok(_anthropic_models_http(key, timeout))
-            return (ids or static), ("live" if ids else "static")
-
-        if p in OPENAI_COMPAT_PROVIDERS:
+            ids = _ok(_anthropic_models_http(key, timeout))      # API: newest first
+        elif p in OPENAI_COMPAT_PROVIDERS:
             ids = _ok(_openai_compat_models_http(burl, key, timeout))
-            ids.sort()
-            return (ids or static), ("live" if ids else "static")
-
-        if p == "azure_openai":
+        elif p == "azure_openai":
             ids = _ok(_azure_models_http({**cfg, "api_key": key}, timeout))
-            return (ids or static), ("live" if ids else "static")
-
-        if p == "gemini":
+        elif p == "gemini":
             ids = _ok(_gemini_models_http(key, timeout))
-            return (ids or static), ("live" if ids else "static")
-
-        if p == "ollama":
+        elif p == "ollama":
             r = requests.get(f"{(burl or 'http://localhost:11434')}/api/tags", timeout=timeout)
             r.raise_for_status()
             ids = _ok([m.get("name") for m in (r.json().get("models") or [])])
-            return (ids or static), ("live" if ids else "static")
+        else:
+            return (static, "static")
+    except Exception as e:
+        return _fallback(_models_error_code(e))
 
-    except Exception:
-        return static, "static"
-    return static, "static"
+    if not ids:
+        return _fallback("empty")
+    _MODELS_LAST_ERROR[p] = ""
+    _models_cache_put(p, fp, ids)
+    return (ids, "live")
 
 
 def fetch_projects(pat=None):

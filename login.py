@@ -128,6 +128,9 @@ def login_gate(app):
         app._login_theme = "dark"
     dark = (app._login_theme == "dark")
     signup = (not reset_mode) and (getattr(app, "_auth_mode", "signin") == "signup")
+    # Forgot-password step 2: the email holds a numeric code (Supabase recovery
+    # OTP) that is typed here; a valid code opens the Set-your-password form.
+    code_mode = (not reset_mode) and (getattr(app, "_auth_mode", "signin") == "code")
     busy = bool(getattr(app, "_gate_busy", False))
     msg = getattr(app, "_auth_msg", None)
     DISP = "Space Grotesk"     # display font (headings) — matches the old login
@@ -435,6 +438,17 @@ def login_gate(app):
     pwd_tf, pwd_col = _field(strings.t("login_password_label"), strings.t("login_password_hint"), ft.Icons.LOCK_OUTLINE,
                              getattr(app, "_auth_prefill_pw", ""), password=True)
 
+    code_tf = code_col = None
+    if code_mode:
+        code_tf, code_col = _field(strings.t("login_code_label"), strings.t("login_code_hint"),
+                                   ft.Icons.PIN_OUTLINED, getattr(app, "_reset_code", ""))
+        try:
+            code_tf.keyboard_type = ft.KeyboardType.NUMBER
+            code_tf.max_length = 10
+            code_tf.counter_text = ""
+        except Exception:
+            pass
+
     newpw_tf = newpw_col = confpw_tf = confpw_col = None
     if reset_mode:
         newpw_tf, newpw_col = _field(strings.t("reset_new"), strings.t("reset_new"),
@@ -452,6 +466,120 @@ def login_gate(app):
         _stash()
         app._auth_mode = "signin" if signup else "signup"
         app._auth_msg = None
+        app.ui_safe(app.render)
+
+    def _back_to_signin(_e=None):
+        app._auth_mode = "signin"
+        app._auth_msg = None
+        app._reset_code = ""
+        app.ui_safe(app.render)
+
+    def _finish_sign_in(user, save_email=None, save_pw=None):
+        """Open the signed-in app for `user` (password sign-in, sign-up, or a
+        verified reset code). A reset-code user carries must_reset, so the
+        render below shows the Set-your-password form instead of the app."""
+        app.user = user; app._auth_msg = None
+        # Clear the post-sign-out restore block (see main._sign_out /
+        # _on_secure_creds_ready): the user has explicitly signed in
+        # again, so later vault bootstraps may restore normally.
+        app._user_signed_out = False
+        # Remember-me: persist this login to the SHARED creds file
+        # NOW, before _switch_user_creds() repoints the store at the
+        # per-user file, so it's offered on the login screen next time.
+        try:
+            if save_pw and getattr(app, "_login_remember", True):
+                _save_login(app, save_email, save_pw)
+        except Exception:
+            pass
+        app._auth_prefill_pw = ""   # don't leave the pw in memory state
+        # Load THIS user's own per-user creds file FIRST, then apply the
+        # login screen's chosen theme on top of it — order matters. This
+        # used to run the other way around: apply + save the login theme
+        # into whatever creds file was active BEFORE switching (the
+        # shared/pre-sign-in one), then immediately call
+        # _switch_user_creds(), which loads the signed-in account's OWN
+        # file and — per its own theme-sync logic — overwrote T.MODE with
+        # THAT file's saved theme. Net effect: picking dark on the login
+        # screen got silently discarded the moment sign-in completed,
+        # replaced by whatever this account last had saved (often light).
+        # Switching to the account's file restores its prior language.
+        # Preserve an explicit language selected on this sign-in screen
+        # before loading those account settings.
+        explicit_login_ui_lang = ""
+        if getattr(app, "_login_ui_lang_touched", False):
+            explicit_login_ui_lang = str(
+                getattr(app, "_login_ui_lang_selected", "") or ""
+            ).lower()
+            if explicit_login_ui_lang not in E.LANGUAGES:
+                explicit_login_ui_lang = ""
+
+        app._switch_user_creds()   # load this user's own per-user creds
+        # A deliberate language change made before sign-in is the
+        # user's new Settings default. If the picker was untouched,
+        # _switch_user_creds() has already restored this account's
+        # existing Settings preference instead.
+        if explicit_login_ui_lang:
+            chosen_ui_lang = explicit_login_ui_lang
+            app.ui_lang = chosen_ui_lang
+            strings.set_ui_lang(chosen_ui_lang)
+            try:
+                app.page.rtl = strings.ui_is_rtl()
+            except Exception:
+                pass
+            try:
+                app.creds["ui_lang"] = chosen_ui_lang
+                store.save(app.creds)
+            except Exception:
+                pass
+            app._login_ui_lang_touched = False
+            app._login_ui_lang_selected = ""
+        try:
+            T.apply_theme(app._login_theme)
+            # Mark the theme as user-authoritative for THIS session so
+            # the login screen's choice wins. On mobile
+            # _switch_user_creds() above kicks off an async keychain
+            # re-bootstrap that (on a fresh install) reads the empty
+            # vault and wipes this just-saved theme from cache; when
+            # _on_secure_creds_ready() then fires with
+            # _theme_touched False it re-applies the default "light",
+            # flipping the app to the OPPOSITE of the login screen
+            # (reported: login dark → app opens light, and vice
+            # versa). Setting this True routes that callback down its
+            # "keep what's on screen" branch instead.
+            app._theme_touched = True
+            # Startup cache so the next launch paints this theme on
+            # the FIRST frame instead of flashing light.
+            try:
+                app._persist_theme(app._login_theme)
+            except Exception:
+                pass
+            app.creds["theme"] = app._login_theme
+            store.save(app.creds)
+            app.page.bgcolor = T.RAIL
+            app.page.theme_mode = (ft.ThemeMode.DARK
+                if app._login_theme == "dark" else ft.ThemeMode.LIGHT)
+        except Exception:
+            pass
+        app.active = "setup"
+        app._land_app = True   # play the entrance on the app view
+        if platform_caps.is_mobile():
+            try:
+                import mobile_tilt
+                mobile_tilt.disable()
+            except Exception:
+                pass
+            # POST-LOGIN update check for a MANUAL email/password
+            # sign-in (the biometric/auto-restore path fires its own
+            # in _on_secure_creds_ready). Self-guarded + once-per-
+            # session, so it only shows to a now-signed-in user.
+            try:
+                app._show_mobile_release_notes()
+            except Exception:
+                pass
+            try:
+                app._check_mobile_update(force=True)
+            except Exception:
+                pass
         app.ui_safe(app.render)
 
     def _submit(_e=None):
@@ -477,109 +605,8 @@ def login_gate(app):
                     ok, m, user = auth.sign_in(email_tf.value, pwd_tf.value)
                 app._gate_busy = False
                 if user:
-                    app.user = user; app._auth_msg = None
-                    # Clear the post-sign-out restore block (see main._sign_out /
-                    # _on_secure_creds_ready): the user has explicitly signed in
-                    # again, so later vault bootstraps may restore normally.
-                    app._user_signed_out = False
-                    # Remember-me: persist this login to the SHARED creds file
-                    # NOW, before _switch_user_creds() repoints the store at the
-                    # per-user file, so it's offered on the login screen next time.
-                    try:
-                        if getattr(app, "_login_remember", True):
-                            _save_login(app, email_tf.value, pwd_tf.value)
-                    except Exception:
-                        pass
-                    app._auth_prefill_pw = ""   # don't leave the pw in memory state
-                    # Load THIS user's own per-user creds file FIRST, then apply the
-                    # login screen's chosen theme on top of it — order matters. This
-                    # used to run the other way around: apply + save the login theme
-                    # into whatever creds file was active BEFORE switching (the
-                    # shared/pre-sign-in one), then immediately call
-                    # _switch_user_creds(), which loads the signed-in account's OWN
-                    # file and — per its own theme-sync logic — overwrote T.MODE with
-                    # THAT file's saved theme. Net effect: picking dark on the login
-                    # screen got silently discarded the moment sign-in completed,
-                    # replaced by whatever this account last had saved (often light).
-                    # Switching to the account's file restores its prior language.
-                    # Preserve an explicit language selected on this sign-in screen
-                    # before loading those account settings.
-                    explicit_login_ui_lang = ""
-                    if getattr(app, "_login_ui_lang_touched", False):
-                        explicit_login_ui_lang = str(
-                            getattr(app, "_login_ui_lang_selected", "") or ""
-                        ).lower()
-                        if explicit_login_ui_lang not in E.LANGUAGES:
-                            explicit_login_ui_lang = ""
-
-                    app._switch_user_creds()   # load this user's own per-user creds
-                    # A deliberate language change made before sign-in is the
-                    # user's new Settings default. If the picker was untouched,
-                    # _switch_user_creds() has already restored this account's
-                    # existing Settings preference instead.
-                    if explicit_login_ui_lang:
-                        chosen_ui_lang = explicit_login_ui_lang
-                        app.ui_lang = chosen_ui_lang
-                        strings.set_ui_lang(chosen_ui_lang)
-                        try:
-                            app.page.rtl = strings.ui_is_rtl()
-                        except Exception:
-                            pass
-                        try:
-                            app.creds["ui_lang"] = chosen_ui_lang
-                            store.save(app.creds)
-                        except Exception:
-                            pass
-                        app._login_ui_lang_touched = False
-                        app._login_ui_lang_selected = ""
-                    try:
-                        T.apply_theme(app._login_theme)
-                        # Mark the theme as user-authoritative for THIS session so
-                        # the login screen's choice wins. On mobile
-                        # _switch_user_creds() above kicks off an async keychain
-                        # re-bootstrap that (on a fresh install) reads the empty
-                        # vault and wipes this just-saved theme from cache; when
-                        # _on_secure_creds_ready() then fires with
-                        # _theme_touched False it re-applies the default "light",
-                        # flipping the app to the OPPOSITE of the login screen
-                        # (reported: login dark → app opens light, and vice
-                        # versa). Setting this True routes that callback down its
-                        # "keep what's on screen" branch instead.
-                        app._theme_touched = True
-                        # Startup cache so the next launch paints this theme on
-                        # the FIRST frame instead of flashing light.
-                        try:
-                            app._persist_theme(app._login_theme)
-                        except Exception:
-                            pass
-                        app.creds["theme"] = app._login_theme
-                        store.save(app.creds)
-                        app.page.bgcolor = T.RAIL
-                        app.page.theme_mode = (ft.ThemeMode.DARK
-                            if app._login_theme == "dark" else ft.ThemeMode.LIGHT)
-                    except Exception:
-                        pass
-                    app.active = "setup"
-                    app._land_app = True   # play the entrance on the app view
-                    if platform_caps.is_mobile():
-                        try:
-                            import mobile_tilt
-                            mobile_tilt.disable()
-                        except Exception:
-                            pass
-                        # POST-LOGIN update check for a MANUAL email/password
-                        # sign-in (the biometric/auto-restore path fires its own
-                        # in _on_secure_creds_ready). Self-guarded + once-per-
-                        # session, so it only shows to a now-signed-in user.
-                        try:
-                            app._show_mobile_release_notes()
-                        except Exception:
-                            pass
-                        try:
-                            app._check_mobile_update(force=True)
-                        except Exception:
-                            pass
-                    app.ui_safe(app.render); return
+                    _finish_sign_in(user, email_tf.value, pwd_tf.value)
+                    return
                 app._auth_msg = ("ok" if ok else "err", m)
                 if ok and signup:
                     app._auth_mode = "signin"
@@ -635,8 +662,14 @@ def login_gate(app):
         confpw_tf.on_submit = _reset_submit
 
     def _forgot(_e=None):
-        _stash()
-        em = (email_tf.value or "").strip()
+        if getattr(app, "_gate_busy", False):
+            return
+        if code_mode:
+            # "Send a new code": same address as the first request.
+            em = (getattr(app, "_reset_email", "") or "").strip()
+        else:
+            _stash()
+            em = (email_tf.value or "").strip()
         if not em:
             app._auth_msg = ("err", strings.t("login_err_enter_email_first"))
             app.ui_safe(app.render); return
@@ -649,6 +682,13 @@ def login_gate(app):
             except Exception as ex:
                 ok, m = False, strings.t("login_err_generic", error=ex)
             app._gate_busy = False
+            if ok:
+                app._auth_mode = "code"
+                app._reset_email = em
+                app._reset_code = ""
+                m = strings.t("login_code_sent")
+            elif "rate" in str(m).lower() or "seconds" in str(m).lower():
+                m = strings.t("login_code_wait")
             app._auth_msg = ("ok" if ok else "err", m)
             app.ui_safe(app.render)
         try:
@@ -656,9 +696,56 @@ def login_gate(app):
         except Exception:
             threading.Thread(target=work, daemon=True).start()
 
+    def _verify_code(_e=None):
+        if getattr(app, "_gate_busy", False) or code_tf is None:
+            return
+        code = "".join(ch for ch in (code_tf.value or "") if not ch.isspace())
+        app._reset_code = code
+        if not code.isdigit() or not (6 <= len(code) <= 10):
+            app._auth_msg = ("err", strings.t("login_code_bad_format"))
+            app.ui_safe(app.render); return
+        em = (getattr(app, "_reset_email", "") or "").strip()
+        app._gate_busy = True; app._auth_msg = None
+        app.ui_safe(app.render)
+
+        def work():
+            try:
+                ok, reason, user = auth.verify_recovery_code(em, code)
+            except Exception as ex:
+                ok, reason, user = False, str(ex), None
+            app._gate_busy = False
+            if ok and user:
+                # Leave code mode first so a later sign-out lands on sign-in.
+                app._auth_mode = "signin"
+                app._reset_code = ""
+                app._auth_email = em
+                try:
+                    _finish_sign_in(user)
+                except Exception as ex:
+                    app._auth_msg = ("err", strings.t("login_err_generic", error=ex))
+                    app.ui_safe(app.render)
+                return
+            if reason == "format":
+                app._auth_msg = ("err", strings.t("login_code_bad_format"))
+            elif reason == "network":
+                app._auth_msg = ("err", strings.t("login_err_generic", error="network"))
+            else:
+                app._auth_msg = ("err", strings.t("login_code_invalid"))
+            app.ui_safe(app.render)
+        try:
+            app._bg(work)
+        except Exception:
+            threading.Thread(target=work, daemon=True).start()
+
+    if code_tf is not None:
+        code_tf.on_submit = _verify_code
+
     if reset_mode:
         blabel = (strings.t("login_btn_signing_in") if busy else strings.t("reset_submit"))
         _primary = _reset_submit
+    elif code_mode:
+        blabel = (strings.t("login_btn_signing_in") if busy else strings.t("login_code_verify"))
+        _primary = _verify_code
     else:
         blabel = (strings.t("login_btn_creating") if (busy and signup) else strings.t("login_btn_signing_in") if busy
                   else strings.t("login_btn_create_account") if signup else strings.t("login_btn_sign_in"))
@@ -933,7 +1020,37 @@ def login_gate(app):
         ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     )
 
+    _recovery_reset = False
     if reset_mode:
+        try:
+            _recovery_reset = bool(auth.recovery_pending())
+        except Exception:
+            _recovery_reset = False
+    if code_mode:
+        # Same card chrome, "Enter the code from the email" body.
+        rows = [
+            _header_row,
+            ft.Container(height=(10 if _mobile_login else 16)),
+            ft.Text(strings.t("login_code_title"), size=(30 if _mobile_login else 34),
+                    weight=ft.FontWeight.W_700, color=HEAD, font_family=DISP),
+            ft.Container(height=6),
+            ft.Text(strings.t("login_code_sub", email=getattr(app, "_reset_email", "")),
+                    size=13, color=INK2, font_family=MONO, no_wrap=False,
+                    style=ft.TextStyle(letter_spacing=0.4)),
+            ft.Container(height=(12 if _mobile_login else 18)),
+            code_col,
+        ]
+        if banner:
+            rows += [ft.Container(height=12), banner]
+        _code_links = [_link(strings.t("login_code_resend"), _forgot),
+                       _link(strings.t("login_code_back"), _back_to_signin)]
+        rows += [ft.Container(height=16), btn, ft.Container(height=12),
+                 (ft.Column(_code_links, spacing=2,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+                  if _mobile_login else
+                  ft.Row(_code_links, spacing=10,
+                         alignment=ft.MainAxisAlignment.CENTER, tight=True))]
+    elif reset_mode:
         # Same card chrome, "Set your password" body.
         rows = [
             _header_row,
@@ -941,7 +1058,8 @@ def login_gate(app):
             ft.Text(strings.t("reset_title"), size=34, weight=ft.FontWeight.W_700,
                     color=HEAD, font_family=DISP),
             ft.Container(height=6),
-            ft.Text(strings.t("reset_sub"), size=13, color=INK2, font_family=MONO,
+            ft.Text(strings.t("reset_sub_recovery" if _recovery_reset else "reset_sub"),
+                    size=13, color=INK2, font_family=MONO,
                     style=ft.TextStyle(letter_spacing=0.4)),
             ft.Container(height=(12 if _mobile_login else 18)),
             newpw_col, ft.Container(height=(8 if _mobile_login else 12)),

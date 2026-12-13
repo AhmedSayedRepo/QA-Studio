@@ -11,4 +11,4 @@ epoch is newer, main.py shows the "reinstall needed" popup (Download, then
 Uninstall) instead of the normal in-place update.
 """
 
-SIGNING_EPOCH = 1
+SIGNING_EPOCH = 2

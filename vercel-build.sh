@@ -7,7 +7,7 @@ set -e
 rm -rf public
 mkdir public
 cp index.html public/
-for f in qa-logo.png qa-logo-icon.png og-image-v2.png og-image.png app.png app_new_icon_1024.png; do
+for f in qa-logo.png qa-logo-icon.png og-image-v2.png og-image.png app.png app_new_icon_1024.png email-logo.png; do
   [ -f "$f" ] && cp "$f" public/ || true
 done
 SITE="https://${VERCEL_PROJECT_PRODUCTION_URL:-${VERCEL_URL:-}}"
