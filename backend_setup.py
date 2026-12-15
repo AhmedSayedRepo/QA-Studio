@@ -1874,6 +1874,24 @@ def automation_uses_file_source(app):
     return getattr(app, "auto_source_mode", "backend") == "file"
 
 
+def automation_uses_ai_source(app):
+    """'AI from story': the AI writes test cases and steps from the selected
+    stories in memory, without writing anything to the tracker. Needs a
+    connected tracker (the stories are read from it). Desktop only: a phone's
+    remote run reads the tracker's own cases."""
+    if automation_uses_file_source(app):
+        return False
+    if getattr(app, "auto_source_mode", "backend") != "ai":
+        return False
+    try:
+        import platform_caps
+        if platform_caps.automation_is_remote():
+            return False
+    except Exception:
+        pass
+    return True
+
+
 # Product names used by Setup's 'Step 1 · Connect' panel, per backend:
 # (credentials being validated, where projects come from, where plans live).
 # Product names are not translated; the sentence templates around them are.

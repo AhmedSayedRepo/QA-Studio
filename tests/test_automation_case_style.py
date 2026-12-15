@@ -256,7 +256,7 @@ class RemoteAndLayoutTests(unittest.TestCase):
     def test_only_tagged_wiring_and_strings(self):
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         auto = (ROOT / "automation.py").read_text(encoding="utf-8")
-        self.assertIn('getattr(self, "auto_only_automation", False) and not _file_mode', main)
+        self.assertIn('getattr(self, "auto_only_automation", False) and not (_file_mode or _ai_mode)', main)
         self.assertIn("_flip_only_automation", auto)
         for lang in LANGS:
             for key in ("auto_only_tagged", "auto_only_tagged_log",

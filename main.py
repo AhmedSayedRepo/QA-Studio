@@ -88,6 +88,7 @@ import run
 import report
 import automation
 import automation_file_source as auto_file_source
+import automation_ai_source as auto_ai_source
 import log_view
 import performance
 import setup
@@ -409,8 +410,8 @@ class QAStudio:
                            else "manual")
         # Older builds persisted "azure" for the connected tracker source.
         # That source now follows whichever backend Setup selects.
-        self.auto_source_mode = ("file" if self.creds.get("auto_source_mode") == "file"
-                                 else "backend")
+        _asm = self.creds.get("auto_source_mode")
+        self.auto_source_mode = _asm if _asm in ("file", "ai") else "backend"
         self.auto_test_case_file = self.creds.get("auto_test_case_file", "")
         self._auto_live_confirm = False   # explicit confirmation required per run
         self._auto_inspection_confirm_invalid = False
@@ -11607,7 +11608,8 @@ class QAStudio:
                         log_lines=email_log, org=E.AZURE_ORG, project=self.project,
                         failed=failed, stopped=stopped, blocked=blocked,
                         source=("Test-case file" if backend_setup.automation_uses_file_source(self)
-                                else None))
+                                else ("AI from story" if backend_setup.automation_uses_ai_source(self)
+                                      else None)))
                     ok, err = E.send_report(to, "QA Studio — Automation report", html)
                 except Exception as _ex:
                     ok, err = False, str(_ex)[:150]
@@ -11629,6 +11631,10 @@ class QAStudio:
                 # Same rule as the form: the local file whenever no tracker is
                 # connected, so a disconnected run never calls Azure DevOps.
                 _file_mode = backend_setup.automation_uses_file_source(self)
+                # 'AI from story': the AI writes the cases and steps from each
+                # story in memory. The tracker is only READ (the stories);
+                # nothing is written to it. See automation_ai_source.py.
+                _ai_mode = backend_setup.automation_uses_ai_source(self)
                 if _file_mode:
                     cb("Loading test cases from the selected file…", "dim")
                     _file_payload = auto_file_source.load_stories_payload(
@@ -11692,6 +11698,22 @@ class QAStudio:
                     # plan_id it was picked from — unlike the old single self.plan_id
                     # flow, suites must be discovered PER PLAN and the maps merged.
                     _auto_sel = list(self._auto_selected)
+                    if _ai_mode:
+                        _ai_ids = [s["id"] for s in _auto_sel]
+                        cb(f"Reading {len(_ai_ids)} stor{'y' if len(_ai_ids) == 1 else 'ies'} "
+                           f"from {_source_label} (read only)…", "dim")
+                        _ai_stories = (E.fetch_stories(_ai_ids) if _ops is None
+                                       else _ops.fetch_stories(_ai_ids))
+                        try:
+                            _ai_cases = auto_ai_source.cases_for_stories(
+                                E, self._auto_project_dir(), _ai_stories, log=cb,
+                                should_stop=lambda: self._auto_stop)
+                        except E.StopRequested:
+                            cb("Stopped.", "warn"); return
+                        if self._auto_stop:
+                            cb("Stopped.", "warn"); return
+                        _ops = auto_ai_source.AiOps(_ai_stories, _ai_cases)
+                        _source_label = "the AI test cases (nothing written to the tracker)"
                 _story_ids = [s["id"] for s in _auto_sel]
                 _story_plan = {s["id"]: s.get("plan_id") for s in _auto_sel}
                 _by_plan = {}
@@ -11759,7 +11781,7 @@ class QAStudio:
                 # Optional: only cases tagged "automation" (generator's
                 # Automation style). A tracker that can't report labels is not
                 # filtered — say so rather than silently dropping everything.
-                if getattr(self, "auto_only_automation", False) and not _file_mode:
+                if getattr(self, "auto_only_automation", False) and not (_file_mode or _ai_mode):
                     _ids = [tc["id"] for lst in story_tcs.values() for tc in lst]
                     try:
                         _labels = (E.fetch_case_labels(_ids) if _ops is None

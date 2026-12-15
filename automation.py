@@ -380,8 +380,10 @@ def screen(app):
             return ft.Row([ft.Text(strings.t("auto_screen"), size=12, color=T.INK_2, weight=ft.FontWeight.W_600),
                            dd, rot], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True)
 
+        ai_source = backend_setup.automation_uses_ai_source(app)
+
         def _source_option(key, title, desc, icon, enabled=True):
-            active = (("file" if file_source else "backend") == key)
+            active = (("file" if file_source else ("ai" if ai_source else "backend")) == key)
             def _pick(e, value=key):
                 app.auto_source_mode = value
                 app._auto_invalid = set()
@@ -434,6 +436,12 @@ def screen(app):
             # source card (and duplicate heading) inside this source switcher.
             _azure_card = regression.automation_source_card(app)
             source_details = ft.Column(list(_azure_card.content.controls[2:]), spacing=0)
+            if ai_source:
+                source_details = ft.Column([
+                    ft.Text(strings.t("auto_source_ai_hint"), size=10.5, color=T.INK_3,
+                            weight=ft.FontWeight.W_500),
+                    ft.Container(height=8),
+                    source_details], spacing=0)
 
         def _flip_only_automation(e):
             # Saved immediately; read by the worker when loading cases (no render).
@@ -445,7 +453,7 @@ def screen(app):
             except Exception:
                 pass
 
-        only_tagged = ([] if file_source else [
+        only_tagged = ([] if (file_source or ai_source) else [
             ft.Container(height=10),
             ft.Row([
                 ft.Checkbox(value=bool(getattr(app, "auto_only_automation", False)),
@@ -463,6 +471,11 @@ def screen(app):
                                (strings.t("auto_source_backend_desc") if tracker_ok
                                 else strings.t("auto_source_needs_connect")),
                                ft.Icons.CLOUD_OUTLINED, enabled=tracker_ok),
+                *([] if remote else [
+                    _source_option("ai", strings.t("auto_source_ai"),
+                                   (strings.t("auto_source_ai_desc") if tracker_ok
+                                    else strings.t("auto_source_needs_connect")),
+                                   ft.Icons.AUTO_AWESOME, enabled=tracker_ok)]),
                 _source_option("file", strings.t("auto_source_file"),
                                strings.t("auto_source_file_desc"), ft.Icons.UPLOAD_FILE),
             ], spacing=10),

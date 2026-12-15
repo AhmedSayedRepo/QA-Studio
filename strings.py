@@ -14703,6 +14703,41 @@ for _language, _values in _TONIGHT_FIXES_I18N.items():
     _STRINGS[_language].update(_values)
 
 
+# Automation source 'AI from story': AI writes cases + steps, nothing goes to the tracker.
+_AI_SOURCE_I18N = {
+    "en": {"auto_source_ai": "AI from story",
+           "auto_source_ai_desc": "AI writes the steps; nothing is saved to the tracker",
+           "auto_source_ai_hint": "Pick stories below. The AI writes test cases and steps from each story's acceptance criteria. Nothing is written to your test management tool. A copy is saved as ai-test-cases.csv in the project folder and reused next time; edit it, or delete a story's rows to have the AI write them again.",
+           "upd_note_ai_from_story": "Automation: new 'AI from story' source. The AI writes the test cases and steps from your stories and the scripts are generated, without writing anything to your test management tool."},
+    "ar": {"auto_source_ai": "الذكاء الاصطناعي من القصة",
+           "auto_source_ai_desc": "يكتب الذكاء الاصطناعي الخطوات دون حفظ شيء في أداة التتبع",
+           "auto_source_ai_hint": "اختر القصص أدناه. يكتب الذكاء الاصطناعي حالات الاختبار وخطواتها من معايير القبول لكل قصة، ولا يُكتب شيء في أداة إدارة الاختبارات. تُحفظ نسخة باسم ai-test-cases.csv في مجلد المشروع ويُعاد استخدامها في المرة التالية؛ يمكنك تعديلها، أو حذف صفوف قصة ليكتبها الذكاء الاصطناعي من جديد.",
+           "upd_note_ai_from_story": "الأتمتة: مصدر جديد «الذكاء الاصطناعي من القصة». يكتب الذكاء الاصطناعي حالات الاختبار وخطواتها من قصصك وتُنشأ السكربتات، دون كتابة أي شيء في أداة إدارة الاختبارات."},
+    "fr": {"auto_source_ai": "IA depuis la story",
+           "auto_source_ai_desc": "L'IA écrit les étapes ; rien n'est enregistré dans l'outil de suivi",
+           "auto_source_ai_hint": "Choisissez les stories ci-dessous. L'IA écrit les cas de test et leurs étapes à partir des critères d'acceptation de chaque story. Rien n'est écrit dans votre outil de gestion des tests. Une copie est enregistrée sous ai-test-cases.csv dans le dossier du projet et réutilisée la fois suivante ; modifiez-la, ou supprimez les lignes d'une story pour que l'IA les réécrive.",
+           "upd_note_ai_from_story": "Automatisation : nouvelle source « IA depuis la story ». L'IA écrit les cas de test et leurs étapes à partir de vos stories et les scripts sont générés, sans rien écrire dans votre outil de gestion des tests."},
+    "tr": {"auto_source_ai": "Hikâyeden yapay zekâ",
+           "auto_source_ai_desc": "Adımları yapay zekâ yazar; izleme aracına hiçbir şey kaydedilmez",
+           "auto_source_ai_hint": "Aşağıdan hikâyeleri seçin. Yapay zekâ, her hikâyenin kabul kriterlerinden test durumlarını ve adımlarını yazar. Test yönetim aracınıza hiçbir şey yazılmaz. Proje klasörüne ai-test-cases.csv olarak bir kopya kaydedilir ve bir sonraki çalıştırmada yeniden kullanılır; düzenleyebilir veya yapay zekânın yeniden yazması için bir hikâyenin satırlarını silebilirsiniz.",
+           "upd_note_ai_from_story": "Otomasyon: yeni 'Hikâyeden yapay zekâ' kaynağı. Yapay zekâ hikâyelerinizden test durumlarını ve adımlarını yazar ve betikler oluşturulur; test yönetim aracınıza hiçbir şey yazılmaz."},
+    "es": {"auto_source_ai": "IA desde la historia",
+           "auto_source_ai_desc": "La IA escribe los pasos; no se guarda nada en el gestor",
+           "auto_source_ai_hint": "Elige las historias abajo. La IA escribe los casos de prueba y sus pasos a partir de los criterios de aceptación de cada historia. No se escribe nada en tu herramienta de gestión de pruebas. Se guarda una copia como ai-test-cases.csv en la carpeta del proyecto y se reutiliza la próxima vez; edítala o borra las filas de una historia para que la IA las vuelva a escribir.",
+           "upd_note_ai_from_story": "Automatización: nueva fuente «IA desde la historia». La IA escribe los casos de prueba y sus pasos a partir de tus historias y se generan los scripts, sin escribir nada en tu herramienta de gestión de pruebas."},
+    "de": {"auto_source_ai": "KI aus der Story",
+           "auto_source_ai_desc": "Die KI schreibt die Schritte; nichts wird im Tracker gespeichert",
+           "auto_source_ai_hint": "Wählen Sie unten Stories aus. Die KI schreibt Testfälle und Schritte aus den Akzeptanzkriterien jeder Story. In Ihr Testmanagement-Tool wird nichts geschrieben. Eine Kopie wird als ai-test-cases.csv im Projektordner gespeichert und beim nächsten Mal wiederverwendet; bearbeiten Sie sie oder löschen Sie die Zeilen einer Story, damit die KI sie neu schreibt.",
+           "upd_note_ai_from_story": "Automatisierung: neue Quelle „KI aus der Story“. Die KI schreibt Testfälle und Schritte aus Ihren Stories und die Skripte werden erzeugt, ohne etwas in Ihr Testmanagement-Tool zu schreiben."},
+    "nl": {"auto_source_ai": "AI vanuit story",
+           "auto_source_ai_desc": "AI schrijft de stappen; er wordt niets in de tracker opgeslagen",
+           "auto_source_ai_hint": "Kies hieronder de stories. De AI schrijft testgevallen en stappen op basis van de acceptatiecriteria van elke story. Er wordt niets in je testbeheertool geschreven. Een kopie wordt als ai-test-cases.csv in de projectmap opgeslagen en de volgende keer hergebruikt; pas die aan, of verwijder de rijen van een story zodat de AI ze opnieuw schrijft.",
+           "upd_note_ai_from_story": "Automatisering: nieuwe bron 'AI vanuit story'. De AI schrijft de testgevallen en stappen vanuit je stories en de scripts worden gegenereerd, zonder iets in je testbeheertool te schrijven."},
+}
+for _language, _values in _AI_SOURCE_I18N.items():
+    _STRINGS[_language].update(_values)
+
+
 def t(key, **kw):
     """Look up a UI string by key in the current UI language, falling back to
     English, then to the key itself. Optional kwargs are applied via str.format."""
