@@ -1,6 +1,6 @@
 name: flet_open_file
 description: Flet open-local-file control
-version: 0.2.0
+version: 0.3.0
 publish_to: none
 
 environment:
@@ -25,6 +25,14 @@ dependencies:
   # relative path flet-secure-storage 0.85.3 and flet_local_auth ship.
   flet:
     path: ../../../../../../../packages/flet
+
+# The Android half (android/): the self-update installer.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.qastudio.selfupdate
+        pluginClass: SelfUpdatePlugin
 
 dev_dependencies:
   flutter_test:

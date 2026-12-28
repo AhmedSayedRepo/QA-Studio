@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flet/flet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -13,6 +14,9 @@ import 'package:open_filex/open_filex.dart';
 /// system install confirmation and the one-time "unknown sources" grant still
 /// apply and cannot be bypassed by any app.
 class OpenFileService extends FletService {
+  // The Java half of the self-update (android/.../SelfUpdatePlugin.java).
+  static const _selfUpdate = MethodChannel('com.qastudio/self_update');
+
   OpenFileService({required super.control});
 
   @override
@@ -62,6 +66,25 @@ class OpenFileService extends FletService {
         } catch (e) {
           debugPrint("OpenFileService.uninstall settings error: $e");
           return "error";
+        }
+      case "update_state":
+        // Null when this build has no installer: the caller opens the file instead.
+        try {
+          return await _selfUpdate.invokeMapMethod<String, dynamic>("state");
+        } catch (e) {
+          debugPrint("OpenFileService.update_state error: $e");
+          return null;
+        }
+      case "update_settings":
+      case "ask_notify":
+      case "install":
+        try {
+          return await _selfUpdate.invokeMethod<String>(
+              name == "update_settings" ? "settings" : name,
+              args == null ? null : Map<String, dynamic>.from(args));
+        } catch (e) {
+          debugPrint("OpenFileService.$name error: $e");
+          return "failed";
         }
       default:
         throw Exception("Unknown OpenFile method: $name");

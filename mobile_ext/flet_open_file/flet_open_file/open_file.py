@@ -6,9 +6,9 @@ straight to the package installer, skipping the share-sheet app chooser that
 ft.Share produced. Modeled on flet_local_auth / flet_secure_storage (same Flet
 0.85 @control + Service + _invoke_method pattern).
 
-NOTE: the system "Do you want to install this update?" dialog and the one-time
-"Allow from this source" grant are Android security guarantees and CANNOT be
-bypassed — this only removes the chooser step in front of them.
+open() only opens the installer, where the person confirms. install() (see
+mobile_update.py) uses PackageInstaller instead: on Android 12+ an app updating
+itself is not asked. The one-time "Allow from this source" grant still applies.
 """
 from flet.controls.base_control import control
 from flet.controls.services.service import Service
@@ -32,3 +32,27 @@ class OpenFile(Service):
         (the user taps Uninstall there), or "error". Never raises."""
         return str(await self._invoke_method(
             "uninstall", {"package": package}) or "")
+
+    async def update_state(self):
+        """{"allowed": bool} when this build can install updates itself
+        ("allowed" is Android's "install unknown apps" switch), else None."""
+        return await self._invoke_method("update_state", timeout=30)
+
+    async def update_settings(self) -> str:
+        """Open the "install unknown apps" screen for this app."""
+        return str(await self._invoke_method("update_settings", timeout=30) or "")
+
+    async def ask_notify(self) -> str:
+        """Ask for the notification permission (Android 13+), once Android
+        still shows the question. Returns when it was answered."""
+        return str(await self._invoke_method("ask_notify", timeout=120) or "")
+
+    async def install(self, path: str, interactive: bool, title: str, text: str) -> str:
+        """Replace this app with the APK at `path`. `interactive`: the person
+        pressed, so Android may ask them, and a notification with `title` and
+        `text` offers to open the app again. Returns "done", "asked" (Android is
+        asking), "needs_user" (it would have to ask and nobody is looking),
+        "not_newer" or "failed"."""
+        return str(await self._invoke_method(
+            "install", {"path": path, "interactive": interactive,
+                        "title": title, "text": text}, timeout=180) or "")

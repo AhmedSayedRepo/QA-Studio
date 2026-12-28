@@ -15099,3 +15099,86 @@ _UI_STEP_NOTES_I18N = {
 }
 for _language, _values in _UI_STEP_NOTES_I18N.items():
     _STRINGS[_language].update(_values)
+
+# Android self-update: the notice, the reopen notification and its release note.
+_SELF_UPDATE_I18N = {
+    "en": {
+        "upd_note_mobile_self_update": "Android: updates download by themselves and install from inside the app, without the extra install screen on Android 12 and later.",
+        "mu_update_now": "Update now",
+        "mu_auto_desc": "The update downloads by itself. Tap Update now, or leave the app and it installs on its own. The app closes while it updates. Your sign-in and saved data stay.",
+        "mu_downloading": "Downloading… {pct}%",
+        "mu_ready": "Downloaded and ready",
+        "mu_allow_install": "Turn on \"Allow from this source\" for QA Studio, then come back.",
+        "mu_installing": "Installing… the app will close.",
+        "mu_reopen_title": "QA Studio is updated",
+        "mu_reopen_text": "Tap to open version {v}.",
+    },
+    "ar": {
+        "upd_note_mobile_self_update": "أندرويد: التحديثات تُنزَّل وحدها وتُثبَّت من داخل التطبيق، دون شاشة التثبيت الإضافية في Android 12 والأحدث.",
+        "mu_update_now": "حدّث الآن",
+        "mu_auto_desc": "يُنزَّل التحديث وحده. انقر «حدّث الآن»، أو اخرج من التطبيق فيُثبَّت تلقائيًا. يُغلق التطبيق أثناء التحديث. يبقى تسجيل دخولك وبياناتك المحفوظة.",
+        "mu_downloading": "جارٍ التنزيل… {pct}%",
+        "mu_ready": "تم التنزيل وجاهز",
+        "mu_allow_install": "فعّل «السماح من هذا المصدر» لتطبيق QA Studio ثم ارجع.",
+        "mu_installing": "جارٍ التثبيت… سيُغلق التطبيق.",
+        "mu_reopen_title": "تم تحديث QA Studio",
+        "mu_reopen_text": "انقر لفتح الإصدار {v}.",
+    },
+    "fr": {
+        "upd_note_mobile_self_update": "Android : les mises à jour se téléchargent seules et s'installent depuis l'application, sans l'écran d'installation en plus sur Android 12 et ultérieur.",
+        "mu_update_now": "Mettre à jour",
+        "mu_auto_desc": "La mise à jour se télécharge toute seule. Touchez « Mettre à jour », ou quittez l'application et elle s'installe. L'application se ferme pendant la mise à jour. Votre connexion et vos données sont conservées.",
+        "mu_downloading": "Téléchargement… {pct} %",
+        "mu_ready": "Téléchargée et prête",
+        "mu_allow_install": "Activez « Autoriser cette source » pour QA Studio, puis revenez.",
+        "mu_installing": "Installation… l'application va se fermer.",
+        "mu_reopen_title": "QA Studio est à jour",
+        "mu_reopen_text": "Touchez pour ouvrir la version {v}.",
+    },
+    "tr": {
+        "upd_note_mobile_self_update": "Android: güncellemeler kendiliğinden iner ve uygulamanın içinden yüklenir; Android 12 ve sonrasında ek yükleme ekranı çıkmaz.",
+        "mu_update_now": "Şimdi güncelle",
+        "mu_auto_desc": "Güncelleme kendiliğinden iner. Şimdi güncelle'ye dokunun ya da uygulamadan çıkın, kendiliğinden yüklensin. Güncellenirken uygulama kapanır. Oturumunuz ve kayıtlı verileriniz korunur.",
+        "mu_downloading": "İndiriliyor… %{pct}",
+        "mu_ready": "İndirildi ve hazır",
+        "mu_allow_install": "QA Studio için \"Bu kaynaktan izin ver\" seçeneğini açıp geri dönün.",
+        "mu_installing": "Yükleniyor… uygulama kapanacak.",
+        "mu_reopen_title": "QA Studio güncellendi",
+        "mu_reopen_text": "{v} sürümünü açmak için dokunun.",
+    },
+    "es": {
+        "upd_note_mobile_self_update": "Android: las actualizaciones se descargan solas y se instalan desde la app, sin la pantalla de instalación adicional en Android 12 y posteriores.",
+        "mu_update_now": "Actualizar ahora",
+        "mu_auto_desc": "La actualización se descarga sola. Toca Actualizar ahora, o sal de la app y se instala sola. La app se cierra mientras se actualiza. Tu sesión y tus datos guardados se conservan.",
+        "mu_downloading": "Descargando… {pct} %",
+        "mu_ready": "Descargada y lista",
+        "mu_allow_install": "Activa \"Permitir de esta fuente\" para QA Studio y vuelve.",
+        "mu_installing": "Instalando… la app se cerrará.",
+        "mu_reopen_title": "QA Studio se ha actualizado",
+        "mu_reopen_text": "Toca para abrir la versión {v}.",
+    },
+    "de": {
+        "upd_note_mobile_self_update": "Android: Updates werden selbst heruntergeladen und direkt aus der App installiert, ab Android 12 ohne den zusätzlichen Installationsbildschirm.",
+        "mu_update_now": "Jetzt aktualisieren",
+        "mu_auto_desc": "Das Update wird von selbst heruntergeladen. Tippe auf „Jetzt aktualisieren“ oder verlasse die App, dann wird es installiert. Die App wird dabei geschlossen. Anmeldung und gespeicherte Daten bleiben erhalten.",
+        "mu_downloading": "Wird heruntergeladen… {pct} %",
+        "mu_ready": "Heruntergeladen und bereit",
+        "mu_allow_install": "Aktiviere „Dieser Quelle vertrauen“ für QA Studio und komm zurück.",
+        "mu_installing": "Wird installiert… die App wird geschlossen.",
+        "mu_reopen_title": "QA Studio wurde aktualisiert",
+        "mu_reopen_text": "Tippen, um Version {v} zu öffnen.",
+    },
+    "nl": {
+        "upd_note_mobile_self_update": "Android: updates worden vanzelf gedownload en vanuit de app geïnstalleerd, zonder extra installatiescherm op Android 12 en later.",
+        "mu_update_now": "Nu bijwerken",
+        "mu_auto_desc": "De update wordt vanzelf gedownload. Tik op Nu bijwerken, of verlaat de app en hij wordt geïnstalleerd. De app sluit tijdens het bijwerken. Je aanmelding en opgeslagen gegevens blijven bewaard.",
+        "mu_downloading": "Downloaden… {pct}%",
+        "mu_ready": "Gedownload en klaar",
+        "mu_allow_install": "Zet \"Uit deze bron toestaan\" aan voor QA Studio en kom terug.",
+        "mu_installing": "Installeren… de app wordt gesloten.",
+        "mu_reopen_title": "QA Studio is bijgewerkt",
+        "mu_reopen_text": "Tik om versie {v} te openen.",
+    },
+}
+for _language, _values in _SELF_UPDATE_I18N.items():
+    _STRINGS[_language].update(_values)

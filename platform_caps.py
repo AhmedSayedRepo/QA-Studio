@@ -219,6 +219,10 @@ def reveal_export(page, path):
     except Exception:
         return False
 
+    # The share sheet hides the app: no self-update underneath it.
+    import mobile_update
+    mobile_update.left_for_another_app()
+
     async def _do():
         try:
             svc = ft.Share()

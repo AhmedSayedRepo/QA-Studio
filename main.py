@@ -96,6 +96,7 @@ import motion
 import performance
 import setup
 import dialogs
+import mobile_update
 import updater_ui
 import window_chrome
 import platform_caps
@@ -4170,6 +4171,7 @@ class QAStudio:
         except Exception:
             return
         state = state.lower().rsplit(".", 1)[-1]   # enum str() vs .value, either shape
+        self._apk_update_on_lifecycle(state)
         running = bool(getattr(self, "_run_active", False)
                        or getattr(self, "_auto_running", False))
         if state in ("pause", "hide", "inactive"):
@@ -9594,6 +9596,7 @@ class QAStudio:
         mobile_url_launcher.py's ONE persistent, properly-attached
         `ft.UrlLauncher()` instance (see main.py's QAStudio.__init__ for the
         page.services.append()+page.update() wiring) instead."""
+        mobile_update.left_for_another_app()
         try:
             import os as _os
             if _os.name == "nt":
@@ -10982,19 +10985,16 @@ class QAStudio:
             self._remote_run_active = False
 
     def _check_mobile_update(self, force=False):
-        """Mobile-only UPDATE NOTICE (option 1 of the mobile update plan):
-        Android can't self-update (an installed APK is immutable — which is
-        why has_self_update() is gated off there), so instead of the desktop's
-        zipball updater we compare the bundled VERSION against the repo's
-        (E.check_for_update — the same source the desktop trusts) and offer
-        the latest GitHub Release's APK for download; opening the downloaded
-        APK updates in place (same package id). Fail-silent end to end: no
-        network / no release / API hiccups must never disturb startup.
+        """Mobile-only update: look for a newer published APK, fetch it in the
+        background and offer it. Android installs it from here (mobile_update.py
+        and flet_open_file): at once when Update is pressed, or when the person
+        leaves the app. Fail-silent end to end: no network / no release / API
+        hiccups must never disturb startup.
 
-        Called at three moments now (was only once, at build): app build,
-        straight after a successful sign-in (force=True), and on every nav
-        switch. The guards below make that safe — it never pops over the login
-        screen and never shows more than once per session."""
+        Called at three moments: app build, straight after a successful sign-in
+        (force=True), and on every nav switch. The guards below make that safe —
+        it never pops over the login screen and never shows more than once per
+        session."""
         if not platform_caps.is_mobile():
             return
         # Exact release notes take priority over an update prompt. A later
@@ -11028,6 +11028,11 @@ class QAStudio:
                 # APK is actually attached — see engine.check_mobile_update.
                 res = E.check_mobile_update() or {}
                 if not res.get("update"):
+                    # Drop the file of an update that was already installed.
+                    path = mobile_update.apk_path()
+                    cached = mobile_update.cached_version(path)
+                    if cached and not E._ver_newer(cached, E.local_version()):
+                        mobile_update.forget(path)
                     return
                 # Download the APK DIRECTLY. Reported live: tapping Download
                 # only landed on the GitHub release page and the user still had
@@ -11096,53 +11101,37 @@ class QAStudio:
                         ], spacing=1, tight=True, expand=True),
                     ], spacing=13,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER)
-                    # In-app download progress — hidden until Download is tapped.
-                    # NO browser, NO GitHub page: the .apk is streamed straight
-                    # into the app and handed to Android's own installer via the
-                    # OS open sheet, so the user never leaves QA Studio for a web
-                    # page (reported live: "it shouldn't redirect to github").
-                    dl_bar = ft.ProgressBar(value=0, visible=False, color=T.GREEN,
+                    # The download starts by itself; this shows how far it is.
+                    dl_bar = ft.ProgressBar(value=0, color=T.GREEN,
                                             bgcolor=T.CARD_2, border_radius=6)
-                    dl_status = ft.Text("", size=11.5, color=T.INK_2, visible=False)
+                    dl_status = ft.Text("", size=11.5, color=T.INK_2)
                     body = ft.Container(
                         content=ft.Column([
                             version_row,
-                            ft.Text(
-                                strings.t("au_msg_update_downloaded_desc"),
-                                size=12.5, color=T.INK_2),
+                            ft.Text(strings.t("mu_auto_desc"),
+                                    size=12.5, color=T.INK_2),
                             dl_bar, dl_status,
                         ], spacing=14, tight=True),
                         # Cap width so the card reads as a tidy panel on phones
                         # without overflowing the narrowest screens.
                         width=min(340, (self.page.width or 400) - 64))
-
-                    def _start_download(e):
-                        # Reveal the progress UI, disable the button, and stream
-                        # the APK in the background — the dialog stays open so
-                        # the user sees progress rather than being bounced out.
-                        try:
-                            e.control.disabled = True
-                            e.control.update()
-                        except Exception:
-                            pass
-                        dl_bar.visible = True
-                        dl_status.visible = True
-                        dl_status.value = "Starting download…"
-                        try:
-                            dl_bar.update(); dl_status.update()
-                        except Exception:
-                            pass
-                        self._download_mobile_update(url, dl_status, dl_bar)
+                    go = green_btn(strings.t("mu_update_now"),
+                                   icon=ft.Icons.SYSTEM_UPDATE_ALT_ROUNDED,
+                                   on_click=lambda e: self._press_apk_update(),
+                                   ignore_ro=True)
+                    self._apk_view = (dl_bar, dl_status, go)
+                    self._apk_update = mobile_update.Update(url, remote_v)
 
                     dlg = ft.AlertDialog(
-                        modal=False, title=header, content=body,
+                        modal=True, title=header, content=body,
                         actions=[
-                            ghost_btn(strings.t("main_later"),
-                                      on_click=lambda e: self._close_dialog()),
-                            green_btn(strings.t("main_download_btn"), icon=ft.Icons.DOWNLOAD_ROUNDED,
-                                      on_click=_start_download),
+                            ghost_btn(strings.t("main_later"), ignore_ro=True,
+                                      on_click=lambda e: self._later_apk_update()),
+                            go,
                         ])
+                    self._apk_dialog = dlg
                     self._show_dialog(dlg)
+                    self._bg(self._download_apk_update)
 
                 # Flet 0.85's dialog API is a real stack (page.show_dialog),
                 # not a single page.dialog slot — showing this while
@@ -11293,6 +11282,203 @@ class QAStudio:
                 self.ui_safe(lambda m=str(ex)[:120]:
                              self._err(strings.t("main_update_dl_failed", err=m)))
         self._bg(work)
+
+    # ── Android self-update (mobile_update.py, flet_open_file) ─────────────
+    def _say_apk(self, msg=None, value=-1, color=None, button=None):
+        """Update the notice's progress line, if it is still on screen."""
+        view = getattr(self, "_apk_view", None)
+        if not view:
+            return
+        bar, status, go = view
+
+        def apply():
+            try:
+                if msg is not None:
+                    status.value = msg
+                    status.color = color or T.INK_2
+                if value != -1:
+                    bar.value = value
+                if button is not None:
+                    go.disabled = not button
+                if getattr(self, "_apk_dialog", None) is not None:
+                    status.update()
+                    bar.update()
+                    go.update()
+            except Exception:
+                pass
+        self.ui_safe(apply)
+
+    def _close_apk_dialog(self):
+        if getattr(self, "_apk_dialog", None) is None:
+            return
+        if getattr(self, "_dialog", None) is self._apk_dialog:
+            self._close_dialog()
+        self._apk_dialog = None
+
+    def _later_apk_update(self):
+        up = getattr(self, "_apk_update", None)
+        if up:
+            up.wanted = False
+        self._close_apk_dialog()
+
+    def _download_apk_update(self):
+        up = getattr(self, "_apk_update", None)
+        if not up or up.step in ("downloading", "installing"):
+            return
+        up.step = "downloading"
+        shown = [-1]
+
+        def progress(done, total):
+            pct = int(done * 100 / total) if total else 0
+            if pct != shown[0]:
+                shown[0] = pct
+                self._say_apk(strings.t("mu_downloading", pct=pct),
+                              (done / total) if total else None)
+        try:
+            mobile_update.download(up.url, up.path, up.version, progress)
+        except Exception as ex:
+            up.step = "failed"
+            up.wanted = False
+            self._say_apk(strings.t("main_update_dl_failed", err=str(ex)[:120]),
+                          0, T.RED, button=True)
+            return
+        up.step = "ready"
+        self._say_apk(strings.t("mu_ready"), 1.0, T.GREEN, button=True)
+        if up.wanted:
+            self._run_apk_install(True)
+
+    def _press_apk_update(self):
+        up = getattr(self, "_apk_update", None)
+        if not up:
+            return
+        up.wanted = True
+        if up.step == "ready":
+            self._run_apk_install(True)
+        elif up.step in ("idle", "failed"):
+            self._say_apk(button=False)
+            self._bg(self._download_apk_update)
+        elif up.step == "downloading":
+            self._say_apk(button=False)
+
+    def _open_file_service(self):
+        import flet_open_file as _fof
+        svc = getattr(self, "_apk_service", None)
+        if svc is None:
+            svc = self._apk_service = _fof.OpenFile()
+            self.page.services.append(svc)
+            self.page.update()
+        return svc
+
+    def _run_apk_install(self, interactive):
+        try:
+            self.page.run_task(self._install_apk_update, interactive)
+        except Exception:
+            pass
+
+    async def _install_apk_update(self, interactive):
+        """Hand the downloaded APK to Android. A pressed update that cannot go
+        that way falls back to opening the file, then to the share sheet."""
+        up = getattr(self, "_apk_update", None)
+        if not up or up.step != "ready":
+            return
+        up.step = "installing"
+
+        def _diag(msg, exc=None):
+            try:
+                import diag_log
+                diag_log.log(f"update_install.{msg}", exc or Exception(msg))
+            except Exception:
+                pass
+        try:
+            svc = self._open_file_service()
+            state = await svc.update_state()
+            if not state:
+                raise RuntimeError("no installer in this build")
+            if not state.get("allowed"):
+                up.step = "ready"
+                if interactive:
+                    # Android's own switch, once per phone. Back here, it goes on.
+                    up.needs_allow = True
+                    self._say_apk(strings.t("mu_allow_install"), color=T.AMBER,
+                                  button=True)
+                    await svc.update_settings()
+                return
+            if interactive:
+                await svc.ask_notify()
+                self._say_apk(strings.t("mu_installing"), button=False)
+            result = await svc.install(
+                up.path, interactive, strings.t("mu_reopen_title"),
+                strings.t("mu_reopen_text", v=up.version))
+            if result == "done":
+                return
+            if result == "asked":
+                up.step = "asked"          # Android's "update?" question is up
+                return
+            up.step = "ready"
+            if result == "needs_user":
+                up.asks = True
+                return
+            _diag(f"install_returned_{result or 'empty'}")
+        except Exception as ex:
+            up.step = "ready"
+            _diag("install_raised", ex)
+        up.wanted = False
+        if interactive:
+            await self._open_apk_file(up, _diag)
+
+    async def _open_apk_file(self, up, _diag):
+        """The older way: Android's installer opened on the file (open_filex),
+        or the share sheet when even that is refused."""
+        res = ""
+        try:
+            res = str(await self._open_file_service().open(up.path) or "")
+        except Exception as ex:
+            _diag("open_raised", ex)
+        if res != "done":
+            _diag(f"open_returned_{res or 'empty'}")
+            try:
+                platform_caps.reveal_export(self.page, up.path)
+            except Exception:
+                pass
+
+        def done():
+            self._close_apk_dialog()
+            self._toast(strings.t("main_update_downloaded"))
+        self.ui_safe(done)
+
+    def _apk_update_on_lifecycle(self, state):
+        """Leaving the app is when a ready update installs by itself; coming
+        back resumes a pressed one that was waiting for the person."""
+        up = getattr(self, "_apk_update", None)
+        if not up:
+            return
+        if state in ("hide", "pause"):
+            was_hidden, up.hidden = up.hidden, True
+            if not was_hidden and up.step == "ready":
+                try:
+                    self.page.run_task(self._install_apk_unseen)
+                except Exception:
+                    pass
+        elif state in ("resume", "show", "restart"):
+            up.hidden = False
+            if up.step == "asked":         # said no, or closed the question
+                up.step, up.wanted = "ready", False
+                self._say_apk(strings.t("mu_ready"), color=T.GREEN, button=True)
+            elif up.needs_allow and up.step == "ready":
+                up.needs_allow = False
+                if up.wanted:
+                    self._run_apk_install(True)
+
+    async def _install_apk_unseen(self):
+        import asyncio
+        # A quick switch away and back must not restart the app.
+        await asyncio.sleep(3)
+        up = getattr(self, "_apk_update", None)
+        signed_in = not auth.configured() or getattr(self, "user", None) is not None
+        # The notice itself is not something half done.
+        own = 1 if getattr(getattr(self, "_apk_dialog", None), "open", False) else 0
+        if up and up.may_install_unseen(self, signed_in, own_dialogs=own):
+            await self._install_apk_update(False)
 
     @staticmethod
     def _android_package_name():

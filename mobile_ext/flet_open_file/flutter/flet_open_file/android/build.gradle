@@ -1,0 +1,20 @@
+// The Android half of flet_open_file: the self-update installer. Java on
+// purpose, so the app's Gradle setup needs no extra Kotlin configuration for it.
+group = "com.qastudio.selfupdate"
+version = "1.0"
+
+apply plugin: "com.android.library"
+
+android {
+    namespace = "com.qastudio.selfupdate"
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk = 24
+    }
+}
