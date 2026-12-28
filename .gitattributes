@@ -25,6 +25,7 @@ build-apk.bat export-ignore
 _check_release_notes.py export-ignore
 _stamp_release_notes.py export-ignore
 _suggest_version.py export-ignore
+tools/release_prepare.py export-ignore
 _sync_to_install.py export-ignore
 
 # Landing page (deployed by Vercel from the source repo)
