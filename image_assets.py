@@ -12,6 +12,7 @@ import math
 import warnings
 
 import flet as ft
+import mobile_update
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
@@ -75,6 +76,8 @@ def _file_picker(app, attr="_qa_file_picker"):
     avoids the former separate native-dialog roots, which could steal focus,
     block the UI, and were unavailable on mobile.
     """
+    # A file picker hides a phone's app: no self-update underneath it.
+    mobile_update.left_for_another_app()
     picker = getattr(app, attr, None)
     if picker is None:
         picker = ft.FilePicker()

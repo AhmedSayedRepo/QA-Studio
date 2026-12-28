@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Self-update: REQUEST_INSTALL_PACKAGES lets the app install an APK,
+         UPDATE_PACKAGES_WITHOUT_USER_ACTION lets Android 12+ replace the app
+         without asking again, POST_NOTIFICATIONS shows "tap to open". -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!-- Android's answer to an install this app asked for. -->
+        <receiver
+            android:name="com.qastudio.selfupdate.InstallReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.qastudio.selfupdate.ReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
