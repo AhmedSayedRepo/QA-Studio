@@ -43,7 +43,7 @@ def _build_action_buttons(app, ready):
             _pr_label, _pr_icon, _pr_col = strings.t("auto_resume"), ft.Icons.PLAY_ARROW, T.GREEN
             _pr_click = lambda e: app._resume_automation()
         else:
-            _pr_label, _pr_icon, _pr_col = strings.t("auto_pause"), ft.Icons.PAUSE_CIRCLE, T.AMBER
+            _pr_label, _pr_icon, _pr_col = strings.t("auto_pause"), ft.Icons.PAUSE_CIRCLE, T.VIOLET
             _pr_click = lambda e: app._pause_automation()
         _pr_btn = ft.FilledButton(
             content=ft.Row(
@@ -129,8 +129,8 @@ def _result_banner_content(app):
     import log_view
     _kind, _detail = _res
     _tone = log_view.banner_tone(_kind)
-    _fg = {"ok": T.GREEN, "err": T.RED, "warn": T.AMBER}.get(_tone, T.INK_2)
-    _bg = {"ok": T.GREEN_SOFT, "err": T.RED_SOFT, "warn": T.AMBER_SOFT}.get(_tone, T.CARD)
+    _fg = {"ok": T.GREEN, "err": T.RED, "warn": T.VIOLET_INK}.get(_tone, T.INK_2)
+    _bg = {"ok": T.GREEN_SOFT, "err": T.RED_SOFT, "warn": T.VIOLET_SOFT}.get(_tone, T.CARD)
     _icon = {"ok": ft.Icons.CHECK_CIRCLE, "err": ft.Icons.ERROR_OUTLINE,
              "warn": ft.Icons.PAUSE_CIRCLE_OUTLINE}.get(_tone, ft.Icons.INFO_OUTLINE)
     _text = strings.t("auto_result_" + _kind, detail=_detail)

@@ -3,6 +3,7 @@ Ported from the original QA tool scripts so the Flet UI can drive it directly.
 Configure provider keys in AI_CONFIG below, or pass them at runtime via set_credentials().
 """
 import os, re, json, base64, html as _html, requests, time
+import step_review
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  CONFIG
@@ -10253,7 +10254,7 @@ def _verify_logged_in(driver, login_url, cb):
 
 
 def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
-                    headless=False, wait_secs=3):
+                    headless=False, wait_secs=3, on_missing=None):
     """LIVE-WALK explorer: logs in (verifying success), then for each test case
     walks its steps in order — matching each step's action to a real element on
     the live page, recording the EXACT locator, and performing the action so the
@@ -10264,6 +10265,14 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
         step["locator_src"]  = "live" | "snapshot" | "guess"
         step["assert_locator"] (best-effort target for the expected result)
     Also attaches each story's accumulated DOM snapshots for fallback generation.
+
+    ``on_missing(context)`` (optional, interactive runs only) is called when an
+    action can't be performed on the page. context = {story, case, intent, url,
+    elements, have_creds}; it returns {"choice": "apply" | "skip" (leave this
+    case out) | "stop" | "continue" (as before), "steps": [...]}, where "steps"
+    is the confirmed order: None = the blocked step, a str = the user's own
+    step, a dict = a suggestion's intent. A skipped case gets
+    tc["review_skipped"]; changes to a case are kept in tc["review_added"].
 
     NOTE: this performs REAL clicks/typing on the target site. Use a TEST env.
     """
@@ -11104,6 +11113,50 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
             except Exception:
                 pass  # Diagnostics must not interrupt inspection or its report.
 
+        def resolve_missing(story, tc, intents, it):
+            """The walk can't perform ``it``: let the user decide. New steps are
+            queued right after it in ``intents`` (the loop below picks them up).
+            Returns "queued", "skip", "stop" or None (carry on as before)."""
+            if on_missing is None or should_stop() or abort_credit:
+                return None
+            asked = tc.get("review_asks", 0)
+            if asked >= step_review.MAX_ASKS_PER_CASE:
+                return None
+            tc["review_asks"] = asked + 1
+            _settle(timeout=4)
+            answer = _credit_guard(on_missing, {
+                "story": story, "case": tc, "intent": it, "url": driver.current_url,
+                "elements": _harvest_dom(driver), "have_creds": have_creds}) or {}
+            choice = answer.get("choice")
+            if choice in ("skip", "stop"):
+                return choice
+            order = list(answer.get("steps") or [])
+            if choice != "apply" or not order or order == [None]:
+                return None
+            where = it.get("from_steps") or [1]
+            new, texts = [], []
+            for entry in order:
+                if entry is None:                       # try the blocked step here
+                    new.append(dict(it))
+                    texts.append(None)
+                elif isinstance(entry, str):            # the user's own words
+                    case = {"title": tc.get("title", ""),
+                            "steps": [{"index": 1, "action": entry, "expected": ""}]}
+                    made = (_credit_guard(compile_test_case, case, story, cb)
+                            or _intents_from_raw_steps(case))
+                    new += [dict(x, from_steps=list(where), _added=True)
+                            for x in made if x.get("role") == "action"]
+                    texts.append(entry)
+                else:                                   # a suggestion from the page
+                    new.append(dict(entry, from_steps=list(where)))
+                    texts.append(entry["target"])
+            step_review.record_change(tc.setdefault("review_added", {}), min(where),
+                                      it["target"] if it.get("_added") else None, texts)
+            at = next(i for i, x in enumerate(intents) if x is it) + 1
+            intents[at:at] = new
+            it["_dropped"] = True
+            return "queued"
+
         # walk each test case (intent-driven)
         for sp in stories_payload:
             if should_stop() or abort_credit:
@@ -11131,6 +11184,9 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                 # open by an earlier case used to become the "main" window, so a
                 # later window switch landed on the stale page.
                 _walk_reset_context()
+
+                for key in ("review_asks", "review_added", "review_skipped"):
+                    tc.pop(key, None)
 
                 # STAGE 1 — compile messy steps into typed intents (collapses
                 # restated/duplicate steps, routes preconditions away from clicks)
@@ -11413,6 +11469,12 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                             # A vague page name is not evidence for a link on
                             # the current page. Block instead of clicking a
                             # similarly named navigation item from that page.
+                            decision = resolve_missing(story, tc, intents, it)
+                            if decision == "queued":
+                                continue
+                            if decision:
+                                tc["review_skipped"] = decision == "skip"
+                                break
                             it["inspection_source"] = "guess"
                             it["inspection_unresolved"] = "navigation"
                             assign(fs, None, "guess", intent=it)
@@ -11595,10 +11657,20 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                                        want_txt in _norm(e.get("text") or "")),
                                       key=lambda e: len(e.get("text") or ""))
                         preferred = (hits[0], "live") if hits else None
+                    if it.get("_pick"):
+                        # A step the user confirmed: that exact element or nothing.
+                        hit = next((e for e in cur if step_review.element_key(e) == it["_pick"]), None)
+                        preferred = (hit, "live" if hit else "guess")
                     el, src = preferred if preferred else bind_target(it, cur)
                     if abort_credit:
                         break
                     if el is None:
+                        decision = resolve_missing(story, tc, intents, it)
+                        if decision == "queued":
+                            continue
+                        if decision:
+                            tc["review_skipped"] = decision == "skip"
+                            break
                         it["inspection_source"] = "guess"
                         it["inspection_unresolved"] = "guess"
                         assign(fs, None, "guess", intent=it)
@@ -11665,6 +11737,16 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     cb(f"      {verb} {_describe(el)}"
                        f"{' (left empty)' if empty_ok else ''}", "ok")
                     _settle(timeout=4); _t.sleep(0.6)
+
+                if tc.get("review_skipped"):
+                    cb("    case skipped — left out of this run", "warn")
+                    continue
+                if tc.get("review_added"):
+                    intents = [x for x in intents if not x.get("_dropped")]
+                    # Added sign-in steps make this a login flow of its own.
+                    explicit_login = _case_has_explicit_login_flow(intents)
+                intents = [{k: v for k, v in x.items() if k not in ("_pick", "_added", "_dropped")}
+                           for x in intents]
 
                 # This is the single authoritative plan for a live-inspected
                 # case. Generation consumes these exact, already-executed
