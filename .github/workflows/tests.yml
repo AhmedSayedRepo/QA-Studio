@@ -4,6 +4,7 @@ name: Tests
 on:
   push:
     branches: ["ci-test/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
