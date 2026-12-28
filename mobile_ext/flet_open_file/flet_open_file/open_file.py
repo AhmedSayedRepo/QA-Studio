@@ -6,9 +6,9 @@ straight to the package installer, skipping the share-sheet app chooser that
 ft.Share produced. Modeled on flet_local_auth / flet_secure_storage (same Flet
 0.85 @control + Service + _invoke_method pattern).
 
-NOTE: the system "Do you want to install this update?" dialog and the one-time
-"Allow from this source" grant are Android security guarantees and CANNOT be
-bypassed — this only removes the chooser step in front of them.
+open() only opens the installer, where the person confirms. install() (see
+mobile_update.py) uses PackageInstaller instead: on Android 12+ an app updating
+itself is not asked. The one-time "Allow from this source" grant still applies.
 """
 from flet.controls.base_control import control
 from flet.controls.services.service import Service
