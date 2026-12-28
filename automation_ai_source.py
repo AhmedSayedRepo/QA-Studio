@@ -114,6 +114,32 @@ def save(project_dir, cases_by_story, story_titles):
     return path
 
 
+NOTE_COLUMN = "Needs Fix"
+
+
+def mark_issues(project_dir, notes):
+    """Fill the "Needs Fix" column of ai-test-cases.csv from {case id: note}, so
+    the problems are visible in Excel. Every other cell is kept as it is."""
+    path = csv_path(project_dir)
+    if not os.path.isfile(path):
+        return
+    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        rows, fields = list(reader), list(reader.fieldnames or COLUMNS)
+    if NOTE_COLUMN not in fields:
+        if not notes:
+            return
+        fields.append(NOTE_COLUMN)
+    for row in rows:
+        row[NOTE_COLUMN] = notes.get(str(row.get("Test Case ID") or "").strip(), "")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, path)
+
+
 def _saved_story_titles(project_dir):
     path = csv_path(project_dir)
     out = {}
