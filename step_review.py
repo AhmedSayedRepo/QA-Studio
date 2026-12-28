@@ -103,6 +103,13 @@ def review(engine, stories, cases_by_story):
     return {"items": items, "empty": empty, "ready": ready, "total": total}
 
 
+def fingerprint(cases_by_story):
+    """{case id: its steps}, to tell whether cases changed since they were shown."""
+    return {str(c.get("id")): tuple((s.get("action", ""), s.get("expected", ""))
+                                    for s in c.get("steps") or [])
+            for cases in cases_by_story.values() for c in cases}
+
+
 def needs_review(report):
     return bool(report["items"] or report["empty"])
 

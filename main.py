@@ -89,6 +89,7 @@ import report
 import automation
 import automation_file_source as auto_file_source
 import automation_ai_source as auto_ai_source
+import auto_wizard
 import step_review
 import step_review_ui
 import log_view
@@ -11863,7 +11864,10 @@ class QAStudio:
                         # Unclear or missing steps: the user decides before
                         # anything is inspected or generated (step_review.py).
                         _ai_cases = step_review_ui.review_cases(
-                            self, E, self._auto_project_dir(), _ai_stories, _ai_cases, cb)
+                            self, E, self._auto_project_dir(), _ai_stories, _ai_cases, cb,
+                            accepted=auto_wizard.accepted(self))
+                        if _ai_cases is not None:
+                            _ai_cases = auto_wizard.drop_excluded(self, _ai_cases)
                         if _ai_cases is None:
                             self._auto_result = ("stopped", "")
                             cb("Stopped.", "warn"); return

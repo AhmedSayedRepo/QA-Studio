@@ -12,8 +12,9 @@ class SetupHintPlacement(unittest.TestCase):
             src = f.read()
         card_src = src[src.index("source_card = card(ft.Column(["):src.index("framework_card = card(")]
         self.assertIn("app._auto_hint_ctr,", card_src)
-        left = src[src.index("left = ft.Column(["):]
-        self.assertNotIn("[setup_hint]", left[:400])
+        # The steps are built from whole cards: the note is never placed on its own.
+        panels = src[src.index("panels = {"):]
+        self.assertNotIn("_auto_hint_ctr", panels[:400])
         self.assertNotIn("#EAD9A8", src)
 
     def test_hint_follows_the_selection_without_a_render(self):
