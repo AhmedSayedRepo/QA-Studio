@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import ntpath
 import os
+import re
 import time
 
 from failure_analysis.privacy import sanitize_text
@@ -29,6 +30,7 @@ RESULT_FILES = {
     "cypress": "cypress/reports/qa-studio-run.json",
     "selenium": "target/qa-studio-run.json",
 }
+_SECRET_KEY = re.compile(r"PASS|PWD|SECRET|TOKEN|KEY", re.I)
 STATUSES = ("passed", "failed", "skipped", "flaky")
 
 
@@ -75,6 +77,21 @@ def load(project_dir, target, since=None, secrets=()):
         "env": {text(k): text(v) for k, v in list(env.items())[:32]},
         "tests": [_test(t, project_dir, text) for t in data["tests"][:MAX_TESTS] if isinstance(t, dict)],
     }
+
+
+def project_secrets(project_dir):
+    """Passwords and keys this project's tests can type or send (its .env and the
+    environment), for `secrets`. Under 4 characters a value would mask plain words."""
+    pairs = [(k, v) for k, v in os.environ.items()]
+    try:
+        with open(os.path.join(project_dir, ".env"), encoding="utf-8-sig", errors="replace") as f:
+            for line in f.read(1024 * 1024).splitlines():
+                key, eq, value = line.partition("=")
+                if eq and not key.lstrip().startswith("#"):
+                    pairs.append((key.strip(), value.strip().strip("\"'")))
+    except OSError:
+        pass
+    return tuple(sorted({v for k, v in pairs if len(v) >= 4 and _SECRET_KEY.search(k)}))
 
 
 def failures(run):

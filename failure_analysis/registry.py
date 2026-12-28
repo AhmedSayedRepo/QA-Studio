@@ -3,7 +3,7 @@ from dataclasses import replace
 import re
 from threading import RLock
 
-from .models import AnalysisResult, FailureCategory, Severity
+from .models import AnalysisResult, FailureCategory, Severity, Verdict
 from .observability import log_event
 from .ports import FailureAnalyzer
 
@@ -37,7 +37,8 @@ class AnalyzerRegistry:
                 result = analyzer.analyze(context)
                 if not isinstance(result, AnalysisResult):
                     raise TypeError("Invalid analyzer result")
-                if not isinstance(result.category, FailureCategory) or not isinstance(result.severity, Severity):
+                if not (isinstance(result.category, FailureCategory) and isinstance(result.severity, Severity)
+                        and isinstance(result.verdict, Verdict)):
                     raise TypeError("Invalid analyzer taxonomy")
                 if (not isinstance(result.explanation, str) or
                         result.probable_cause is not None and not isinstance(result.probable_cause, str) or

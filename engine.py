@@ -17265,9 +17265,10 @@ def _test_command(out_dir, target):
 
 def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600):
     """Run the generated tests once with hidden browsers, streaming the result
-    lines to cb. Returns {"ran", "code", "summary", "results"}: "results" is
-    this run's qa-studio-run.json (run_results.load), None when it wrote none
-    (e.g. a project generated before that file existed)."""
+    lines to cb. Returns {"ran", "code", "summary", "results", "failures"}:
+    "results" is this run's qa-studio-run.json (run_results.load), None when it
+    wrote none (e.g. a project generated before that file existed); "failures"
+    says why each failed test failed (failure_analysis.generated_tests)."""
     import subprocess
     import run_results
     cb = cb or (lambda *a, **k: None)
@@ -17277,7 +17278,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     if not cmd:
         need = "Maven (mvn)" if target == "selenium" else "Node.js (npm)"
         cb("Can't run the tests here: %s isn't installed on this PC." % need, "warn")
-        return {"ran": False, "code": None, "summary": "", "results": None}
+        return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
     if target != "selenium" and not os.path.isdir(os.path.join(out_dir, "node_modules")):
         try:
             import automation_targets
@@ -17292,7 +17293,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:
         cb("Couldn't start the tests: %s" % str(exc)[:160], "warn")
-        return {"ran": False, "code": None, "summary": "", "results": None}
+        return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
     start, summary, tail = time.time(), [], []
     for line in proc.stdout:
         line = line.rstrip()
@@ -17308,7 +17309,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
         if should_stop() or time.time() - start > timeout:
             _kill_tree(proc)
             cb("Test run stopped.", "warn")
-            return {"ran": False, "code": None, "summary": "", "results": None}
+            return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
     proc.wait()
     text = " · ".join(summary[-4:]) or " | ".join(tail[-3:])
     if proc.returncode == 0:
@@ -17316,8 +17317,30 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     else:
         cb("Tests finished with failures (exit %s): %s" % (proc.returncode, text), "warn")
     # 2 s of slack: some file systems store coarse modification times.
-    return {"ran": True, "code": proc.returncode, "summary": text,
-            "results": run_results.load(out_dir, target, since=start - 2)}
+    secrets = run_results.project_secrets(out_dir)
+    results = run_results.load(out_dir, target, since=start - 2, secrets=secrets)
+    return {"ran": True, "code": proc.returncode, "summary": text, "results": results,
+            "failures": _explain_failures(results, secrets, cb)}
+
+
+_VERDICT_LABELS = {"app_bug": "looks like a bug in the app", "test_problem": "problem in the test",
+                   "environment": "problem in the environment", "unknown": "needs a look"}
+
+
+def _explain_failures(results, secrets, cb, shown=10):
+    """Why each failed test failed, by rules (no AI); the first few go to cb."""
+    try:
+        from failure_analysis.generated_tests import conclude, diagnose_run
+        found = diagnose_run(results, secrets)
+        for a in found[:shown]:
+            end = conclude(a)
+            cb("   %s — %s: %s" % (a.context.test_name, _VERDICT_LABELS[end.verdict.value], end.explanation), "warn")
+        if len(found) > shown:
+            cb("   …and %d more failed tests." % (len(found) - shown), "warn")
+        return found
+    except Exception as exc:          # a diagnosis must never change the run's result
+        cb("Couldn't analyse the failures: %s" % type(exc).__name__, "dim")
+        return ()
 
 
 def _git_head(repo_dir):

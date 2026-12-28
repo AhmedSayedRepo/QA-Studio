@@ -21,6 +21,8 @@ class FailureCategory(str, Enum):
     AUTHENTICATION = "authentication"
     ENVIRONMENT = "environment"
     DATA = "data"
+    APPLICATION = "application"     # an error the app itself threw
+    TEST_CODE = "test_code"         # an error in the test's own code
     UNKNOWN = "unknown"
 
 
@@ -36,6 +38,14 @@ class EvidenceType(str, Enum):
     LOCATOR = "locator"
     TIMING = "timing"
     EXCEPTION = "exception"
+    UNKNOWN = "unknown"
+
+
+class Verdict(str, Enum):
+    """Where to look first. A category says what happened; this says whose it is."""
+    APP_BUG = "app_bug"
+    TEST_PROBLEM = "test_problem"
+    ENVIRONMENT = "environment"
     UNKNOWN = "unknown"
 
 
@@ -101,11 +111,13 @@ class AnalysisResult:
     recommendations: tuple[str, ...] = ()
     analyzer_id: str = "registry"
     analyzer_version: Optional[str] = None
+    verdict: Verdict = Verdict.UNKNOWN
+    verdict_confidence: Optional[float] = None  # confidence above is the category's
 
     def __post_init__(self):
-        if self.confidence is not None and (
-                not math.isfinite(self.confidence) or not 0 <= self.confidence <= 1):
-            raise ValueError("confidence must be finite and between zero and one")
+        for value in (self.confidence, self.verdict_confidence):
+            if value is not None and (not math.isfinite(value) or not 0 <= value <= 1):
+                raise ValueError("confidence must be finite and between zero and one")
 
 
 @dataclass(frozen=True)
@@ -161,6 +173,7 @@ class FailureAnalysis:
             item = known(AnalysisResult, raw)
             item["category"] = enum(FailureCategory, item.get("category"))
             item["severity"] = enum(Severity, item.get("severity"))
+            item["verdict"] = enum(Verdict, item.get("verdict"))
             for key in ("supporting_evidence", "recommendations"):
                 item[key] = tuple(item.get(key) or [])
             results.append(AnalysisResult(**item))

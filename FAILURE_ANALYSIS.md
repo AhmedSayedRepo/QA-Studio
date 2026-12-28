@@ -31,7 +31,7 @@ identifiers. Registration order is deterministic; readers take a locked snapshot
 Multiple supported findings can coexist. Unsupported, broken or malformed plugins
 cannot suppress valid findings from other plugins. No finding produces `UNKNOWN`.
 
-`TimeoutAnalyzer` is the only initial analyzer. It recognizes exact, qualified
+`TimeoutAnalyzer` is the only analyzer in the default registry. It recognizes exact, qualified
 runtime exception identities (Python, Selenium, Playwright, and selected Java
 timeout classes), including JMeter's explicit non-HTTP exception-code field.
 It does not classify a message merely because it says "timeout", an HTTP 504,
@@ -156,3 +156,24 @@ for load tests; rich failure presentation; legacy artifact privacy/retention aud
 independently reviewed analyzers for additional failure categories. Inspect existing
 second-resolution artifact/history IDs, lossy aggregation, and process-exit handling
 before extending persistence. None of these adjacent mechanisms is refactored here.
+
+## Generated test runs (rules, no AI)
+
+`failure_analysis/generated_tests.py` diagnoses the failed tests of a generated
+Playwright, Cypress or Selenium project. It reads the run's `qa-studio-run.json`
+through `run_results.py`; `engine.run_project_tests` returns the analyses as
+`failures` and writes a line per failed test to the activity log.
+
+- It has its own registry (site_down, network, browser, credentials, code_error,
+  locator, assertion, timeout). The inspection and JMeter paths above keep the
+  default registry and are unchanged.
+- `AnalysisResult` gained `verdict` (app_bug, test_problem, environment, unknown)
+  and `verdict_confidence`. `confidence` is still about the category only. Both
+  are additive: older records load as `unknown`.
+- `conclude()` gives one answer per test. It is *settled* from 0.8 up; two settled
+  verdicts that disagree become `unknown`.
+- A missing element is never blamed on the test, and a failed check is only a
+  likely app bug (0.6): both need a person or the later AI step.
+- Rules match wording that frameworks or our templates write, on the first line
+  or in a fixed framework block, so text quoted from the page can't pick the
+  verdict. When a template's error text changes, update its rule and test.

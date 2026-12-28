@@ -10,6 +10,7 @@ class TimeoutAnalyzer(FailureAnalyzer):
         "builtins.TimeoutError", "selenium.common.exceptions.TimeoutException",
         "playwright._impl._errors.TimeoutError", "java.net.SocketTimeoutException",
         "java.util.concurrent.TimeoutException", "org.apache.http.conn.ConnectTimeoutException",
+        "org.openqa.selenium.TimeoutException", "playwright.TimeoutError", "playwright.TestTimeout",
     })
 
     def supports(self, context):
