@@ -89,6 +89,8 @@ import report
 import automation
 import automation_file_source as auto_file_source
 import automation_ai_source as auto_ai_source
+import step_review
+import step_review_ui
 import log_view
 import performance
 import setup
@@ -9677,7 +9679,7 @@ class QAStudio:
         return ft.Row([
             tile("proven", strings.t("auto_card_proven"), T.GREEN, strings.t("auto_card_proven_tip")),
             tile("replay", strings.t("auto_card_replay"), T.VIOLET_INK, strings.t("auto_card_replay_tip")),
-            tile("todo", strings.t("auto_card_review"), T.AMBER, strings.t("auto_card_review_tip")),
+            tile("todo", strings.t("auto_card_review"), T.VIOLET, strings.t("auto_card_review_tip")),
             tile("skipped", strings.t("auto_card_skipped"), T.INK_3, strings.t("auto_card_skipped_tip")),
         ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
 
@@ -9714,7 +9716,7 @@ class QAStudio:
         toggles = getattr(self, "_auto_log_toggles", None) or {}
         vis = log_view.visibility(lines, running, toggles,
                                   bool(getattr(self, "_auto_log_issues", False)), model)
-        tone_col = {"ok": T.GREEN, "warn": T.AMBER, "err": T.RED}
+        tone_col = {"ok": T.GREEN, "warn": T.VIOLET_INK, "err": T.RED}
         glyph = {"ok": "\u2713", "warn": "\u26a0", "err": "\u2717"}
         for i, ctrl in enumerate(ctrls):
             if i < len(vis):
@@ -9775,9 +9777,9 @@ class QAStudio:
         # from connection/retry/status noise around it, instead of blending
         # into "dim" gray like everything else did before.
         # "pause": your own Pause / Resume, in purple so it stands apart from
-        # warnings (amber) and progress (cyan); it isn't an issue.
-        cmap = {"ok": T.GREEN, "err": T.RED, "warn": T.AMBER, "story": T.VIOLET_INK,
-                "info": T.VIOLET_INK, "case": T.STORY, "dim": T.INK_3, "review": T.AMBER,
+        # warnings and progress; it isn't an issue.
+        cmap = {"ok": T.GREEN, "err": T.RED, "warn": T.VIOLET_INK, "story": T.VIOLET_INK,
+                "info": T.VIOLET_INK, "case": T.STORY, "dim": T.INK_3, "review": T.VIOLET_INK,
                 "pause": _PAUSE_COLOR}
         color = cmap.get(tone, T.INK_2)
         stripped = (msg or "").lstrip(" ")
@@ -9823,9 +9825,9 @@ class QAStudio:
         elif tone == "err":
             sym = ft.Icon(ft.Icons.CLOSE, size=13, color=T.RED)
         elif tone == "warn":
-            sym = ft.Text("\u26a0", size=12, color=T.AMBER, weight=ft.FontWeight.BOLD)
+            sym = ft.Text("\u26a0", size=12, color=T.VIOLET_INK, weight=ft.FontWeight.BOLD)
         elif tone == "review":
-            sym = ft.Text("\u2691", size=12, color=T.AMBER, weight=ft.FontWeight.BOLD)
+            sym = ft.Text("\u2691", size=12, color=T.VIOLET_INK, weight=ft.FontWeight.BOLD)
         elif tone == "pause":
             sym = ft.Icon(ft.Icons.PAUSE_CIRCLE_OUTLINE if stripped.startswith("Paused")
                           else ft.Icons.PLAY_CIRCLE_OUTLINE, size=13, color=_PAUSE_COLOR)
@@ -11712,6 +11714,17 @@ class QAStudio:
                             cb("Stopped.", "warn"); return
                         if self._auto_stop:
                             cb("Stopped.", "warn"); return
+                        # Unclear or missing steps: the user decides before
+                        # anything is inspected or generated (step_review.py).
+                        _ai_cases = step_review_ui.review_cases(
+                            self, E, self._auto_project_dir(), _ai_stories, _ai_cases, cb)
+                        if _ai_cases is None:
+                            self._auto_result = ("stopped", "")
+                            cb("Stopped.", "warn"); return
+                        _ai_stories = [s for s in _ai_stories if _ai_cases.get(str(s.id))]
+                        _auto_sel = [s for s in _auto_sel if _ai_cases.get(str(s["id"]))]
+                        if not _auto_sel:
+                            cb(strings.t("sr_log_nothing_ready"), "warn"); return
                         _ops = auto_ai_source.AiOps(_ai_stories, _ai_cases)
                         _source_label = "the AI test cases (nothing written to the tracker)"
                 _story_ids = [s["id"] for s in _auto_sel]
@@ -12025,6 +12038,8 @@ class QAStudio:
                          # Phone / tablet screen picked on the Framework card.
                          "device": self.creds.get("auto_device") or ""},
                         self.auto_site_url.strip(), cb=cb,
+                        # A step the page can't perform: suggest and ask.
+                        on_missing=lambda ctx: step_review_ui.handle_missing(self, E, ctx, cb),
                         # Pause blocks here between test cases (the browser
                         # stays open); Stop ends the walk.
                         should_stop=lambda: not self._auto_gate(), headless=False)
@@ -12036,6 +12051,21 @@ class QAStudio:
                            "(one full https:// address) and run again.", "err")
                         return
                     _to_walk = inspection.get("stories_payload") or _to_walk
+                    if _ai_mode:
+                        # Confirmed changes are kept for the next run.
+                        try:
+                            if step_review.apply_to_saved(project_dir, _to_walk):
+                                cb(strings.t("sr_log_saved"), "ok")
+                        except OSError:
+                            cb(strings.t("sr_log_locked"), "warn")
+                    if any(tc.get("review_skipped") for p in _to_walk
+                           for tc in p.get("test_cases") or []):
+                        _to_walk = step_review.drop_skipped(_to_walk)
+                        walk_payload = step_review.drop_skipped(walk_payload)
+                        if not walk_payload and not self._auto_stop:
+                            self._auto_result = ("stopped", "")
+                            cb(strings.t("sr_log_all_skipped"), "warn")
+                            return
                     _inspection_report = E.write_inspection_screens(project_dir, inspection, cb=cb)
                     # The local report is the durable hand-off between visible
                     # browser inspection and framework generation. Rehydrate its
