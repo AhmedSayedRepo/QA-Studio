@@ -128,19 +128,22 @@ def grad_text(value, size=32, weight=None, stops=None, font_family=None):
 
 def skeleton_rows(n=4, row_h=46):
     """Placeholder 'skeleton' rows for loading states — reads as content loading,
-    nicer than a bare spinner. Subtle pulse where the Flet build supports it."""
+    nicer than a bare spinner. A light sweeps across them (ft.Shimmer) where the
+    Flet build supports it; otherwise they are static."""
     def _bar(w=None):
         c = ft.Container(height=row_h, expand=(w is None), width=w,
                          bgcolor=T.CARD_2, border_radius=T.R,
                          border=ft.Border.all(1, T.BORDER_2))
-        try:
-            c.opacity = 0.7
-            c.animate_opacity = ft.Animation(800, ft.AnimationCurve.EASE_IN_OUT)
-        except Exception:
-            pass
         return c
-    return ft.Column([ft.Row([_bar(110), _bar()], spacing=12) for _ in range(n)],
+    rows = ft.Column([ft.Row([_bar(110), _bar()], spacing=12) for _ in range(n)],
                      spacing=10)
+    try:
+        dark = T.MODE == "dark"
+        return ft.Shimmer(content=rows, period=1200,
+                          base_color=(T.CARD_2 if dark else T.BORDER),
+                          highlight_color=(T.BORDER if dark else T.BG))
+    except Exception:
+        return rows
 
 def sec_head(num, title, right=None):
     row = [
@@ -495,9 +498,11 @@ def progress_ring(pct, color, size=44, label=None):
                            color=color, bgcolor="#ECEAF2")
     center = ft.Text(f"{label if label is not None else pct}%", size=12,
                      weight=ft.FontWeight.BOLD, color=color)
-    return ft.Stack([ring, ft.Container(center, width=size, height=size,
-                                        alignment=ft.Alignment.CENTER)],
-                    width=size, height=size)
+    stack = ft.Stack([ring, ft.Container(center, width=size, height=size,
+                                         alignment=ft.Alignment.CENTER)],
+                     width=size, height=size)
+    stack._qa_ring, stack._qa_label = ring, center     # for motion.set_ring
+    return stack
 
 def stat_tile(label, num, tone=None, sub=None):
     tone_colors = {"green": T.GREEN, "amber": T.AMBER, "red": T.RED, "violet": T.VIOLET_INK}
@@ -508,16 +513,20 @@ def stat_tile(label, num, tone=None, sub=None):
     if tone:  # colored status dot (matches design)
         label_row.append(ft.Container(width=8, height=8, bgcolor=numc, border_radius=5))
     _numstops = {"green": T.GRAD_GREEN, "violet": T.GRAD_LOGO}.get(tone, T.GRAD_LOGO)
+    value = grad_text(str(num), size=22, weight=ft.FontWeight.BOLD, stops=_numstops)
     children = [
         ft.Row(label_row, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ft.Row([
-            grad_text(str(num), size=22, weight=ft.FontWeight.BOLD, stops=_numstops),
+            value,
             ft.Text(sub or "", size=12, color=T.INK_3, weight=ft.FontWeight.BOLD),
         ], spacing=2, vertical_alignment=ft.CrossAxisAlignment.END),
     ]
-    return ft.Container(ft.Column(children, spacing=3), padding=ft.Padding.symmetric(vertical=14, horizontal=12),
+    tile = ft.Container(ft.Column(children, spacing=3), padding=ft.Padding.symmetric(vertical=14, horizontal=12),
                         bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER),
                         border_radius=T.R, expand=True)
+    # the number's Text (grad_text may wrap it in a ShaderMask), for count-ups
+    tile._qa_num = getattr(value, "content", None) or value
+    return tile
 
 def badge(text, kind="grey", icon=None):
     palette = {
