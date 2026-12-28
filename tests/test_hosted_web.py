@@ -97,6 +97,17 @@ class DesktopUnchanged(_Env):
         self.assertEqual(platform_caps.image_src(path), path)
 
 
+class HostedPhone(_Env):
+    def test_a_phone_browser_is_never_offered_the_apk(self):
+        import engine
+        import main
+        platform_caps.set_flet_platform("android")
+        app = main.QAStudio.__new__(main.QAStudio)
+        with mock.patch.object(engine, "check_mobile_update") as check:
+            app._check_mobile_update(force=True)
+        check.assert_not_called()
+
+
 class HostedPickers(_Env):
     def test_save_path_needs_no_dialog(self):
         import image_assets

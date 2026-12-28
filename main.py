@@ -10995,8 +10995,8 @@ class QAStudio:
         (force=True), and on every nav switch. The guards below make that safe —
         it never pops over the login screen and never shows more than once per
         session."""
-        if not platform_caps.is_mobile():
-            return
+        if not platform_caps.is_mobile() or platform_caps.is_hosted():
+            return   # a phone browser has no APK to update
         # Exact release notes take priority over an update prompt. A later
         # navigation after Continue will retry this check.
         if (getattr(self, "_release_notice_scheduled", False) or
