@@ -216,6 +216,7 @@ class CypressParallel(unittest.TestCase):
         with open(os.path.join(d, "cypress", "report-mailer.js"), "w", encoding="utf-8") as fh:
             fh.write("const fs=require('fs'),path=require('path');\n"
                      "module.exports={openFile(){},async mailReport(){},writeDetailed(){return '';},\n"
+                     " writeResults(run,dir){fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'results.json'),JSON.stringify(run));},\n"
                      " writeReport(run,dir){fs.mkdirSync(dir,{recursive:true});const p=path.join(dir,'merged.json');\n"
                      "  fs.writeFileSync(p,JSON.stringify(run));return p;}};\n")
         nm = os.path.join(d, "node_modules")
@@ -253,12 +254,15 @@ class CypressParallel(unittest.TestCase):
             took = time.time() - t0
             times = open(os.path.join(d, "cypress", "times.txt"), encoding="utf-8").read().split("\n")
             merged = json.load(open(os.path.join(d, "cypress", "reports", "merged.json"), encoding="utf-8"))
+            results = json.load(open(os.path.join(d, "cypress", "reports", "results.json"), encoding="utf-8"))
         finally:
             shutil.rmtree(d, ignore_errors=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         rows = {x.split()[0]: (int(x.split()[1]), int(x.split()[2])) for x in times if x.strip()}
         self.assertEqual(sorted(rows), ["chrome", "firefox"])
         self.assertEqual(sorted(s["name"] for s in merged["stories"]), ["S · Chrome", "S · Firefox"])
+        self.assertEqual(sorted((s["story"], s["browser"]) for s in results["stories"]),
+                         [("S", "Chrome"), ("S", "Firefox")])
         return rows, r.stdout, took
 
     def test_browsers_run_at_the_same_time(self):

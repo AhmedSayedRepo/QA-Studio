@@ -16814,7 +16814,7 @@ _ENV_BATCH10_DEFAULTS = (
      "# true = visual checks save new baseline screenshots (visual-baselines/) instead of comparing."),
 )
 _CI_ARTIFACTS = {
-    "selenium": ("target/qa-studio-report.html", "target/qa-studio-detailed.html", "target/qa-videos/",
+    "selenium": ("target/qa-studio-report.html", "target/qa-studio-detailed.html", "target/qa-studio-run.json", "target/qa-videos/",
                  "target/visual-diffs/", "target/surefire-reports/", "test-output/"),
     "playwright": ("playwright-report/", "test-results/"),
     "cypress": ("cypress/reports/", "cypress/screenshots/", "cypress/videos/", "cypress/visual-diffs/"),
@@ -17265,8 +17265,11 @@ def _test_command(out_dir, target):
 
 def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600):
     """Run the generated tests once with hidden browsers, streaming the result
-    lines to cb. Returns {"ran", "code", "summary"}."""
+    lines to cb. Returns {"ran", "code", "summary", "results"}: "results" is
+    this run's qa-studio-run.json (run_results.load), None when it wrote none
+    (e.g. a project generated before that file existed)."""
     import subprocess
+    import run_results
     cb = cb or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
     target = _ci_target(out_dir, target)
@@ -17274,7 +17277,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     if not cmd:
         need = "Maven (mvn)" if target == "selenium" else "Node.js (npm)"
         cb("Can't run the tests here: %s isn't installed on this PC." % need, "warn")
-        return {"ran": False, "code": None, "summary": ""}
+        return {"ran": False, "code": None, "summary": "", "results": None}
     if target != "selenium" and not os.path.isdir(os.path.join(out_dir, "node_modules")):
         try:
             import automation_targets
@@ -17289,7 +17292,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:
         cb("Couldn't start the tests: %s" % str(exc)[:160], "warn")
-        return {"ran": False, "code": None, "summary": ""}
+        return {"ran": False, "code": None, "summary": "", "results": None}
     start, summary, tail = time.time(), [], []
     for line in proc.stdout:
         line = line.rstrip()
@@ -17305,14 +17308,16 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
         if should_stop() or time.time() - start > timeout:
             _kill_tree(proc)
             cb("Test run stopped.", "warn")
-            return {"ran": False, "code": None, "summary": ""}
+            return {"ran": False, "code": None, "summary": "", "results": None}
     proc.wait()
     text = " · ".join(summary[-4:]) or " | ".join(tail[-3:])
     if proc.returncode == 0:
         cb("Tests finished: %s" % text, "ok")
     else:
         cb("Tests finished with failures (exit %s): %s" % (proc.returncode, text), "warn")
-    return {"ran": True, "code": proc.returncode, "summary": text}
+    # 2 s of slack: some file systems store coarse modification times.
+    return {"ran": True, "code": proc.returncode, "summary": text,
+            "results": run_results.load(out_dir, target, since=start - 2)}
 
 
 def _git_head(repo_dir):
@@ -21194,6 +21199,75 @@ _SH_DETAIL_CSS = ":root{--bg:#F3F5F8;--card:#FFFFFF;--ink:#16151C;--ink2:#5D5B69
 _SH_DETAIL_JS = "(function(){\nvar tests=[].slice.call(document.querySelectorAll('details.t'));\nvar chips=[].slice.call(document.querySelectorAll('.chip'));\nvar q=document.getElementById('q'),empty=document.getElementById('empty'),filter='all';\nfunction apply(){var term=(q.value||'').trim().toLowerCase(),shown=0;\ntests.forEach(function(t){var ok=(filter==='all'||t.getAttribute('data-s')===filter)&&(!term||t.getAttribute('data-q').indexOf(term)>=0);t.hidden=!ok;if(ok)shown++;});\n[].forEach.call(document.querySelectorAll('section.story'),function(s){s.hidden=!s.querySelector('details.t:not([hidden])');});\nempty.hidden=shown>0;}\nchips.forEach(function(c){c.addEventListener('click',function(){chips.forEach(function(x){x.classList.remove('on');});c.classList.add('on');filter=c.getAttribute('data-f');apply();});});\nq.addEventListener('input',apply);\nvar xp=document.getElementById('xp'),open=false;\nxp.addEventListener('click',function(){open=!open;tests.forEach(function(t){if(!t.hidden)t.open=open;});xp.textContent=open?'Collapse all':'Expand all';});\nvar zoom=document.getElementById('zoom'),zimg=zoom.querySelector('img');\ndocument.addEventListener('click',function(e){if(e.target.classList&&e.target.classList.contains('shot')){zimg.src=e.target.src;zoom.hidden=false;}});\nzoom.addEventListener('click',function(){zoom.hidden=true;});\ndocument.addEventListener('keydown',function(e){if(e.key==='Escape')zoom.hidden=true;});\n})();"
 
 
+def _sh_run_results(pkg):
+    """RunResults.java: the run as data (target/qa-studio-run.json), in the
+    shape run_results.py reads. Plain JDK, so it adds no dependency."""
+    return (r"""package __PKG__.tests;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+/** Writes the run as JSON for QA Studio: the same shape as its Playwright and
+ *  Cypress projects. Files are named relative to the project folder. */
+final class RunResults {
+    private RunResults() { }
+
+    static void write(File out, Map<String, Object> run) {
+        try {
+            out.getAbsoluteFile().getParentFile().mkdirs();
+            StringBuilder b = new StringBuilder(16 * 1024);
+            json(b, run);
+            Files.write(out.toPath(), b.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { System.out.println("[report] could not write the results: " + e.getMessage()); }
+    }
+
+    /** "org.openqa.selenium.TimeoutException" -> "TimeoutException". */
+    static String errorType(String className) {
+        return className.substring(className.lastIndexOf('.') + 1);
+    }
+
+    /** A file's path from the project folder, or "" when it is outside it. */
+    static String relative(String file) {
+        if (file == null || file.isEmpty()) return "";
+        try {
+            Path root = new File("").getAbsoluteFile().toPath().normalize();
+            Path p = new File(file).getAbsoluteFile().toPath().normalize();
+            return p.startsWith(root) ? root.relativize(p).toString().replace(File.separatorChar, '/') : "";
+        } catch (Exception e) { return ""; }
+    }
+
+    private static void json(StringBuilder b, Object v) {
+        if (v == null || v instanceof Number || v instanceof Boolean) { b.append(v); return; }
+        if (v instanceof Map) {
+            char sep = '{';
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
+                b.append(sep); json(b, String.valueOf(e.getKey())); b.append(':'); json(b, e.getValue());
+                sep = ',';
+            }
+            b.append(sep == '{' ? "{}" : "}");
+            return;
+        }
+        if (v instanceof Iterable) {
+            char sep = '[';
+            for (Object x : (Iterable<?>) v) { b.append(sep); json(b, x); sep = ','; }
+            b.append(sep == '[' ? "[]" : "]");
+            return;
+        }
+        b.append('"');
+        for (char c : v.toString().toCharArray()) {
+            if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+            else b.append(c);
+        }
+        b.append('"');
+    }
+}
+""").replace("__PKG__", pkg)
+
+
 def _sh_report_mailer(pkg):
     """TestNG listener: after the whole run it writes QA Studio's summary report
     (target/qa-studio-report.html — results per story, failures with
@@ -21247,7 +21321,8 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
     private static final String FONT = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
     private static final class T {
-        String title, status, error = "", shot = "", cid = "", site = "", dataSet = "", fullError = "", stack = "", video = "";
+        String title, status, error = "", shot = "", cid = "", site = "", dataSet = "", fullError = "", stack = "", video = "",
+            story = "", browser = "", file = "", errorType = "";
         List<String> steps = new ArrayList<>();
         boolean flaky;
         long ms;
@@ -21587,6 +21662,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             for (String line : Reporter.getOutput(r)) if (line != null && line.startsWith("Step ")) t.steps.add(line);
             if ("failed".equals(t.status) && r.getThrowable() != null) {
                 Throwable th = r.getThrowable();
+                t.errorType = RunResults.errorType(th.getClass().getName());
                 t.fullError = String.valueOf(th.getMessage());
                 if (t.fullError.length() > 4000) t.fullError = t.fullError.substring(0, 4000) + " ...";
                 StringBuilder sb = new StringBuilder(th.getClass().getName()).append('\\n');
@@ -21596,6 +21672,9 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             }
             if ("passed".equals(t.status)) passed++; else if ("failed".equals(t.status)) failed++; else skipped++;
             String browser = browserOf(r);
+            t.story = storyName(r.getTestClass().getRealClass());
+            t.browser = browser.isEmpty() ? String.join(", ", labels()) : browser;
+            t.file = r.getTestClass().getRealClass().getSimpleName() + ".java";
             stories.computeIfAbsent(storyName(r.getTestClass().getRealClass()) + (browser.isEmpty() ? "" : " · " + browser),
                 k -> new ArrayList<>()).add(t);
         }
@@ -21606,6 +21685,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         if (passed + failed + skipped == 0) { ProgressWindow.finish("No tests ran"); return; }
         ProgressWindow.wrapUp();
         VideoRecorder.awaitAll();
+        RunResults.write(new File("target/qa-studio-run.json"), results());
         File detail = writeDetailed();
         if (detail == null) detail = findReport();
         File summary = new File("target/qa-studio-report.html").getAbsoluteFile();
@@ -21622,6 +21702,51 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         }
         ProgressWindow.finish(verdict(passed + failed + skipped, failed, skipped));
         mail(summary, detail);
+    }
+
+    /** The run as data, in the shape QA Studio reads (run_results.py). */
+    private Map<String, Object> results() {
+        Map<String, Object> run = new LinkedHashMap<>(), totals = new LinkedHashMap<>(), env = new LinkedHashMap<>();
+        run.put("schema_version", 1);
+        run.put("tool_version", QA_VERSION.startsWith("__") ? "" : QA_VERSION);
+        run.put("framework", "Selenium");
+        run.put("started_at", java.time.Instant.ofEpochMilli(start).toString());
+        run.put("duration_ms", System.currentTimeMillis() - start);
+        run.put("setup_error", setupError);
+        totals.put("total", passed + failed + skipped);
+        totals.put("passed", passed);
+        totals.put("failed", failed);
+        totals.put("skipped", skipped);
+        totals.put("flaky", flaky);
+        run.put("totals", totals);
+        env.put("browser", DriverFactory.used().isEmpty() ? String.join(", ", labels()) : DriverFactory.used());
+        env.put("os", System.getProperty("os.name") + " " + System.getProperty("os.version"));
+        env.put("runtime", "Java " + System.getProperty("java.version"));
+        env.put("ide", ide());
+        run.put("env", env);
+        List<Object> tests = new ArrayList<>();
+        for (List<T> ts : stories.values()) for (T t : ts) {
+            boolean bad = "failed".equals(t.status);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("story", t.story);
+            m.put("browser", t.browser);
+            m.put("file", t.file);
+            m.put("title", t.title);
+            m.put("data_set", t.dataSet);
+            m.put("status", t.flaky ? "flaky" : t.status);
+            m.put("duration_ms", t.ms);
+            m.put("steps", t.steps);
+            m.put("failed_step", bad && !t.steps.isEmpty() ? (Object) (t.steps.size() - 1) : null);
+            m.put("error_type", t.errorType);
+            m.put("error", t.fullError);
+            m.put("stack", t.stack);
+            m.put("site_down", t.site);
+            m.put("screenshot", RunResults.relative(t.shot));
+            m.put("video", RunResults.relative(t.video));
+            tests.add(m);
+        }
+        run.put("tests", tests);
+        return run;
     }
 
     private File findReport() {
@@ -22092,7 +22217,7 @@ def _prune_generated_orphans(out_dir, pkg, m, cb=None):
     # ReportMailer is framework-owned too (testng.xml lists it as a listener);
     # leaving it out made this prune delete it, and every run then failed with
     # "Listener …ReportMailer was not found in project's classpath".
-    tests_owned = {"BaseTest", "ReportMailer"} | {r.get("test_class")
+    tests_owned = {"BaseTest", "ReportMailer", "RunResults"} | {r.get("test_class")
                                   for r in (m.get("stories") or {}).values()
                                   if r.get("test_class")}
     removed = []
@@ -22296,6 +22421,7 @@ def build_selfhealing_project(out_dir, sequenced, base_url, login=None,
     _w(os.path.join(src_main, "Healer.java"), _sh_healer(pkg))
     _w(os.path.join(src_test, "BaseTest.java"), _sh_base_test(pkg))
     _w(os.path.join(src_test, "ReportMailer.java"), _sh_report_mailer(pkg))
+    _w(os.path.join(src_test, "RunResults.java"), _sh_run_results(pkg))
     # QA Studio logo for the summary report / emailed run summary header.
     try:
         _logo = _logo_path()

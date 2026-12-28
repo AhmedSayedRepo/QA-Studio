@@ -2880,6 +2880,42 @@ function writeReport(run, dir, detailName) {
   } catch (e) { console.log('[report] could not write the summary: ' + e.message); return ''; }
 }
 
+// The run as data (qa-studio-run.json): the same shape from every framework,
+// read by QA Studio (run_results.py). Files are named relative to the project.
+function relativeFile(p) {
+  if (!p) return '';
+  const rel = path.relative(process.cwd(), path.resolve(p));
+  return !rel || rel.split(path.sep)[0] === '..' || path.isAbsolute(rel) ? '' : rel.split(path.sep).join('/');
+}
+function writeResults(run, dir) {
+  try {
+    const t = totals(run);
+    const e = run.env || {};
+    const env = {};
+    for (const k of ['browser', 'browserVersion', 'frameworkVersion', 'os', 'runtime', 'ide']) if (e[k]) env[k] = String(e[k]);
+    env.headless = e.headless === undefined ? '' : String(e.headless);
+    const tests = [];
+    for (const s of run.stories) for (const x of s.tests) {
+      const steps = x.steps || [];
+      const failed = x.status === 'failed';
+      const last = steps.length ? steps.length - 1 : null;
+      const error = failed ? String(x.fullError || x.error || '') : '';
+      tests.push({ story: s.story || s.name, browser: s.browser || e.browser || '', file: s.file || '',
+        title: x.title, data_set: '', status: x.status, duration_ms: Math.round(x.duration || 0), steps,
+        failed_step: !failed ? null : x.failIdx >= 0 ? x.failIdx : last,
+        error_type: (error.match(/^\\s*(\\w*(?:Error|Exception))\\b/) || [])[1] || '',
+        error, stack: failed ? x.stack || '' : '', site_down: x.site || '',
+        screenshot: relativeFile(x.screenshot), video: relativeFile(x.video) });
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'qa-studio-run.json'), JSON.stringify({ schema_version: 1,
+      tool_version: QA_VERSION.indexOf('__') === 0 ? '' : QA_VERSION, framework: run.framework,
+      started_at: new Date(run.startedAt || Date.now()).toISOString(), duration_ms: Math.round(run.duration || 0),
+      setup_error: '', totals: { total: t.total, passed: t.passed, failed: t.failed, skipped: t.skipped, flaky: t.flaky },
+      env, tests }, null, 1), 'utf8');
+  } catch (e) { console.log('[report] could not write the results: ' + e.message); }
+}
+
 async function mailReport(run, summaryFile, detailFile) {
   const to = (process.env.REPORT_EMAIL_TO || '').split(/[,;\\s]+/).filter(Boolean);
   const user = process.env.SMTP_USER || '';
@@ -2970,7 +3006,7 @@ function detectIde() {
   return 'Terminal';
 }
 
-module.exports = { openFile, mailReport, writeReport, buildHtml, siteOf, stripAnsi, detectIde };
+module.exports = { openFile, mailReport, writeReport, writeResults, buildHtml, siteOf, stripAnsi, detectIde };
 
 // `node report-mailer.js --open <file>` opens a report on demand (npm run report).
 if (require.main === module) {
@@ -2988,7 +3024,7 @@ _PW_AFTER_RUN_JS = """// Playwright reporter that runs AFTER the HTML report is 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { openFile, mailReport, writeReport, writeDetailed, siteOf, stripAnsi, detectIde } = require('./report-mailer');
+const { openFile, mailReport, writeReport, writeResults, writeDetailed, siteOf, stripAnsi, detectIde } = require('./report-mailer');
 
 function storyOf(test) {
   let s = test.parent;
@@ -3031,7 +3067,7 @@ class AfterRun {
         : o === 'skipped' ? 'skipped' : 'failed';
       const name = storyOf(t) + (multi && projectOf(t) ? ' · ' + projectOf(t) : '');
       if (!stories.has(name)) {
-        stories.set(name, { name, file: path.basename(t.location.file),
+        stories.set(name, { name, story: storyOf(t), browser: projectOf(t), file: path.basename(t.location.file),
           site: siteOf(t.location.file), tests: [] });
       }
       const shot = (r.attachments || []).find((a) => a.name === 'screenshot' && a.path);
@@ -3060,6 +3096,7 @@ class AfterRun {
         headless: use.headless, os: os.type() + ' ' + os.release(), host: os.hostname(),
         runtime: 'Node ' + process.version, ide: detectIde() } };
     const dir = path.resolve('playwright-report');
+    writeResults(run, dir);
     const detailed = writeDetailed(run, dir, 'index.html');
     const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
     openFile(summary || path.join(dir, 'index.html'));
@@ -3730,15 +3767,16 @@ function runOnGrid(grid, list) {
     catch (e) { console.log('[browser] no results from ' + label(b) + ' (is it installed?)'); }
   }
   if (runs.length) {
-    const { openFile, mailReport, writeReport, writeDetailed } = require('./report-mailer');
+    const { openFile, mailReport, writeReport, writeResults, writeDetailed } = require('./report-mailer');
     const stories = [];
-    for (const r of runs) for (const s of r.stories || []) stories.push(Object.assign({}, s, { name: s.name + ' · ' + label(r.b) }));
+    for (const r of runs) for (const s of r.stories || []) stories.push(Object.assign({}, s, { name: s.name + ' · ' + label(r.b), story: s.name, browser: label(r.b) }));
     const env = Object.assign({}, runs[0].env || {}, {
       browser: runs.map((r) => [label(r.b), r.env && r.env.browserVersion].filter(Boolean).join(' ')).join(', '),
       browserVersion: '' });
     const run = { framework: 'Cypress', startedAt: Math.min(...runs.map((r) => r.startedAt || Date.now())),
       duration: runs.reduce((a, r) => a + (r.duration || 0), 0), stories, env };
     const dir = path.resolve('cypress', 'reports');
+    writeResults(run, dir);
     const detailed = writeDetailed(run, dir, 'index.html');
     const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
     openFile(summary || path.join(dir, 'index.html'));
@@ -3867,7 +3905,7 @@ module.exports = defineConfig({
           } catch (e) { console.log('[report] could not place the video: ' + e.message); }
         }
         const os = require('os');
-        const { openFile, mailReport, writeReport, writeDetailed, siteOf, stripAnsi, detectIde } = require('./cypress/report-mailer');
+        const { openFile, mailReport, writeReport, writeResults, writeDetailed, siteOf, stripAnsi, detectIde } = require('./cypress/report-mailer');
         const stories = new Map();
         for (const r of results.runs) {
           const spec = (r.spec && (r.spec.absolute || r.spec.relative)) || '';
@@ -3930,6 +3968,7 @@ module.exports = defineConfig({
           return;
         }
         const dir = path.resolve('cypress/reports');
+        writeResults(run, dir);
         const detailed = writeDetailed(run, dir, 'index.html');
         const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
         openFile(summary || path.join(dir, 'index.html'));

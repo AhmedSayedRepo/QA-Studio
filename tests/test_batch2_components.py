@@ -175,10 +175,10 @@ class PruneKeepsReportMailerTests(unittest.TestCase):
         d = tempfile.mkdtemp()
         t = os.path.join(d, "src", "test", "java", "com", "qastudio", "tests")
         os.makedirs(t)
-        for n in ("BaseTest", "ReportMailer", "OldStoryTests"):
+        for n in ("BaseTest", "ReportMailer", "RunResults", "OldStoryTests"):
             open(os.path.join(t, n + ".java"), "w").close()
         E._prune_generated_orphans(d, "com.qastudio", {"stories": {}})
-        self.assertEqual(sorted(os.listdir(t)), ["BaseTest.java", "ReportMailer.java"])
+        self.assertEqual(sorted(os.listdir(t)), ["BaseTest.java", "ReportMailer.java", "RunResults.java"])
 
 
 class CypressFrameBodyTests(unittest.TestCase):
