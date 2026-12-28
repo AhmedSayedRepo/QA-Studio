@@ -15195,3 +15195,16 @@ _WIZARD_I18N = {
 }
 for _language, _values in _WIZARD_I18N.items():
     _STRINGS[_language].update(_values)
+
+# Release notes for the four-step Automation screen and the Run log folds.
+_WIZARD_NOTES_I18N = {
+    "en": {"upd_note_auto_wizard": "Automation is now four guided steps: Stories, Website, Output and Check steps. You can go back to any step you've done.", "upd_note_run_log_cases": "The Run log opens the test case being worked on and folds it when it's done."},
+    "ar": {"upd_note_auto_wizard": "الأتمتة أصبحت أربع خطوات موجَّهة: القصص، الموقع، المخرجات، ومراجعة الخطوات. ويمكنك الرجوع إلى أي خطوة أنهيتها.", "upd_note_run_log_cases": "سجل التشغيل يفتح حالة الاختبار الجاري العمل عليها ويطويها عند انتهائها."},
+    "fr": {"upd_note_auto_wizard": "L’automatisation se fait désormais en quatre étapes guidées : Stories, Site web, Résultat et Vérification des étapes. Vous pouvez revenir à toute étape déjà faite.", "upd_note_run_log_cases": "Le journal d’exécution ouvre le cas de test en cours et le replie une fois terminé."},
+    "tr": {"upd_note_auto_wizard": "Otomasyon artık dört yönlendirmeli adımdan oluşuyor: Hikâyeler, Web sitesi, Çıktı ve Adımları kontrol et. Tamamladığınız her adıma geri dönebilirsiniz.", "upd_note_run_log_cases": "Çalıştırma günlüğü, üzerinde çalışılan test senaryosunu açar ve bitince kapatır."},
+    "es": {"upd_note_auto_wizard": "La automatización ahora son cuatro pasos guiados: Historias, Sitio web, Resultado y Revisar pasos. Puedes volver a cualquier paso ya hecho.", "upd_note_run_log_cases": "El registro de ejecución abre el caso de prueba en curso y lo pliega al terminar."},
+    "de": {"upd_note_auto_wizard": "Die Automatisierung läuft jetzt in vier geführten Schritten: Stories, Website, Ausgabe und Schritte prüfen. Jeden erledigten Schritt kannst du erneut öffnen.", "upd_note_run_log_cases": "Das Ausführungsprotokoll öffnet den gerade bearbeiteten Testfall und klappt ihn danach ein."},
+    "nl": {"upd_note_auto_wizard": "Automatisering bestaat nu uit vier begeleide stappen: Stories, Website, Uitvoer en Stappen controleren. Je kunt terug naar elke afgeronde stap.", "upd_note_run_log_cases": "Het uitvoeringslogboek opent de testcase waaraan wordt gewerkt en klapt die in als hij klaar is."},
+}
+for _language, _values in _WIZARD_NOTES_I18N.items():
+    _STRINGS[_language].update(_values)
