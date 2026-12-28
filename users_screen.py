@@ -783,7 +783,9 @@ def screen(app):
                         # would run as a formula in Excel, so it is kept as text.
                         writer.writerow({k: _csv_safe(v) for k, v in row.items()})
                 app.ui_safe(lambda: app._toast(f"User export saved: {path}"))
-                if not platform_caps.is_mobile():
+                if platform_caps.is_hosted():
+                    app.ui_safe(lambda: app._mobile_download_popup(path))
+                elif not platform_caps.is_mobile():
                     platform_caps.open_folder(out_dir)
             except Exception as ex:
                 app.ui_safe(lambda: app._err(ex))

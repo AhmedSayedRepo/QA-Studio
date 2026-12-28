@@ -962,7 +962,7 @@ def _tm_export_row(app, res):
                         path = target
                         try:
                             import platform_caps as _pc
-                            if _pc.is_mobile():
+                            if _pc.needs_download():
                                 app.ui_safe(lambda p=path, f=fmt: app._mobile_download_popup(
                                     p, strings.t("tm_export_ready_title", fmt=f.upper())))
                                 _notify("ok", strings.t("tm_export_ready_dl", fmt=fmt.upper()))

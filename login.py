@@ -329,6 +329,7 @@ def login_gate(app):
             H = int(app.page.height or 0) or 900
         except Exception:
             W, H = 1440, 900
+        p = platform_caps.image_src(p)   # hosted browsers need the bytes
         if p and hasattr(ft, "DecorationImage"):
             # REVERTED (2026-07-14): tried a blurred-cover + sharp-contain layered
             # composite here to avoid cover's crop-zoom on the square artwork —

@@ -29,7 +29,7 @@ def _share_diag_log(app):
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             app._toast(strings.t("set_diag_none"))
             return
-        if platform_caps.is_mobile():
+        if platform_caps.needs_download():
             # Reuse the proven export delivery popup so this behaves exactly
             # like every other "here's your file" flow on mobile.
             try:

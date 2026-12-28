@@ -5,6 +5,7 @@ only on Flet and the theme tokens (no app state), so screens and screen-modules
 can import them directly instead of reaching into the QAStudio app class.
 """
 import flet as ft
+import platform_caps
 import theme as T
 
 # Flet version-compatibility shim (ft.icons<->Icons / ft.colors<->Colors).
@@ -338,7 +339,7 @@ def logo_img(size=38, fallback_icon=None, fallback_color="#FFFFFF"):
         # to a data: URI, then src_base64, for environments where the file isn't
         # reachable (e.g. web mode serving from a different working dir).
         for attempt in (
-            (lambda: ft.Image(src=path, width=size, height=size)) if path else None,
+            (lambda: ft.Image(src=platform_caps.image_src(path), width=size, height=size)) if path else None,
             (lambda: ft.Image(src=f"data:image/png;base64,{b}", width=size, height=size)) if b else None,
             (lambda: ft.Image(src_base64=b, width=size, height=size)) if b else None,
         ):

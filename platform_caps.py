@@ -10,6 +10,8 @@ Static (process-level) facts are computed from `os.name`/`sys.platform`.
 Whether we're on a MOBILE Flet client is only knowable at runtime from the
 page, so main() records it once via set_flet_platform(page.platform).
 """
+import base64
+import functools
 import os
 import strings
 
@@ -38,11 +40,23 @@ def is_mobile():
     return _FLET_PLATFORM in ("android", "ios")
 
 
+def is_hosted():
+    """True when this process serves one signed-in user's browser from a server
+    (deploy/web). The user can't reach the server's disk or desktop, so files
+    go out as browser downloads and nothing runs a local toolchain."""
+    return os.environ.get("QA_HOSTED", "").strip().lower() in ("1", "true", "yes")
+
+
+def needs_download():
+    """A finished file must be handed to the user (phone or hosted web)."""
+    return is_mobile() or is_hosted()
+
+
 def has_automation():
     """The Automation screen generates Selenium/Playwright/Cypress projects
     into local folders and pushes them with git — needs a real desktop
-    filesystem and toolchain, meaningless on a phone."""
-    return not is_mobile()
+    filesystem and toolchain, meaningless on a phone or a hosted server."""
+    return not (is_mobile() or is_hosted())
 
 
 def has_automation_screen():
@@ -54,13 +68,13 @@ def has_automation_screen():
 def automation_is_remote():
     """Phone: Automation runs remotely (headless Chrome on the runner, project
     pushed to Git) — there is no local folder or toolchain."""
-    return is_mobile()
+    return is_mobile() or is_hosted()
 
 
 def has_self_update():
     """Zipball-over-install self-update: Windows desktop only. Forbidden by
     App Store policy on iOS and replaced by store distribution on mobile."""
-    return is_windows() and not is_mobile()
+    return is_windows() and not (is_mobile() or is_hosted())
 
 
 def app_data_dir():
@@ -125,6 +139,57 @@ def open_folder(path):
     return False
 
 
+def image_src(path):
+    """`path` as something ft.Image can show. A hosted browser can't read the
+    server's disk, so a local file is inlined as a data URI there."""
+    if not is_hosted() or not path or not os.path.isfile(path):
+        return path
+    return _data_uri(path, os.path.getmtime(path))
+
+
+@functools.lru_cache(maxsize=32)   # the login backdrop is re-used every render
+def _data_uri(path, _mtime):
+    ext = os.path.splitext(path)[1].lstrip(".").lower() or "png"
+    mime = "image/jpeg" if ext in ("jpg", "jpeg") else "image/" + ext
+    with open(path, "rb") as f:
+        return "data:%s;base64,%s" % (mime, base64.b64encode(f.read()).decode("ascii"))
+
+
+def _browser_download(page, path):
+    """Send a file the server wrote to the user's browser as a download."""
+    try:
+        import flet as ft
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return False
+    if not data:
+        return False
+
+    async def _do():
+        try:
+            # Attached here, on the page's own loop: a picker created on a
+            # worker thread is never mounted, and then it can't be called.
+            picker = getattr(page, "_qa_download_picker", None)
+            if picker is None:
+                picker = page._qa_download_picker = ft.FilePicker()
+                page.services.append(picker)
+                page.update()
+            await picker.save_file(file_name=os.path.basename(path), src_bytes=data)
+        except Exception as ex:
+            try:
+                import diag_log
+                diag_log.log("platform_caps.download", ex)
+            except Exception:
+                pass
+
+    try:
+        page.run_task(_do)
+        return True
+    except Exception:
+        return False
+
+
 def reveal_export(page, path):
     """MOBILE_PLAN.md Phase 0: every export writer (Regression/Sprint Plan/
     AI Usage/Task Manager) hands back a path under a local app-data folder.
@@ -141,8 +206,10 @@ def reveal_export(page, path):
     docstring for why: share_files() is `async def`, and blocking the
     event-loop thread from a sync on_click handler would deadlock).
     Desktop path is untouched — this only ever does something when
-    is_mobile() is True.
+    is_mobile() or is_hosted() is True.
     """
+    if page is not None and is_hosted():
+        return _browser_download(page, path)
     if not is_mobile() or page is None:
         return False
     try:

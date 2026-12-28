@@ -109,7 +109,7 @@ def _export(app, fmt):
                 path = _EXPORTERS[fmt](report)
                 try:
                     import platform_caps as _pc
-                    if _pc.is_mobile():
+                    if _pc.needs_download():
                         app.ui_safe(lambda p=path, f=fmt: app._mobile_download_popup(
                             p, strings.t("usage_export_ready", fmt=f.upper())))
                     else:

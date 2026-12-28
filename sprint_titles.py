@@ -1638,7 +1638,7 @@ def screen(app):
                         if os.path.abspath(target) != os.path.abspath(p):
                             shutil.move(p, target)
                         p = target
-                        if _pc.is_mobile():
+                        if _pc.needs_download():
                             app.ui_safe(lambda pp=p: app._mobile_download_popup(
                                 pp, strings.t("spr_word_ready")))
                         else:

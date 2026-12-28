@@ -1,0 +1,23 @@
+# HTTPS front of the hosted QA Studio. install.sh fills in the address.
+__DOMAIN__ {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	handle /auth/login {
+		reverse_proxy 127.0.0.1:8500
+	}
+	handle /auth/logout {
+		reverse_proxy 127.0.0.1:8500
+	}
+	handle {
+		route {
+			# Never trust a port sent by the browser.
+			request_header -X-Qa-Port
+			forward_auth 127.0.0.1:8500 {
+				uri /auth/verify
+				copy_headers X-Qa-Port
+			}
+			reverse_proxy 127.0.0.1:{http.request.header.X-Qa-Port}
+		}
+	}
+}

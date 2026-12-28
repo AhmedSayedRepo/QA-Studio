@@ -21,6 +21,7 @@ import flet as ft
 import theme as T
 import regression
 import image_assets
+import platform_caps
 from ui import (card, danger_btn, primary_btn, green_btn, ghost_btn, field_label,
                 sec_head)
 
@@ -1079,6 +1080,8 @@ def screen(app, _fragment=False):
                     with open(out_path, "w", encoding="utf-8") as f:
                         f.write(_report_html(app, res))
                     _logline(app, f"Report exported: {out_path}", "ok")
+                    if platform_caps.is_hosted():
+                        platform_caps.reveal_export(app.page, out_path)
                     try:
                         os.startfile(out_path)
                     except Exception:

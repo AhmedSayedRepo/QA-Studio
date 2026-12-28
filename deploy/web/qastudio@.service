@@ -1,0 +1,36 @@
+# One QA Studio process per person: its own temporary Linux user, data folder
+# and settings, so nobody can read anybody else's keys. Started by users.py.
+[Unit]
+Description=QA Studio web for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=qastudio-web/%i
+StateDirectoryMode=0700
+WorkingDirectory=/opt/qastudio/app
+Environment=HOME=/var/lib/qastudio-web/%i
+Environment=QA_HOSTED=1 WEB_MODE=1 FLET_FORCE_WEB_SERVER=1 FLET_SERVER_IP=127.0.0.1
+Environment=FLET_SESSION_TIMEOUT=3600 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+Environment=MALLOC_ARENA_MAX=2
+EnvironmentFile=/etc/qastudio/%i.env
+ExecStart=/opt/qastudio/venv/bin/python main.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# The cloud's metadata service is not for the app.
+IPAddressDeny=169.254.0.0/16
+MemoryHigh=450M
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

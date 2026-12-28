@@ -1,0 +1,18 @@
+[Unit]
+Description=QA Studio web sign-in gate
+After=network.target
+
+[Service]
+User=qagate
+Group=qagate
+ExecStart=/usr/bin/python3 -I /opt/qastudio/app/deploy/web/gate.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -285,7 +285,7 @@ def _export_sender_audit(app):
                         "event": row.get("event") or "",
                         "details": json.dumps(row.get("details") or {}, ensure_ascii=False),
                     })
-            if pc.is_mobile():
+            if pc.needs_download():
                 app.ui_safe(lambda: app._mobile_download_popup(
                     path, strings.t("org_audit_exported", path=path)))
             else:

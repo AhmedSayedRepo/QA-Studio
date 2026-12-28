@@ -2597,7 +2597,7 @@ class QAStudio:
                         cand = os.path.join(d, nm + ext)
                         if os.path.exists(cand):
                             return ft.Container(
-                                ft.Image(src=cand, width=size, height=size),
+                                ft.Image(src=platform_caps.image_src(cand), width=size, height=size),
                                 width=size, height=size, bgcolor="#FFFFFF",
                                 border_radius=int(size * 0.28),
                                 padding=ft.Padding.all(max(2, int(size * 0.12))),
@@ -4047,7 +4047,7 @@ class QAStudio:
                     self.page.window.on_event = self._on_window_event
             except Exception:
                 pass
-        else:
+        elif not platform_caps.is_hosted():
             # WEB MODE: closing the browser tab does NOT raise a window event, so
             # the Python server would keep running forever (this is what leaves
             # many orphaned python.exe processes in Task Manager). Exit the process
@@ -9615,7 +9615,7 @@ class QAStudio:
                 return
         except Exception:
             pass
-        if not platform_caps.is_mobile():
+        if not platform_caps.needs_download():
             opened = False
             try:
                 import webbrowser
@@ -10485,6 +10485,8 @@ class QAStudio:
         if not path:
             self._toast(strings.t("log_nothing_save"))
             return
+        if platform_caps.is_hosted():
+            platform_caps.reveal_export(self.page, path)
         self._toast(strings.t("log_saved", path=path))
 
     def _save_auto_log(self, e=None):

@@ -14,6 +14,8 @@ import warnings
 import flet as ft
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+import platform_caps
+
 
 MAX_BYTES = 2 * 1024 * 1024
 MIN_PIXELS = 128
@@ -86,6 +88,19 @@ def _file_picker(app, attr="_qa_file_picker"):
 
 def choose_file(app, title, extensions, on_ready, on_error=None):
     """Choose one local file with the shared asynchronous Flet picker."""
+    if platform_caps.is_hosted():
+        # A browser gives content, not a path: keep a server copy and hand that.
+        def _store(name, data):
+            name = os.path.basename(name.replace("\\", "/")) or "upload"
+            folder = os.path.join(platform_caps.app_data_dir(), "uploads")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, name)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            on_ready(path)
+        choose_file_data(app, title, extensions, _store, on_error)
+        return
+
     async def _choose():
         try:
             files = await _file_picker(app).pick_files(
@@ -152,6 +167,17 @@ def choose_directory(app, title, on_ready, on_error=None):
 
 def choose_save_path(app, title, filename, extensions, on_ready, on_error=None):
     """Ask for an export destination through Flet's asynchronous service."""
+    if platform_caps.is_hosted():
+        # No dialog: the file is written on the server, then downloaded.
+        try:
+            folder = os.path.join(platform_caps.export_base_dir(), "QA Studio", "Downloads")
+            os.makedirs(folder, exist_ok=True)
+            on_ready(os.path.join(folder, os.path.basename(filename)))
+        except Exception:
+            if callable(on_error):
+                on_error()
+        return
+
     async def _choose():
         try:
             path = await _file_picker(app).save_file(

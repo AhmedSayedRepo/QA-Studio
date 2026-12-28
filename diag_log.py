@@ -35,6 +35,9 @@ def _data_dir():
     is read directly (not platform_caps.is_mobile()) because this module is
     imported before set_flet_platform() runs, so is_mobile() would still be
     False here."""
+    if os.environ.get("QA_HOSTED"):
+        # The app folder is shared by every hosted user: log in this user's home.
+        return os.path.join(os.path.expanduser("~"), ".qa_tool")
     d = os.environ.get("FLET_APP_STORAGE_DATA")
     if d:
         try:

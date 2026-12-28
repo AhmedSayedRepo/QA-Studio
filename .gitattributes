@@ -40,3 +40,5 @@ login_bg_assets_*backup*.py export-ignore
 icon_size_preview.png export-ignore
 preview_*.png export-ignore
 qa-studio-avatar-circle-preview.png export-ignore
+# Server files must keep Unix line endings, also in a Windows checkout.
+deploy/web/* text eol=lf

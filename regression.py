@@ -23,6 +23,8 @@ import contextlib as _ctxlib
 _PERF_ON = os.environ.get("QASTUDIO_PERF", "1") != "0"
 try:
     _PERF_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qa_perf.log")
+    if os.environ.get("QA_HOSTED"):   # the app folder is shared by hosted users
+        _PERF_LOG = os.path.join(os.path.expanduser("~"), ".qa_tool", "qa_perf.log")
 except Exception:
     import platform_caps as _pc_dir
     _PERF_LOG = os.path.join(_pc_dir.app_data_dir(), "qa_perf.log")
@@ -2100,7 +2102,7 @@ def _export_row(app, set_status=None):
                         path = target
                         try:
                             import platform_caps as _pc
-                            if _pc.is_mobile():
+                            if _pc.needs_download():
                                 app.ui_safe(lambda p=path, f=fmt: app._mobile_download_popup(
                                     p, f"{f.upper()} export ready"))
                                 _notify("ok", f"{fmt.upper()} ready — tap Download to save it.")
@@ -6002,7 +6004,7 @@ def screen(app):
                 return None
         try:
             import platform_caps as _pc
-            if _pc.is_mobile():
+            if _pc.needs_download():
                 # Popup to name the file + start the download/save (no Explorer
                 # on a phone) — must run on the UI thread.
                 app.ui_safe(lambda p=path, f=fmt: app._mobile_download_popup(
