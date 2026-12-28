@@ -53,6 +53,7 @@ import theme as T
 import engine as E
 import backend_setup
 import image_assets
+import motion
 from ui import hover_field
 
 # ── Effort model (HARDCODED — change here if your team's numbers differ) ───────
@@ -5002,15 +5003,25 @@ def _create_screen(app):
             def _h(e):
                 _off = getattr(app, "_scroll_offset", 0) or 0
                 cf = set(getattr(app, "_cp_collapsed_features", set()))
-                cf.discard(fname) if fname in cf else cf.add(fname)
+                opening = fname in cf
+                leaving = [] if opening else _cp_group_rows.get(fname, [])
+                motion.fade_out(app, plan_col, leaving)
+                cf.discard(fname) if opening else cf.add(fname)
                 app._cp_collapsed_features = cf
                 try:
-                    plan_col.controls = [hdr] + _trows()
+                    rows = [hdr] + _trows()
+                    motion.restore(leaving)          # these rows are cached
+                    entering = _cp_group_rows.get(fname, []) if opening else []
+                    motion.prepare(entering, dy=0.2)
+                    plan_col.controls = rows
                     plan_col.update()
+                    motion.reveal(app, plan_col, entering)
                     _keep_scroll(app, _off)
                 except Exception:
                     app.render()
             return _h
+
+        _cp_group_rows = {}      # feature name -> its rows on the current page
 
         _CP_PAGE = 25  # paginate so a 500-story sprint doesn't build 4000+ controls
 
@@ -5037,6 +5048,7 @@ def _create_screen(app):
             has_features = any(g != "No Feature" for g in groups)
 
             out, i = [], 0
+            _cp_group_rows.clear()
             if not has_features:
                 out = [_row_for(r, k) for k, r in enumerate(page_rows)]
             else:
@@ -5048,9 +5060,11 @@ def _create_screen(app):
                     out.append(_feature_header(app, f"{fl}{fname}", len(frows),
                                                is_c, _toggle_cp_feature(fname)))
                     if not is_c:
+                        group = _cp_group_rows[fname] = []
                         for r in frows:
-                            out.append(_row_for(r, i))
+                            group.append(_row_for(r, i))
                             i += 1
+                        out.extend(group)
 
             if total > 1:
                 def _cp_go(delta, p=pg, t=total):
@@ -6649,6 +6663,8 @@ def screen(app):
         # Instead of full app.render() which rebuilds 800+ controls and blocks
         # Flet's event loop while Flutter re-renders, we rebuild only the table
         # body column and call table_body_col.update().  Keeps page.update() tiny.
+        _group_rows = {}         # feature name -> its rows on the current page
+
         def _build_table_body():
             _all = d["stories"]
             _total = max(1, -(-len(_all) // _PAGE))
@@ -6661,6 +6677,7 @@ def screen(app):
                 _fg.setdefault(s.get("feature_name") or "No Feature", []).append(s)
 
             rows = []
+            _group_rows.clear()
             _ri = _pg * _PAGE
             _coll = getattr(app, "_reg_collapsed_features", set())
             for fname, fstories in _fg.items():
@@ -6671,20 +6688,23 @@ def screen(app):
                 def _make_tog(fn=fname):
                     def _h(e):
                         cf = set(getattr(app, "_reg_collapsed_features", set()))
-                        if fn in cf:
-                            cf.discard(fn)
-                        else:
-                            cf.add(fn)
+                        opening = fn in cf
+                        leaving = [] if opening else _group_rows.get(fn, [])
+                        motion.fade_out(app, table_body_col, leaving)
+                        cf.discard(fn) if opening else cf.add(fn)
                         app._reg_collapsed_features = cf
-                        _refresh_table()
+                        motion.restore(leaving)          # these rows are cached
+                        _refresh_table(open_group=(fn if opening else None))
                     return _h
 
                 rows.append(_feature_header(app, f"{_fl}{fname}", len(fstories),
                                             _is_c, _make_tog()))
                 if not _is_c:
+                    group = _group_rows[fname] = []
                     for s in fstories:
-                        rows.append(_reg_row_for(s, _ri))
+                        group.append(_reg_row_for(s, _ri))
                         _ri += 1
+                    rows.extend(group)
 
             if _total > 1:
                 def _go(delta, pg=_pg, tot=_total):
@@ -6711,15 +6731,19 @@ def screen(app):
 
         table_body_col = ft.Column(_build_table_body(), spacing=0)
 
-        def _refresh_table():
+        def _refresh_table(open_group=None):
             """Swap table rows/pager in-place without a full page rebuild.
             Preserves the scroll position so collapse / page-flip never jumps."""
             _off = getattr(app, "_scroll_offset", 0) or 0
             try:
                 with _perf("table.rebuild_rows"):
-                    table_body_col.controls = _build_table_body()
+                    rows = _build_table_body()
+                    entering = _group_rows.get(open_group, []) if open_group else []
+                    motion.prepare(entering, dy=0.2)
+                    table_body_col.controls = rows
                 with _perf("table.flet_update"):
                     table_body_col.update()
+                    motion.reveal(app, table_body_col, entering)
             except Exception:
                 _perf_log("table.refresh FELL BACK to full render()")
                 with _perf("table.full_render_fallback"):

@@ -90,6 +90,7 @@ import automation
 import automation_file_source as auto_file_source
 import automation_ai_source as auto_ai_source
 import log_view
+import motion
 import performance
 import setup
 import dialogs
@@ -143,7 +144,7 @@ class QAStudio:
         # only the brief clear/add/update calls need to be serialized, so two
         # renders can still BUILD their control trees fully in parallel and
         # only briefly wait on each other at the actual hand-off to Flet.
-        self._render_lock = threading.Lock()
+        self._render_lock = threading.RLock()
         # BRANDED START-UP SPLASH (mobile): render() shows _boot_splash() until
         # _BOOT_SPLASH_SECONDS have passed. A timer fires the hand-off render,
         # so the splash always clears even if nothing else happens to re-render
@@ -3036,18 +3037,17 @@ class QAStudio:
             # flush against it. ft.SafeArea (present in the pinned Flet 0.85.3)
             # pads the whole Stack — header + scrolling content — by the actual
             # device insets instead of a guessed fixed value.
+            self._content_stack = ft.Stack([
+                ft.Container(
+                    ft.SelectionArea(content=ft.GestureDetector(
+                        content=body, on_tap=self._close_dropdowns)),
+                    expand=True,
+                    padding=ft.Padding.only(left=10, right=10, bottom=12),
+                    clip_behavior=ft.ClipBehavior.HARD_EDGE),
+                header,
+            ], expand=True)
             return ft.Container(
-                ft.SafeArea(
-                    ft.Stack([
-                        ft.Container(
-                            ft.SelectionArea(content=ft.GestureDetector(
-                                content=body, on_tap=self._close_dropdowns)),
-                            expand=True,
-                            padding=ft.Padding.only(left=10, right=10, bottom=12),
-                            clip_behavior=ft.ClipBehavior.HARD_EDGE),
-                        header,
-                    ], expand=True),
-                    expand=True),
+                self._body_holder(ft.SafeArea(self._content_stack, expand=True)),
                 expand=True,
                 gradient=ft.LinearGradient(
                     begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
@@ -3071,6 +3071,9 @@ class QAStudio:
             header,
         ], expand=True)
 
+        # Run's "done" moment draws over this stack (see _done_moment).
+        self._content_stack = content_stack
+
         # A navigation hand-off reuses the mounted desktop row.  The rail's
         # scrollable Column stays the same Flet control; only its item controls
         # and the content stack change.
@@ -3091,12 +3094,12 @@ class QAStudio:
                     colors=list(T.GRAD_PAGE))
             except Exception:
                 pass
-            self._desktop_content_host.content = content_stack
+            self._desktop_content_host.content = self._body_holder(content_stack, reuse=True)
             self._desktop_shell_reused = True
             return self._desktop_shell
 
         content_host = ft.Container(
-            content_stack,
+            self._body_holder(content_stack),
             expand=True,
             gradient=ft.LinearGradient(
                 begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
@@ -3107,6 +3110,27 @@ class QAStudio:
         self._desktop_content_host = content_host
         self._desktop_shell = desktop_shell
         return desktop_shell
+
+    def _body_holder(self, content, reuse=False):
+        """The control around a screen's body. After a navigation it is a new,
+        hidden one that fades + rises in once mounted; a same-screen refresh
+        keeps the mounted holder, so nothing moves and scroll stays put."""
+        switch = (getattr(self, "_nav_switch", False)
+                  and not getattr(self, "_land_app", False))   # sign-in has its own
+        holder = getattr(self, "_body_fx", None) if reuse else None
+        if holder is not None and not switch:
+            holder.content = content
+            return holder
+        holder = motion.screen_wrapper(content, hidden=switch)
+        self._body_fx = holder
+        return holder
+
+    def _play_mounted_motion(self):
+        """Call right after a render's page.update()."""
+        self._nav_switch = False
+        motion.wake(self)          # renders often run on a worker thread
+        motion.reveal_screen(self, getattr(self, "_body_fx", None))
+        motion.run_mounted(self)
 
     # ---- Useful Links ----
     def _links_path(self):
@@ -3629,6 +3653,7 @@ class QAStudio:
             and self.active == "setup" and not platform_caps.is_mobile())
         self._desktop_shell_reused = False
         self._last_activity = _pt.time()   # any re-render counts as user activity
+        self._nav_switch = False
         # THEME-FLASH GATE (mobile, first launch only). When the theme is
         # genuinely unknown — nothing cached in mobile_prefs, nothing in creds
         # because the Keystore read is still in flight — painting the app now
@@ -3671,6 +3696,7 @@ class QAStudio:
             if getattr(self, "_last_active", None) != self.active:
                 self._scroll_offset = 0
                 self._last_active = self.active
+                self._nav_switch = True
             # Per-user permissions: if the active screen isn't permitted, bounce to
             # the first one that is. Then set per-screen read-only (all action
             # buttons disabled) when the user lacks THIS screen's action capability.
@@ -3751,6 +3777,7 @@ class QAStudio:
             if getattr(self, "_desktop_shell_reused", False):
                 with self._render_lock:
                     self.page.update()
+                self._play_mounted_motion()
                 regression._perf_log(
                     f"render[{self.active}] (shell reused): "
                     f"{(_pt.perf_counter() - _r0) * 1000:.0f} ms")
@@ -3806,6 +3833,7 @@ class QAStudio:
                 _u0 = _pt.perf_counter()
                 self.page.update()
                 _upd_ms = (_pt.perf_counter() - _u0) * 1000
+            self._play_mounted_motion()
             regression._perf_log(
                 f"render[{self.active}]: build {_build_ms:.0f} ms + "
                 f"page.update {_upd_ms:.0f} ms = {_build_ms + _upd_ms:.0f} ms")
@@ -6912,7 +6940,10 @@ class QAStudio:
             # spinner. A disabled empty picker made the background fetch look
             # like the plan selection had not registered.
             if self.plan_id and self._setup_stories_loading:
-                return regression._loading_field(strings.t("reg_loading_stories"))
+                return ft.Column([
+                    ft.Text(strings.t("reg_loading_stories"), size=12, color=T.INK_3),
+                    skeleton_rows(3, row_h=34),
+                ], spacing=8, tight=True)
             _ss = self._setup_stories or []
             # Jira backends: say where the stories came from (backlog fallback)
             # or why there are none - backend_setup.fetch_stories_for_plan.
@@ -8798,6 +8829,7 @@ class QAStudio:
         self._run_log_ui_lock = threading.Lock()
         self._current_wip = None
         self._story_prog = {}
+        self._story_shown = {}
         self._emailed_to = None
         self._run_finished = False
         self._run_started = False
@@ -8840,7 +8872,10 @@ class QAStudio:
                     # lines behind a single slow call.
                     for l in self._log_lines:
                         if l.get("hb_id") == hb:
+                            shown = l.get("_shown")
                             l.clear(); l.update(payload)
+                            if shown:
+                                l["_shown"] = True
                             self._rendered_count = -1   # in-place edit → full re-render
                             break
                     else:
@@ -9016,6 +9051,10 @@ class QAStudio:
                     self._emailed_to = self.emails
                     self._log_lines.append({"tone":"ok","msg":f"Report emailed to {self.emails}"})
                 self._refresh_run()
+            try:
+                self._done_moment(self.last_report or {})
+            except Exception:
+                pass
             # transition to report
             import time as _t
             self._report_time = _t.time()
@@ -9026,6 +9065,47 @@ class QAStudio:
             self.active = "report"
             self.render()
         self._bg(work)
+
+    def _done_moment(self, rpt, hold=0.9):
+        """A short "Run complete" badge over the Run screen before the Report
+        opens. Only for a clean run the user is watching: a stopped, failed or
+        out-of-credit run goes straight to the Report."""
+        created = int(rpt.get("created", 0) or 0)
+        updated = int(rpt.get("updated", 0) or 0)
+        stack = getattr(self, "_content_stack", None)
+        if (self.active != "run" or stack is None or self.stop_flag or rpt.get("reason")
+                or rpt.get("errors") or not (created + updated)):
+            return
+        counts = f"{strings.t('report_stat_created')}: {created}"
+        if updated and self.tool == "steps":
+            counts += f"  ·  {strings.t('report_stat_updated')}: {updated}"
+        badge_box = ft.Container(
+            ft.Column([
+                ft.Container(ft.Icon(ft.Icons.CHECK, size=40, color=T.GREEN),
+                             width=76, height=76, border_radius=38, bgcolor=T.GREEN_SOFT,
+                             border=ft.Border.all(4, T.GREEN), alignment=ft.Alignment.CENTER),
+                ft.Text(strings.t("report_run_complete"), size=18,
+                        weight=ft.FontWeight.BOLD, color=T.INK),
+                ft.Text(counts, size=12, color=T.INK_2),
+            ], spacing=10, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(vertical=24, horizontal=40), bgcolor=T.CARD,
+            border=ft.Border.all(1, T.BORDER), border_radius=T.R_DLG,
+            scale=0.9, animate_scale=motion.anim(motion.ENTER_MS))
+        veil = ft.Container(
+            badge_box, left=0, top=0, right=0, bottom=0, alignment=ft.Alignment.CENTER,
+            bgcolor=ft.Colors.with_opacity(0.78, T.BG),
+            opacity=0.0, animate_opacity=motion.anim(motion.ROW_MS))
+        with motion.locked(self):
+            stack.controls.append(veil)
+            motion.update(self, stack)
+        time.sleep(0.03)
+        with motion.locked(self):
+            veil.opacity = 1.0
+            badge_box.scale = 1.0
+            motion.update(self, veil)
+        time.sleep(hold)
+        if veil in stack.controls:      # the report render replaces the stack anyway
+            stack.controls.remove(veil)
 
     def _stop_run(self):
         self.stop_flag = True
@@ -9062,9 +9142,13 @@ class QAStudio:
             status = badge("Running", "violet"); ring_c = T.VIOLET
         else:
             status = badge("Queued", "grey"); ring_c = T.INK_3
-        return ft.Container(
+        ring = progress_ring(pct, ring_c, size=46, label=pct)
+        rings = getattr(self, "_story_rings", None)
+        if rings is not None:
+            rings.append((sp.get("id"), ring, pct))
+        story_card = ft.Container(
             ft.Row([
-                progress_ring(pct, ring_c, size=46, label=pct),
+                ring,
                 ft.Column([
                     ft.Text(sp.get("title", ""), size=13, weight=ft.FontWeight.BOLD,
                             color=T.INK, font_family=T.F_AR, text_align=ft.TextAlign.RIGHT,
@@ -9079,8 +9163,12 @@ class QAStudio:
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=14, bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER),
             border_radius=T.R, expand=True)
+        if platform_caps.is_mobile():          # no mouse to hover with
+            return story_card
+        return motion.hover_lift(story_card, expand=True)
 
     def _build_story_cards(self):
+        self._story_rings = []
         cards = [self._story_card(sp) for sp in self._story_prog.values()]
         if not cards:
             # Only spin while the run is actually active — once it stops/finishes,
@@ -9119,12 +9207,27 @@ class QAStudio:
             try:
                 if hasattr(self, "_story_grid"):
                     self._story_grid.controls = self._build_story_cards()
+                    # rings start where they were last drawn, then fill
+                    shown = getattr(self, "_story_shown", None)
+                    if shown is None:
+                        shown = self._story_shown = {}
+                    moving = []
+                    for sid, ring, pct in self._story_rings:
+                        moving.append((ring, shown.get(sid, 0), pct))
+                        shown[sid] = pct
+                    if self.active == "run":
+                        motion.count_up(self, rings=moving, ms=motion.BAR_MS)
                     self.page.update()
+                    motion.run_mounted(self)
             except Exception:
                 pass
         # Single serialized dispatch (see ui_safe): the old inline call +
         # run_thread duplicate ran the same whole-page update on two threads.
-        self.ui_safe(_apply)
+        def _apply_one_at_a_time():
+            with motion.locked(self):
+                _apply()
+            motion.wake(self)
+        self.ui_safe(_apply_one_at_a_time)
 
     @staticmethod
     def _fmt_dur(secs):
@@ -9139,8 +9242,10 @@ class QAStudio:
         """Refresh only the 'THIS RUN' meta label in place (no full render)."""
         try:
             if hasattr(self, "_tr_meta"):
-                self._tr_meta.value = self._run_meta_line()
-                self._tr_meta.update()
+                with motion.locked(self):
+                    self._tr_meta.value = self._run_meta_line()
+                    self._tr_meta.update()
+                motion.wake(self)
         except Exception:
             pass
 
@@ -9317,6 +9422,7 @@ class QAStudio:
             if self.active != "run":
                 return
             try:
+                fresh = []
                 if hasattr(self, "_stats_row"):
                     s = self._stats
                     if self.tool == "steps":
@@ -9336,7 +9442,9 @@ class QAStudio:
                             stat_tile(strings.t("au_stat_errors"), s["errors"], tone="red"),
                         ]
                 if hasattr(self, "_bar"):
-                    self._bar.value = (self._progress["pct"]/100) if self._progress["pct"] > 0 else None
+                    motion.smooth_value(
+                        self, self._bar,
+                        (self._progress["pct"]/100) if self._progress["pct"] > 0 else None)
                 # _prow children: [spinner, label, spacer, pct]
                 if hasattr(self, "_prow"):
                     try:
@@ -9393,12 +9501,23 @@ class QAStudio:
                         elif len(all_lines) > rendered:
                             new_ctrls = [self._render_one_log(ln) for ln in all_lines[rendered:]]
                             self._log_col.controls.extend(new_ctrls)
+                        # Only lines never shown before slide in; a rebuild
+                        # must not replay the whole log.
+                        fresh = [c for ln, c in zip(all_lines, self._log_col.controls)
+                                 if not ln.get("_shown")]
+                        for ln in all_lines:
+                            ln["_shown"] = True
+                        if len(fresh) > motion.MAX_REVEAL:
+                            fresh = []
+                        motion.prepare(fresh)
                         self._rendered_count = len(all_lines)
                         # All / Issues filter + the Issues chip's count.
                         self._apply_run_log_view(self._log_col)
                         if log_view.issue_count(all_lines) != getattr(self, "_run_issue_n", 0):
                             self._refresh_run_log_chips()
                 self.page.update()
+                if hasattr(self, "_log_col"):
+                    motion.reveal(self, self._log_col, fresh)
             except Exception:
                 pass
         # Single serialized dispatch (see ui_safe): the old inline call +
@@ -9407,7 +9526,11 @@ class QAStudio:
         # the log list consistent, but the two page.update() diffs could still
         # interleave with each other and with event-handler updates. On the
         # session loop, updates repaint normally and run one at a time.
-        self.ui_safe(_apply)
+        def _apply_one_at_a_time():
+            with motion.locked(self):
+                _apply()
+            motion.wake(self)
+        self.ui_safe(_apply_one_at_a_time)
 
     # ═══════════════════════════════════════════════════════════════════════════
     #  REPORT SCREEN
@@ -10409,11 +10532,34 @@ class QAStudio:
         toggles = self._run_log_toggles = getattr(self, "_run_log_toggles", None) or {}
         toggles[gid] = not log_view.run_is_open(model, gid, toggles)
         col = getattr(self, "_log_col", None)
-        try:
-            self._apply_run_log_view(col)
-            col.update()
-        except Exception:
-            pass
+
+        def swap():
+            try:
+                before = [c.visible for c in col.controls]
+                self._apply_run_log_view(col)
+                after = [c.visible for c in col.controls]
+                opened = [c for c, was, now in zip(col.controls, before, after)
+                          if now and not was]
+                if len(opened) > motion.MAX_REVEAL:
+                    opened = []
+                motion.prepare(opened)
+                col.update()
+                motion.reveal(self, col, opened)
+            except Exception:
+                pass
+
+        if col is None or getattr(self, "page", None) is None or toggles[gid]:  # opening
+            swap()
+            return
+
+        def fold():          # closing: fade the story's rows, then hide them
+            start = model["headers"][gid]
+            rows = [c for i, c in enumerate(col.controls)
+                    if i != start and model["group"][i] == gid and c.visible]
+            motion.fade_out(self, col, rows)
+            swap()
+            motion.restore(rows)
+        motion.start(self, fold)
 
     def _set_run_log_filter(self, issues_only):
         self._run_log_issues = bool(issues_only)
