@@ -6,6 +6,7 @@ summary cards from app state.
 import flet as ft
 import theme as T
 import engine as E
+import motion
 import backend_setup
 import strings
 from ui import card, _btn_shadow, primary_btn, ghost_btn, progress_ring, stat_tile, badge
@@ -62,6 +63,7 @@ def screen(app):
         # Per-story breakdown (matches design)
         per_story = r.get("per_story", [])
         story_rows = []
+        story_rings = []
         for sp in per_story:
             total = sp.get("total", 0); ok = sp.get("ok", 0)
             skipped = sp.get("skipped", 0); err = sp.get("err", 0)
@@ -73,13 +75,15 @@ def screen(app):
             if skipped: chips.append(badge(f"⏭ {skipped}", "amber"))
             if err: chips.append(badge(f"✕ {err}", "red"))
             _sid = sp.get('id', '')
+            ring = progress_ring(pct, ring_c, size=46, label=pct)
+            story_rings.append((ring, 0, pct))
             # Follows the WRITE target: Azure run → Azure work item; a
             # →TestRail hybrid → the TestRail section holding this story's
             # cases. See backend_setup.story_row_url.
             _su = backend_setup.story_row_url(app, _sid, sp.get("suite")) or None
             story_rows.append(ft.Container(
                 ft.Row([
-                    progress_ring(pct, ring_c, size=46, label=pct),
+                    ring,
                     ft.Column([
                         ft.Text(sp.get("title", ""), size=13, weight=ft.FontWeight.BOLD,
                                 color=T.INK, font_family=T.F_AR, text_align=ft.TextAlign.RIGHT,
@@ -105,6 +109,16 @@ def screen(app):
             ft.Container(height=6),
             ft.Column(story_rows, spacing=0, scroll=ft.ScrollMode.AUTO, expand=True),
         ], spacing=0), expand=True)
+
+        # Opening the report (not a refresh of it): numbers count up, rings fill.
+        if getattr(app, "_nav_switch", False):
+            numbers = []
+            for tile in stats.controls:
+                text = getattr(tile, "_qa_num", None)
+                value = str(getattr(text, "value", ""))
+                if value.isdigit():
+                    numbers.append((text, int(value)))
+            motion.count_up(app, numbers, story_rings)
 
         # Collapsible run activity log below the breakdown
         log_lines = app._render_log_lines() if getattr(app, "_log_lines", None) else [

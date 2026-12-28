@@ -156,6 +156,8 @@ def screen(app):
         else:
             app._log_col = _make_log_col()
             app._rendered_count = len(getattr(app, "_log_lines", []))
+        for _ln in getattr(app, "_log_lines", []):
+            _ln["_shown"] = True          # already on screen: no slide-in later
 
         # Shared log toolbar (log_panel.py): the same buttons and All / Issues
         # chips as the Automation log. Rows stay 1:1 with app._log_lines; the
