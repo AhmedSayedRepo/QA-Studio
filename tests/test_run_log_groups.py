@@ -1,6 +1,7 @@
 """Generate (Run) log grouped by story like the Automation log: a story header
 with a status pill + count that folds its lines, and each test case's time
-shown inside its own row instead of as a separate "⏱ 0:03" line."""
+shown inside its own row instead of as a separate "⏱ 0:03" line. A test case
+is open while it runs and folds when it's done."""
 import os
 import subprocess
 import sys
@@ -57,6 +58,62 @@ class RunGroupsModel(unittest.TestCase):
         src = open(os.path.join(ROOT, "main.py"), encoding="utf-8").read()
         self.assertNotIn('self._log_lines.append({"tone": "dim", "indent": True, "msg": payload["detail"]})', src)
         self.assertIn("log_view.run_lines_to_copy(", src)
+
+
+def _wip(cid, text, **kw):
+    return dict({"tone": "info", "id": cid, "msg": text, "wip": True, "wip_id": cid}, **kw)
+
+
+class RunCasesFold(unittest.TestCase):
+    """A test case is open while it runs and folds when it's done."""
+
+    def setUp(self):
+        self.lines = [{"tone": "story", "msg": "Story SS-1"}]
+        V.add_case_line(self.lines, _wip("T1", "A - checking", tone="dim", wip_id="eval:T1"))
+        V.add_case_line(self.lines, _wip("T2", "B - generating"))
+        V.add_case_line(self.lines, _wip("T1", "A - generating", replace_wip="eval:T1"))
+        V.add_case_line(self.lines, {"id": "T1", "tone": "dim", "indent": True, "hb_id": "T1",
+                                     "msg": "Still generating 15s"})
+        V.add_case_line(self.lines, {"id": "T1", "tone": "dim", "indent": True, "hb_id": "T1",
+                                     "msg": "Still generating 30s"})
+
+    def msgs(self, **kw):
+        return [l["msg"] for l, shown in zip(self.lines, V.run_visibility(self.lines, **kw)) if shown]
+
+    def test_running_cases_are_open_with_their_notes(self):
+        self.assertEqual(self.msgs(), ["Story SS-1", "A - generating", "A - checking",
+                                       "Still generating 30s", "B - generating"])
+
+    def test_a_finished_case_folds_and_keeps_its_log(self):
+        V.add_case_line(self.lines, {"id": "T1", "tone": "warn", "indent": True, "msg": "Not ready"})
+        V.add_case_line(self.lines, {"id": "T1", "tone": "ok", "msg": "A", "detail": "0:12"})
+        self.assertEqual(self.msgs(), ["Story SS-1", "A", "B - generating"])
+        opened = self.msgs(toggles={"case:T1": True})
+        self.assertEqual(opened[1:-1], ["A", "A - checking", "Still generating 30s",
+                                        "Not ready", "A - generating"])
+        model = V.run_build(self.lines)
+        self.assertEqual(model["counts"][0], {"ok": 1, "warn": 1, "err": 0})
+        self.assertEqual(len(V.run_lines_to_copy(self.lines)), len(self.lines))
+
+    def test_the_last_case_folds_when_the_run_ends(self):
+        self.assertTrue(V.finish_cases(self.lines))
+        self.assertEqual(self.msgs(), ["Story SS-1", "A - generating", "B - generating"])
+        self.assertFalse(any(l.get("wip") for l in self.lines))
+
+    def test_a_story_with_a_running_case_stays_open(self):
+        self.lines.append({"tone": "story", "msg": "Story SS-2"})
+        self.assertIn("B - generating", self.msgs())
+        V.finish_cases(self.lines)
+        self.assertNotIn("B - generating", self.msgs())
+
+    def test_retry_notes_are_not_issues(self):
+        V.add_case_line(self.lines, {"id": "T2", "tone": "warn", "indent": True, "hb_id": "T2",
+                                     "msg": "retrying in 5s"})
+        self.assertEqual(V.issue_count(self.lines), 0)
+
+    def test_lines_without_a_running_case_are_left_to_the_caller(self):
+        self.assertIsNone(V.add_case_line(self.lines, {"tone": "dim", "msg": "Connecting"}))
+        self.assertIsNone(V.add_case_line(self.lines, {"id": "T9", "tone": "ok", "msg": "created"}))
 
 
 _SIM = textwrap.dedent("""
@@ -116,7 +173,24 @@ _SIM = textwrap.dedent("""
     assert c[1].visible is True and c[2].visible is True
     h0.on_click(None)
     assert c[1].visible is False
-    app._clear_run_log = None
+    # A test case: notes under its header, open while it runs.
+    V = main.log_view
+    app._log_lines = [{"tone": "story", "ico": "x", "msg": "Story SS-1"}]
+    V.add_case_line(app._log_lines, {"tone": "info", "id": "T1", "msg": "A - generating", "wip": True})
+    V.add_case_line(app._log_lines, {"tone": "dim", "id": "T1", "msg": "15s", "indent": True, "hb_id": "T1"})
+    app._run_log_toggles = {}
+    app._log_col = fl.Column(app._render_log_lines())
+    app._apply_run_log_view(app._log_col)
+    c = app._log_col.controls
+    assert c[2].visible is True and c[1]._qa_case_chev.visible is True
+    V.add_case_line(app._log_lines, {"tone": "ok", "id": "T1", "msg": "A"})
+    app._log_col = fl.Column(app._render_log_lines())
+    app._apply_run_log_view(app._log_col)
+    c = app._log_col.controls
+    assert [x.visible for x in c] == [True, True, False, False]
+    c[1].on_click(None)
+    assert [x.visible for x in c] == [True, True, True, True]
+    assert len(app._render_log_lines(notes=False)) == 2
     print('SIM-OK')
 """) % ROOT
 
