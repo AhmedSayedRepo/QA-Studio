@@ -299,9 +299,11 @@ def ask_missing(app, context, proposal):
 
 # ── the two points the Automation run stops at ─────────────────────────────
 
-def review_cases(app, engine, project_dir, stories, cases, cb):
+def review_cases(app, engine, project_dir, stories, cases, cb, accepted=None):
     """Flag the AI cases that need the user before anything is generated.
-    Returns the cases to carry on with, or None when the user stopped."""
+    Returns the cases to carry on with, or None when the user stopped.
+    ``accepted`` (step_review.fingerprint) is what the user already saw on Check
+    steps: those cases go on without asking again."""
     path = ai_source.csv_path(project_dir)
     ids = [str(s.id) for s in stories]
 
@@ -320,6 +322,10 @@ def review_cases(app, engine, project_dir, stories, cases, cb):
         except OSError:
             cb(strings.t("sr_log_locked"), "warn")     # e.g. still open in Excel
         if not step_review.needs_review(report):
+            return cases
+        if accepted and not report["empty"] and all(
+                accepted.get(cid) == steps
+                for cid, steps in step_review.fingerprint(cases).items()):
             return cases
         cb(strings.t("sr_summary", ready=report["ready"],
                      bad=report["total"] - report["ready"]), "warn")

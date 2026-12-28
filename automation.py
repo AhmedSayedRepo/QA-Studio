@@ -10,6 +10,7 @@ import regression
 import strings
 import backend_setup
 import platform_caps
+import auto_wizard
 from ui import card, empty_state, sec_head, _btn_shadow, primary_btn, green_btn, ghost_btn
 
 
@@ -64,12 +65,13 @@ def _build_action_buttons(app, ready):
         gen_btn = ft.Row([_stop_w, _pr_w], spacing=10)
     elif platform_caps.automation_is_remote():
         # Phone: queue the run for the GitHub Actions worker (no local push).
-        return ft.Column([ft.Row([primary_btn(
+        return ft.Column([primary_btn(
             strings.t("auto_run_remote"), icon=ft.Icons.CLOUD_UPLOAD_OUTLINED, expand=True,
-            disabled=gen_disabled, on_click=lambda e: app._start_automation())], spacing=0)])
+            disabled=gen_disabled, on_click=lambda e: app._start_automation())],
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     else:
         gen_btn = primary_btn(
-            strings.t("auto_generate"),
+            strings.t("wz_generate_scripts"),
             icon=ft.Icons.AUTO_AWESOME, expand=True, disabled=gen_disabled,
             on_click=lambda e: app._start_automation())
 
@@ -90,10 +92,14 @@ def _build_action_buttons(app, ready):
             style=ft.ButtonStyle(color=T.INK_3, side=ft.BorderSide(1, T.BORDER),
                 shape=ft.RoundedRectangleBorder(radius=T.R)))], spacing=0)
 
-    return ft.Column([
-        ft.Row([gen_btn], spacing=0),
-        ft.Row([push_btn], spacing=0),
-    ], spacing=14)
+    if app._auto_running:             # Stop and Pause need the whole row
+        return ft.Column([
+            ft.Row([gen_btn], spacing=0),
+            ft.Row([push_btn], spacing=0),
+        ], spacing=10)
+    # Side by side: the buttons stay pinned under the steps, so keep them short.
+    return ft.Row([ft.Container(gen_btn, expand=3), ft.Container(push_btn, expand=2)], spacing=10,
+                  vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
 
 def _refresh_auto_state(app):
@@ -206,7 +212,9 @@ def _target_cards(app):
         cont = ft.Container(
             ft.Column([title, ft.Text(sub, size=10.5, color=T.INK_3, weight=ft.FontWeight.W_500)],
                       spacing=2),
-            padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+            # Narrower on a phone so "Playwright" stays on one line.
+            padding=ft.Padding.symmetric(horizontal=8 if platform_caps.is_mobile() else 14,
+                                         vertical=10),
             border_radius=T.R, expand=1, bgcolor=T.CARD_2,
             animate_scale=ft.Animation(110, ft.AnimationCurve.EASE_OUT),
             on_click=lambda e, k=key: pick(k))
@@ -225,6 +233,7 @@ def refresh_run_ui(app, starting=False):
         return False
     if not _refresh_auto_state(app):
         return False
+    auto_wizard.on_run(app, starting)
     counts = app._auto_count()
     for key, ctl in (getattr(app, "_auto_count_ctl", None) or {}).items():
         try:
@@ -284,26 +293,35 @@ def screen(app):
                                         if backend_setup.automation_uses_file_source(app)
                                         else bool(app._auto_plans_selected and app._auto_selected))
             _refresh_auto_state(app)
+            # Picking a story updates in place (no render), so the "what's
+            # missing" note has to follow the buttons here.
+            hint = getattr(app, "_auto_hint_ctr", None)
+            if hint is not None:
+                hint.visible = not app._auto_buttons_ready
+                try:
+                    hint.update()
+                except Exception:
+                    pass
+            auto_wizard.poke(app)
         app._auto_refresh_gen_btn = _auto_refresh_gen_btn
 
         # "What's missing" note. It lives INSIDE the Test-case source card,
         # right under the controls it refers to — it used to float between
         # cards A and B with a light-theme-only border that glared in dark mode.
-        setup_hint = None
-        if not ready:
-            # Same centred "locked" pill as Setup's Task card ("Connect to load
-            # projects, plans & stories"): lock icon + bold text in a rounded
-            # chip — no amber box.
-            setup_hint = ft.Container(
-                ft.Container(
-                    ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=14, color=T.INK_2),
-                            ft.Text(strings.t("auto_file_setup_hint") if file_source else strings.t("auto_setup_hint"),
-                                    size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)],
-                           spacing=6, tight=True, wrap=True,
-                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    padding=ft.Padding.symmetric(vertical=12, horizontal=14),
-                    bgcolor=T.CARD, border_radius=20, border=ft.Border.all(1, T.BORDER)),
-                alignment=ft.Alignment.CENTER)
+        # Same centred "locked" pill as Setup's Task card ("Connect to load
+        # projects, plans & stories"): lock icon + bold text in a rounded
+        # chip — no amber box.
+        app._auto_hint_ctr = ft.Container(
+            ft.Container(
+                ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=14, color=T.INK_2),
+                        ft.Text(strings.t("auto_file_setup_hint") if file_source else strings.t("auto_setup_hint"),
+                                size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)],
+                       spacing=6, tight=True, wrap=True,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                padding=ft.Padding.symmetric(vertical=12, horizontal=14),
+                bgcolor=T.CARD, border_radius=20, border=ft.Border.all(1, T.BORDER)),
+            alignment=ft.Alignment.CENTER, visible=not ready,
+            padding=ft.Padding.only(top=12))
 
         def _picked_browsers():
             got = [b for b in ("chrome", "edge", "firefox") if b in (app.creds.get("auto_browsers") or [])]
@@ -330,6 +348,16 @@ def screen(app):
                     pass
             return ft.Checkbox(label=label, value=(key in _picked_browsers()),
                                active_color=T.VIOLET, on_change=_flip)
+
+        def _browser_row():
+            label = ft.Text(strings.t("auto_browsers"), size=12, color=T.INK_2,
+                            weight=ft.FontWeight.W_600)
+            boxes = [_browser_box("chrome", "Chrome"), _browser_box("edge", "Edge"),
+                     _browser_box("firefox", "Firefox")]
+            row = ft.Row([*boxes] if platform_caps.is_mobile() else [label, *boxes], spacing=12,
+                         vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            # A phone has no room for the label beside the three boxes.
+            return ft.Column([label, row], spacing=4) if platform_caps.is_mobile() else row
 
         def _screen_picker():
             # Phone / tablet screen the tests (and live inspection) emulate. Saved
@@ -482,11 +510,11 @@ def screen(app):
             ft.Container(height=12),
             source_details,
             *only_tagged,
-            *([ft.Container(height=12), setup_hint] if setup_hint else []),
+            app._auto_hint_ctr,
         ], spacing=0))
 
         framework_card = card(ft.Column([
-            sec_head("B", strings.t("auto_sec_framework")),
+            sec_head("A", strings.t("auto_sec_framework")),
             ft.Container(height=10),
             ft.Row([
                 *_target_cards(app),
@@ -495,13 +523,7 @@ def screen(app):
             ft.Text(strings.t("auto_framework_note"),
                     size=11, color=T.INK_3, weight=ft.FontWeight.W_500),
             ft.Container(height=10),
-            ft.Row([
-                ft.Text(strings.t("auto_browsers"), size=12, color=T.INK_2,
-                        weight=ft.FontWeight.W_600),
-                _browser_box("chrome", "Chrome"),
-                _browser_box("edge", "Edge"),
-                _browser_box("firefox", "Firefox"),
-            ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
+            _browser_row(),
             ft.Text(strings.t("auto_browsers_note"),
                     size=11, color=T.INK_3, weight=ft.FontWeight.W_500),
             ft.Container(height=8),
@@ -511,7 +533,7 @@ def screen(app):
         ], spacing=0))
 
         site_card = card(ft.Column([
-            sec_head("C", strings.t("auto_sec_site")),
+            sec_head("A", strings.t("auto_sec_site")),
             ft.Container(height=10),
             app._auto_field(strings.t("auto_lbl_site_url"), "auto_site_url",
                              "https://your-app.example.com/page", req=True),
@@ -536,6 +558,7 @@ def screen(app):
                 inspection_details.update()
             except Exception:
                 app.render()   # not mounted yet — fall back to a full build
+            auto_wizard.poke(app)
 
         confirm_error = ft.Text(
             strings.t("auto_err_test_confirm"), size=11, color=T.RED,
@@ -551,6 +574,7 @@ def screen(app):
                     confirm_error.update()
                 except Exception:
                     pass
+            auto_wizard.poke(app)
 
         def _flip_allow_unverified(e):
             # Saved immediately; nothing else on screen depends on it (no render).
@@ -647,21 +671,6 @@ def screen(app):
                                   active_color=T.VIOLET, on_change=_confirm_inspection)
         # Always built; the switch toggles .visible in place (see _flip_inspection).
         inspection_details = ft.Column([
-                ft.Container(height=12),
-                app._auto_field(strings.t("auto_lbl_test_user"), "auto_login_user",
-                                "test.user@example.com"),
-                ft.Container(height=10),
-                app._auto_field(strings.t("auto_lbl_test_pass"), "auto_login_pass",
-                                "", password=True),
-                ft.Container(height=10),
-                app._auto_field(strings.t("auto_lbl_otp_secret"), "auto_otp_secret",
-                                "JBSWY3DPEHPK3PXP", password=True),
-                ft.Container(height=4),
-                ft.Text(strings.t("auto_otp_note"), size=11, color=T.INK_3,
-                        weight=ft.FontWeight.W_500),
-                ft.Container(height=10),
-                ft.Text(strings.t("auto_creds_optional"), size=11, color=T.INK_3,
-                        weight=ft.FontWeight.W_500),
                 ft.Container(height=10),
                 ft.Row([
                     confirm_box,
@@ -669,6 +678,26 @@ def screen(app):
                             color=T.INK_2, expand=True),
                 ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START),
                 ft.Container(confirm_error, padding=ft.Padding.only(top=3, left=2)),
+                ft.Container(height=8),
+                app._auto_field(strings.t("auto_lbl_test_user"), "auto_login_user",
+                                "test.user@example.com"),
+                ft.Container(height=10),
+                app._auto_field(strings.t("auto_lbl_test_pass"), "auto_login_pass",
+                                "", password=True),
+                ft.Container(height=10),
+                auto_wizard.fold(app, "otp", "wz_2fa", ft.Icons.SHIELD_OUTLINED,
+                                 (app.auto_otp_secret or "") if isinstance(
+                                     getattr(app, "auto_otp_secret", ""), str) else "",
+                                 ft.Column([
+                    app._auto_field(strings.t("auto_lbl_otp_secret"), "auto_otp_secret",
+                                    "JBSWY3DPEHPK3PXP", password=True),
+                    ft.Container(height=4),
+                    ft.Text(strings.t("auto_otp_note"), size=11, color=T.INK_3,
+                            weight=ft.FontWeight.W_500),
+                ], spacing=0)),
+                ft.Container(height=10),
+                ft.Text(strings.t("auto_creds_optional"), size=11, color=T.INK_3,
+                        weight=ft.FontWeight.W_500),
                 ft.Container(height=4),
                 ft.Text(strings.t("auto_inspection_note"), size=11, color=T.INK_3,
                         weight=ft.FontWeight.W_500),
@@ -689,13 +718,13 @@ def screen(app):
             ], spacing=0, visible=inspection_enabled)
         inspection_controls.append(inspection_details)
         inspection_card = card(ft.Column([
-            sec_head("D", strings.t("auto_sec_inspection")),
+            sec_head("B", strings.t("auto_sec_inspection")),
             ft.Container(height=10),
             *inspection_controls,
         ], spacing=0))
 
         git_card = card(ft.Column([
-            sec_head("E", strings.t("auto_sec_git_required" if remote else "auto_sec_git_optional")),
+            sec_head("C", strings.t("auto_sec_git_required" if remote else "auto_sec_git_optional")),
             ft.Container(height=10),
             app._auto_field(strings.t("auto_lbl_repo_url"), "auto_git_url",
                              "https://github.com/you/automation-tests.git"),
@@ -725,7 +754,7 @@ def screen(app):
         ], spacing=0))
 
         local_card = card(ft.Column([
-            sec_head("F", strings.t("auto_sec_folder")),
+            sec_head("B", strings.t("auto_sec_folder")),
             ft.Container(height=10),
             app._auto_field(strings.t("auto_lbl_save_folder"), "auto_local_path",
                              r"e.g. C:\Users\you\IdeaProjects\automation-tests"),
@@ -749,7 +778,7 @@ def screen(app):
         email_picker = regression.email_recipient_picker(
             app, "_auto_email_to", is_open_key="_auto_email_open", sync_key="auto_emails")
         email_card = card(ft.Column([
-            sec_head("G", strings.t("auto_sec_email")),
+            sec_head("D", strings.t("auto_sec_email")),
             ft.Container(height=10),
             email_picker,
             ft.Container(height=6),
@@ -763,24 +792,28 @@ def screen(app):
         app._auto_buttons_ready = ready
         app._auto_buttons_ctr = ft.Container(_build_action_buttons(app, ready))
 
-        left = ft.Column([
-            source_card,
-            framework_card,
-            site_card,
-            inspection_card,
-            git_card,
+        tips = ft.Container(
+            ft.Row([ft.Icon(ft.Icons.HELP_OUTLINE, size=15, color=T.VIOLET_INK),
+                    ft.Text(strings.t("auto_tips_link"), size=12,
+                            weight=ft.FontWeight.BOLD, color=T.VIOLET_INK)],
+                   spacing=6, tight=True),
+            on_click=lambda e: app._show_help("auto_scripts"),
+            padding=ft.Padding.symmetric(horizontal=4, vertical=2), border_radius=6)
+        # Git and email are optional on the desktop: folded until wanted. A
+        # phone's run pushes to Git, so there it stays open.
+        git_section = git_card if remote else auto_wizard.fold(
+            app, "git", "wz_git", ft.Icons.CLOUD_UPLOAD_OUTLINED,
+            app.auto_git_url if isinstance(app.auto_git_url, str) else "", git_card)
+        email_to = getattr(app, "_auto_email_to", "")
+        email_section = auto_wizard.fold(
+            app, "email", "wz_email", ft.Icons.MAIL_OUTLINE,
+            email_to if isinstance(email_to, str) else "", email_card)
+        panels = {
+            1: [source_card],
+            2: [site_card, inspection_card],
             # Phone: no local folder — the runner clones and pushes the Git repo.
-            *([] if remote else [local_card]),
-            email_card,
-            ft.Container(
-                ft.Row([ft.Icon(ft.Icons.HELP_OUTLINE, size=15, color=T.VIOLET_INK),
-                        ft.Text(strings.t("auto_tips_link"), size=12,
-                                weight=ft.FontWeight.BOLD, color=T.VIOLET_INK)],
-                       spacing=6, tight=True),
-                on_click=lambda e: app._show_help("auto_scripts"),
-                padding=ft.Padding.symmetric(horizontal=4, vertical=2), border_radius=6),
-            app._auto_buttons_ctr,
-        ], spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
+            3: [framework_card, *([] if remote else [local_card]), git_section, email_section],
+        }
 
         # ── right: live counters + clean log ──
         # Locked against main.py's _auto_logmsg/upd(), which reads
@@ -997,13 +1030,12 @@ def screen(app):
         ], spacing=0, expand=True), expand=True)
 
         if platform_caps.is_mobile():
-            # Phone: no room for a 384px side rail (it pushed the form off the
-            # screen and cut the Activity card) - the form and then the
-            # Activity card share one scrolling column, like Performance.
-            left.controls.append(ft.Container(right, height=520))
-            body = left
+            # Phone: no room for a side rail - the Activity card opens in the
+            # current step's place, so the step isn't left.
+            body = auto_wizard.build(app, panels, app._auto_buttons_ctr, tips, log=right)
         else:
-            body = ft.Row([ft.Container(left, expand=True),
+            form = auto_wizard.build(app, panels, app._auto_buttons_ctr, tips)
+            body = ft.Row([ft.Container(form, expand=True),
                            ft.Container(right, width=384)], spacing=22,
                           vertical_alignment=ft.CrossAxisAlignment.STRETCH, expand=True)
         if file_source and remote:
