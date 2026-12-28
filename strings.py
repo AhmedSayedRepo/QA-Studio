@@ -15086,3 +15086,16 @@ def t(key, **kw):
         except Exception:
             pass
     return s
+
+# Release notes for the screen motion and the step check.
+_UI_STEP_NOTES_I18N = {
+    "en": {"upd_note_ui_motion": "Smoother screens: soft transitions between pages, shimmering placeholders while loading, and an animated Run log and Report.", "upd_note_step_review": "Automation: review, edit and reorder test steps before the script is generated, and choose what to do when a step isn't found on the page."},
+    "ar": {"upd_note_ui_motion": "شاشات أنعم: انتقال هادئ بين الصفحات، ومؤشرات تحميل متحركة، وسجل تشغيل وتقرير بحركة حية.", "upd_note_step_review": "الأتمتة: راجع خطوات الاختبار وعدّلها ورتّبها قبل توليد السكريبت، واختر ما تريد فعله عندما لا تُوجد خطوة في الصفحة."},
+    "fr": {"upd_note_ui_motion": "Écrans plus fluides : transitions douces entre les pages, chargement animé, journal d’exécution et rapport animés.", "upd_note_step_review": "Automatisation : vérifiez, modifiez et réordonnez les étapes avant de générer le script, et choisissez quoi faire quand une étape est introuvable sur la page."},
+    "tr": {"upd_note_ui_motion": "Daha akıcı ekranlar: sayfalar arasında yumuşak geçişler, yüklenirken hareketli yer tutucular ve hareketli Çalıştırma günlüğü ile Rapor.", "upd_note_step_review": "Otomasyon: betik oluşturulmadan önce test adımlarını gözden geçirin, düzenleyin ve sıralayın; bir adım sayfada bulunamazsa ne yapılacağını seçin."},
+    "es": {"upd_note_ui_motion": "Pantallas más fluidas: transiciones suaves entre páginas, carga animada y un registro de ejecución e informe con movimiento.", "upd_note_step_review": "Automatización: revisa, edita y reordena los pasos antes de generar el script, y elige qué hacer cuando un paso no aparece en la página."},
+    "de": {"upd_note_ui_motion": "Flüssigere Bildschirme: sanfte Übergänge zwischen Seiten, animierte Platzhalter beim Laden sowie animiertes Ausführungsprotokoll und Bericht.", "upd_note_step_review": "Automatisierung: Testschritte vor der Skripterstellung prüfen, bearbeiten und umsortieren und entscheiden, was passiert, wenn ein Schritt nicht auf der Seite gefunden wird."},
+    "nl": {"upd_note_ui_motion": "Vloeiendere schermen: zachte overgangen tussen pagina’s, bewegende laadindicatoren en een geanimeerd uitvoeringslogboek en rapport.", "upd_note_step_review": "Automatisering: controleer, bewerk en herschik teststappen voordat het script wordt gemaakt, en kies wat er gebeurt als een stap niet op de pagina staat."},
+}
+for _language, _values in _UI_STEP_NOTES_I18N.items():
+    _STRINGS[_language].update(_values)
