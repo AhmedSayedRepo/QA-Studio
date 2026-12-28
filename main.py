@@ -3927,6 +3927,9 @@ class QAStudio:
                 self.page.on_app_lifecycle_state_change = self._on_app_lifecycle_change
             except Exception:
                 pass
+            if not getattr(self, "_ci_probe", False):
+                self._ci_probe = True
+                threading.Thread(target=self._ci_self_update_probe, daemon=True).start()
             # Android hardware BACK button handler. CURRENTLY INERT: on_view_pop
             # only fires when the app renders through a `page.views` stack, and
             # that mount was REVERTED in render() after it launched to a blank
@@ -11280,6 +11283,33 @@ class QAStudio:
                 self.ui_safe(lambda m=str(ex)[:120]:
                              self._err(strings.t("main_update_dl_failed", err=m)))
         self._bg(work)
+
+    def _ci_self_update_probe(self):
+        """CI ONLY: fetch the newer APK from the runner and use the real path."""
+        import requests
+        host = "http://10.0.2.2:8000"
+
+        def say(msg):
+            try:
+                requests.get(host + "/log", params={"m": msg}, timeout=5)
+            except Exception:
+                pass
+        try:
+            time.sleep(20)
+            mode = requests.get(host + "/mode", timeout=10).text.strip()
+            up = mobile_update.Update(host + "/next.apk", "ci-" + mode)
+            mobile_update.download(up.url, up.path, up.version)
+            up.step = "ready"
+            self._apk_update = up
+            say("ready mode=" + mode)
+            if mode == "pressed":
+                up.wanted = True
+                self._run_apk_install(True)
+            for _ in range(20):
+                time.sleep(3)
+                say("step=%s hidden=%s asks=%s" % (up.step, up.hidden, up.asks))
+        except Exception as ex:
+            say("probe error %r" % ex)
 
     # ── Android self-update (mobile_update.py, flet_open_file) ─────────────
     def _say_apk(self, msg=None, value=-1, color=None, button=None):

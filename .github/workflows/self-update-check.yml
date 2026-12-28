@@ -1,0 +1,304 @@
+name: Self-update check (temporary)
+'on':
+  push:
+    branches:
+    - ci-test/self-update
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - uses: subosito/flutter-action@fd55f4c5af5b953cc57a2be44cb082c8f6635e8e
+      with:
+        flutter-version: 3.41.7
+        channel: stable
+    - name: Install flet CLI
+      run: pip install --quiet "flet[all]==0.85.3"
+    - name: Build & install flet_local_auth extension
+      run: |
+        # Decoupled biometric-gate extension (Python + a bundled Flutter
+        # local_auth plugin) — see mobile_ext/flet_local_auth/. Build a wheel
+        # (its pyproject force-includes the flutter/ dir at the wheel root, the
+        # same layout flet-secure-storage ships) and install it into THIS CI
+        # env so `flet build` detects and compiles its Flutter side. The wheel
+        # is also copied into the app bundle + added to requirements below so
+        # the Python module ships on-device. If a future build ever fails
+        # resolving the Flutter plugin, this whole extension is optional: the
+        # app falls back to the sentinel-storage gate at runtime, so dropping
+        # this step + the two staging lines below reverts cleanly.
+        pip install --quiet build hatchling
+        python -m build --wheel mobile_ext/flet_local_auth -o /tmp/ext-wheels
+        pip install --quiet /tmp/ext-wheels/flet_local_auth-*.whl
+        # flet_open_file: opens the downloaded .apk with the OS default
+        # handler so Android routes it STRAIGHT to the package installer,
+        # instead of ft.Share's app-chooser sheet. Needs
+        # REQUEST_INSTALL_PACKAGES (added in the pyproject block below) in the
+        # SAME build, or the intent fails at runtime the way the biometric
+        # prompt did without its manifest entry.
+        python -m build --wheel mobile_ext/flet_open_file -o /tmp/ext-wheels
+        pip install --quiet /tmp/ext-wheels/flet_open_file-*.whl
+        ls -la /tmp/ext-wheels
+    - name: Stage mobile app (clean dir, minimal requirements)
+      run: |
+        mkdir -p /tmp/mobile
+        # Stage the app's .py, but EXCLUDE the *_backup*.py image-asset files
+        # (login_bg_assets_old_backup / _square_backup / _square_backup2 /
+        # _landscape_backup). They're kept in the repo as design history but
+        # are never imported — a bare `cp *.py` swept ~3.3 MB / 30k lines of
+        # dead base64 into every APK. Exclude them so the bundle isn't bloated.
+        for f in *.py; do
+          case "$f" in
+            *_backup*.py) echo "skip (unused backup): $f" ;;
+            *) cp "$f" /tmp/mobile/ ;;
+          esac
+        done
+        cp app.ico /tmp/mobile/ 2>/dev/null || true
+        # In-app logo (login screen, nav rail, dialogs — ui.py's logo_img()):
+        # _logo_path()/_logo_b64() look for app.png/qa-logo.png next to
+        # ui.py itself at RUNTIME (os.path.dirname(os.path.abspath(__file__))),
+        # not via any bundled-asset mechanism — a plain filesystem read that
+        # works on desktop because those PNGs sit next to ui.py in the repo,
+        # but this staged directory only ever copied *.py, so neither file
+        # ever existed here. logo_img() silently falls through to its
+        # fallback_icon (a generic flask/science glyph) when both lookups
+        # come up empty — which is why the login screen (and everywhere else
+        # logo_img() is used) showed that icon instead of the real logo on
+        # every mobile build to date. Stage both candidate names so it
+        # finds one regardless of which ui.py currently prefers.
+        cp app.png /tmp/mobile/ 2>/dev/null || true
+        cp qa-logo.png /tmp/mobile/ 2>/dev/null || true
+        # Provider logos (Anthropic/OpenAI/NVIDIA/Gemini/… brand icons):
+        # main.py's _provider_logo() reads providers/<id>.png next to the
+        # app at RUNTIME (os.path.dirname(__file__)/providers/…), same plain
+        # filesystem read as the app logo above. Staging only ever copied
+        # *.py, so this folder never existed on device and every provider
+        # fell through to the coloured first-letter glyph placeholder
+        # (reported live: "I need the logos for connected providers like the
+        # desktop app"). Stage the whole folder so the real logos show.
+        cp -r providers /tmp/mobile/ 2>/dev/null || true
+        # tracker/ — the multi-backend adapter package (Azure / Jira+Zephyr /
+        # …). It's a SUBDIRECTORY, and the `for f in *.py` loop above only
+        # stages top-level .py files, so without this the package never ships
+        # in the APK. `backend_setup` imports it lazily (only on the non-Azure
+        # path), so an Azure phone wouldn't notice — but the moment a mobile
+        # user picks Jira+Zephyr, `import tracker` raises ImportError and Setup
+        # crashes. Any future package dir (e.g. more backends) must be added
+        # here the same way; a bare `cp *.py` will silently skip it.
+        cp -r tracker /tmp/mobile/ 2>/dev/null || true
+        # perf/ backs the Performance screen. performance.py imports it at
+        # startup, so omitting this package prevents the Android app from
+        # launching with "ModuleNotFoundError: No module named 'perf'".
+        cp -r perf /tmp/mobile/ 2>/dev/null || true
+        # Optional structured diagnostics shared by browser/performance runs.
+        cp -r failure_analysis /tmp/mobile/
+        # VERSION must ship in the bundle: the mobile update NOTICE compares
+        # engine.local_version() (reads this file) against the repo's copy —
+        # without it local_version() returns 0.0.0 and every launch nags.
+        cp VERSION /tmp/mobile/ 2>/dev/null || true
+        # flet-secure-storage: Flet's own first-party wrapper around
+        # Flutter's flutter_secure_storage plugin (Android Keystore / iOS
+        # Keychain backed). Unlike `cryptography` (deliberately excluded
+        # above - a Rust/OpenSSL-backed wheel, real cross-compile risk),
+        # this ships as a pure-Python (py3-none-any) wheel; the native code
+        # lives in the bundled Flutter/Dart plugin, which `flet build apk`
+        # compiles the normal Flutter-plugin way, not via pip.
+        #
+        # azure-core/azure-devops/msrest: MOBILE_PLAN.md's header claimed
+        # "engine.py is pure-HTTP since the SDK removal" — false. engine.py
+        # still does `from azure.devops...` lazily inside create_test_case()
+        # and update_test_case_with_steps() (run_titles'/run_steps' actual
+        # Azure DevOps write calls), so without these packages every
+        # on-device Run crashes past Setup with "ModuleNotFoundError: No
+        # module named 'azure'" the moment it tries to create/update a test
+        # case — this build's minimal requirements never carried them.
+        # Found via the SAME bug in remote-run.yml's worker (every queued
+        # remote run failed identically, confirmed live against the
+        # remote_runs table) — pinned to the same versions as the desktop
+        # build's requirements.txt for consistency.
+        #
+        # EXPORT LIBRARIES (openpyxl/python-docx/reportlab + their deps):
+        # the Regression/Sprint/Task-Manager/AI-Usage export buttons import
+        # these lazily (openpyxl for .xlsx, python-docx for .docx, reportlab
+        # for .pdf). They were deliberately left OUT of the minimal mobile
+        # bundle originally — so every Word/Excel/PDF export on mobile threw
+        # "ModuleNotFoundError / Missing dependency" and did nothing (reported
+        # live: "the exporters not working in the application"). Bundling them
+        # now for full desktop parity, pinned to the desktop requirements.txt
+        # versions. NOTE: unlike the pure-Python deps above, lxml (python-docx)
+        # and reportlab/pillow carry native/C components — if a future
+        # `flet build apk` fails resolving a non-pure wheel for android-arm64,
+        # this block is the first place to look (drop the offending lib and
+        # its exports degrade to a "desktop only" notice rather than failing
+        # the whole build). et_xmlfile is openpyxl's runtime dep; lxml is
+        # python-docx's; pillow is reportlab's image dep.
+        printf "flet==0.85.3\nrequests\nflet-secure-storage==0.85.3\nazure-core==1.41.0\nazure-devops==7.1.0b4\nmsrest==0.7.1\nopenpyxl==3.1.5\net_xmlfile==2.0.0\npython-docx==1.2.0\nlxml\nreportlab==5.0.0\npillow\n" > /tmp/mobile/requirements.txt
+        # BIOMETRIC PROMPT PREREQUISITES (see BIOMETRICS_FIX_PLAN.md). The
+        # biometric login gate (secure_store_mobile.py, enforce_biometrics=True)
+        # could NEVER pop the OS prompt on any prior build because three Android
+        # requirements were missing. Two are set here declaratively; the third
+        # (host Activity must be FlutterFragmentActivity) is patched after the
+        # build below, since Flet doesn't expose MainActivity.
+        #   * USE_BIOMETRIC / USE_FINGERPRINT: without the manifest permission
+        #     the prompt can't be requested at all (USE_FINGERPRINT is the
+        #     pre-API-28 fallback).
+        #   * min_sdk_version 28: enforce_biometrics=True requires API 28+;
+        #     Flet's default is lower, so the plugin threw / no-op'd.
+        # flet build reads these from pyproject.toml's [tool.flet.*] tables.
+        cat >> /tmp/mobile/pyproject.toml <<'TOML'
+
+        [tool.flet.android.permission]
+        "android.permission.USE_BIOMETRIC" = true
+        "android.permission.USE_FINGERPRINT" = true
+        # Lets the in-app updater open the downloaded .apk directly in the
+        # package installer (flet_open_file). Without it the install intent is
+        # refused at runtime. The system install confirmation and the one-time
+        # "Allow from this source" grant still apply — those are OS security
+        # guarantees no app can bypass.
+        "android.permission.REQUEST_INSTALL_PACKAGES" = true
+
+        [tool.flet.android]
+        min_sdk_version = 28
+        TOML
+        # Ship the flet_local_auth extension's Python module in the app bundle
+        # (its Flutter side is bundled via the CI-env install above). Absolute
+        # local path so serious-python installs the wheel into the on-device
+        # bundle; the extension's flutter/ dir rides along harmlessly.
+        for _w in /tmp/ext-wheels/flet_local_auth-*.whl /tmp/ext-wheels/flet_open_file-*.whl; do
+          WHL=$(ls $_w | head -n1)
+          cp "$WHL" /tmp/mobile/
+          echo "/tmp/mobile/$(basename "$WHL")" >> /tmp/mobile/requirements.txt
+        done
+        # App icon: `flet build` only customizes the launcher icon if it
+        # finds <staged-app>/assets/icon.png (see flet_cli's customize_icons()
+        # — assets_path.exists() gates the whole step). This directory was
+        # never staged, so every APK build has shipped Flutter's own default
+        # template icon instead of the QA Studio logo — the reported
+        # "missing" app icon. Fixed by staging the same canonical brand
+        # asset every other surface already uses (qa-logo.png, falling back
+        # to app.png — see DEV_ROADMAP.md's app-icon entry for why those two
+        # are kept identical) as assets/icon.png, which flutter_launcher_icons
+        # then uses for both the regular launcher icon and, as a fallback,
+        # the Android adaptive-icon foreground.
+        mkdir -p /tmp/mobile/assets
+        cp qa-logo.png /tmp/mobile/assets/icon.png 2>/dev/null \
+          || cp app.png /tmp/mobile/assets/icon.png
+    - name: Build APK
+      working-directory: /tmp/mobile
+      run: |
+        APP_VER=$(cat VERSION | tr -d " \r\n")
+        yes | flet build apk --project "QA Studio" --org com.qastudio --build-version "$APP_VER" --build-number 100 --arch x86_64
+    - name: Patch host Activity to FlutterFragmentActivity + rebuild
+      working-directory: /tmp/mobile
+      run: |
+        set -euo pipefail
+        MA=$(find build -name 'MainActivity.kt' | head -n1 || true)
+        if [ -z "$MA" ]; then
+          echo "::error::MainActivity.kt not found under build/ — Flet's generated"
+          echo "::error::layout changed; re-verify this patch step against the new"
+          echo "::error::Flet version before trusting the biometric prompt."
+          exit 1
+        fi
+        echo "Patching $MA"
+        sed -i -E 's/import io\.flutter\.embedding\.android\.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/' "$MA"
+        sed -i -E 's/(:[[:space:]]*)FlutterActivity([^A-Za-z]|$)/\1FlutterFragmentActivity\2/' "$MA"
+        if ! grep -q 'FlutterFragmentActivity' "$MA"; then
+          echo "::error::FragmentActivity patch did not apply — MainActivity.kt"
+          echo "::error::no longer matches the expected FlutterActivity pattern."
+          exit 1
+        fi
+        # Rebuild the (patched) APK from the APP's Flutter project. Derive its
+        # root from the MainActivity path (everything before /android/) — NOT a
+        # blind pubspec.yaml search: that also matched the bundled extension
+        # packages under build/flutter-packages/ (flet_local_auth), so the
+        # first version cd'd into the extension and died on a missing
+        # lib/main.dart. The app project is the one that owns MainActivity.
+        FLUTTER_DIR="${MA%%/android/*}"
+        if [ ! -f "$FLUTTER_DIR/lib/main.dart" ]; then
+          echo "::error::Derived app Flutter dir '$FLUTTER_DIR' has no lib/main.dart -"
+          echo "::error::Flet's generated layout changed; re-verify this patch step."
+          exit 1
+        fi
+        # serious_python_android's build.gradle HARD-REQUIRES
+        # SERIOUS_PYTHON_SITE_PACKAGES, which `flet build` passes to gradle
+        # itself (flet_cli/commands/build_base.py → build_env) and a bare
+        # `flutter build apk` does not — that's what failed the previous run
+        # with "SERIOUS_PYTHON_SITE_PACKAGES environment variable is not set".
+        # It is the ONLY var flet adds beyond the four FLET_ANDROID_SIGNING_*
+        # already exported above, and flet defines it as build_dir/site-packages
+        # (build_dir = <app>/build, i.e. /tmp/mobile/build here).
+        export SERIOUS_PYTHON_SITE_PACKAGES="$(pwd)/build/site-packages"
+        if [ ! -d "$SERIOUS_PYTHON_SITE_PACKAGES" ]; then
+          echo "::error::Expected flet's packaged site-packages at"
+          echo "::error::$SERIOUS_PYTHON_SITE_PACKAGES but it does not exist —"
+          echo "::error::flet's build layout changed; re-verify this patch step."
+          exit 1
+        fi
+        echo "Rebuilding signed APK in $FLUTTER_DIR"
+        echo "SERIOUS_PYTHON_SITE_PACKAGES=$SERIOUS_PYTHON_SITE_PACKAGES"
+        # Re-stamp the version on the rebuild too. flet's generation writes it
+        # into the generated pubspec, but this step drives `flutter build`
+        # directly, so pass it explicitly rather than relying on that — a
+        # silent fallback to 1.0.0/1 here would undo the stamping above and be
+        # invisible until someone checked the phone's app info.
+        # NOTE: the FLUTTER CLI spells these --build-name / --build-number
+        # (flet-cli spells the first one --build-version).
+        APP_VER=$(cat VERSION 2>/dev/null | tr -d ' \r\n')
+        ( cd "$FLUTTER_DIR" && flutter build apk --release --target-platform android-x64 \
+            ${APP_VER:+--build-name "$APP_VER"} \
+            --build-number 100 )
+        PATCHED_APK=$(find "$FLUTTER_DIR" -path '*outputs*' -name '*release*.apk' | head -n1)
+        if [ -z "$PATCHED_APK" ]; then
+          echo "::error::patched release APK not produced — check the flutter build output above."
+          exit 1
+        fi
+        # Replace flet's original (unpatched, FlutterActivity) APK so the
+        # upload + publish steps below pick up ONLY the patched
+        # FlutterFragmentActivity build (they glob build/apk/*.apk / take the
+        # first match — leaving the old one there could publish the wrong APK).
+        mkdir -p build/apk
+        rm -f build/apk/*.apk
+        cp "$PATCHED_APK" build/apk/
+        echo "Patched, re-signed APK staged at build/apk/: $(basename "$PATCHED_APK")"
+    - name: Second APK, one build number higher
+      working-directory: /tmp/mobile
+      run: |
+        set -euo pipefail
+        MA=$(find build -name 'MainActivity.kt' | head -n1)
+        FLUTTER_DIR="${MA%%/android/*}"
+        export SERIOUS_PYTHON_SITE_PACKAGES="$(pwd)/build/site-packages"
+        mkdir -p "$GITHUB_WORKSPACE/out"
+        cp build/apk/*.apk "$GITHUB_WORKSPACE/out/first.apk"
+        ( cd "$FLUTTER_DIR" && flutter build apk --release --target-platform android-x64 --build-number 101 )
+        cp "$(find "$FLUTTER_DIR" -path '*outputs*' -name '*release*.apk' | head -n1)" "$GITHUB_WORKSPACE/out/next.apk"
+        BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+        for f in first next; do
+          "$BT/aapt2" dump badging "$GITHUB_WORKSPACE/out/$f.apk" | grep -E "^package|targetSdk|sdkVersion|INSTALL|WITHOUT_USER|NOTIFICATIONS"
+          "$BT/apksigner" verify --print-certs "$GITHUB_WORKSPACE/out/$f.apk" | grep -i "SHA-256" | head -n1
+        done
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Self-update on an emulator
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        disable-animations: true
+        script: bash ci-emulator/test.sh
+    - name: Keep the evidence
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: self-update-evidence
+        path: |
+          evidence/
+        retention-days: 3
