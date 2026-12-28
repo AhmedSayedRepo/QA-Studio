@@ -8864,10 +8864,20 @@ class QAStudio:
                 # slow call's last ticking line doesn't outlive the call itself.
                 rw = payload.get("replace_wip")
                 if rw is not None:
+                    # A test case's header and notes stay: they're its log.
                     self._log_lines = [l for l in self._log_lines
-                                       if l.get("wip_id") != rw and l.get("hb_id") != rw]
+                                       if l.get("head") or l.get("case_child")
+                                       or (l.get("wip_id") != rw and l.get("hb_id") != rw)]
                     # force a full re-render of the log since we removed a line
                     self._rendered_count = -1
+                # A test case's lines go under its own header, open while it
+                # runs and folded once it's done (log_view.add_case_line).
+                filed = log_view.add_case_line(self._log_lines, payload)
+                if filed:
+                    if filed == "rebuild":
+                        self._rendered_count = -1
+                    self._refresh_run()
+                    return
                 hb = payload.get("hb_id")
                 if hb is not None:
                     # Heartbeat ping for a call still in flight: update the ONE
@@ -8876,7 +8886,7 @@ class QAStudio:
                     # used to leave a wall of near-identical "Still generating…"
                     # lines behind a single slow call.
                     for l in self._log_lines:
-                        if l.get("hb_id") == hb:
+                        if l.get("hb_id") == hb and not l.get("case_child"):
                             shown = l.get("_shown")
                             l.clear(); l.update(payload)
                             if shown:
@@ -8897,6 +8907,8 @@ class QAStudio:
                 # linger if the after-run block is skipped.
                 self._run_finished = True
                 self._run_end_ts = _t.time()
+                if log_view.finish_cases(self._log_lines):
+                    self._rendered_count = -1
                 try:
                     self._set_run_active(False)
                 except Exception:
@@ -8959,6 +8971,9 @@ class QAStudio:
                     self._log_lines.append({"tone":"err","ico":"✕","msg":f"Run failed: {emsg[:120]}"})
                     self.last_report = {"summary": f"Run failed: {emsg[:80]}", "errors": 1}
                 self._refresh_run()
+            if log_view.finish_cases(self._log_lines):     # the last case folds too
+                self._rendered_count = -1
+                self._refresh_run()
             # Optional (Jira + Zephyr): this run's test cases → a Zephyr test cycle.
             try:
                 self._add_run_to_zephyr_cycle()
@@ -9006,7 +9021,7 @@ class QAStudio:
                 email_log = []
                 for ln in getattr(self, "_log_lines", []):
                     msg = ln.get("msg", "")
-                    if not msg:
+                    if not msg or ln.get("trace"):
                         continue
                     email_log.append({
                         "msg": msg,
@@ -9410,14 +9425,23 @@ class QAStudio:
             row_children.append(ft.Text(str(ln["detail"]), size=11, color=T.INK_3,
                                         weight=ft.FontWeight.W_500, font_family=T.F_MONO))
         indent = ln.get("indent")
+        chev = None
+        if ln.get("head"):          # a test case: the chevron folds its notes
+            chev = ft.Icon(ft.Icons.CHEVRON_RIGHT, size=14, color=T.INK_3, visible=False)
+            row_children.insert(0, chev)
         row = ft.Row(row_children, spacing=7,
                      alignment=ft.MainAxisAlignment.START,
                      vertical_alignment=ft.CrossAxisAlignment.START)
-        return ft.Container(row, padding=ft.Padding.only(
+        box = ft.Container(row, padding=ft.Padding.only(
             left=22 if indent else 0, top=2, bottom=2))
+        if chev is not None:
+            box._qa_case_chev = chev
+        return box
 
-    def _render_log_lines(self):
-        return [self._render_one_log(ln) for ln in getattr(self, "_log_lines", [])]
+    def _render_log_lines(self, notes=True):
+        """notes=False leaves out the test cases' progress notes (Report)."""
+        return [self._render_one_log(ln) for ln in getattr(self, "_log_lines", [])
+                if notes or not ln.get("trace")]
 
     def _refresh_run(self):
         def _apply():
@@ -10531,6 +10555,37 @@ class QAStudio:
                 except Exception:
                     pass
             hdr.on_click = (lambda e, g=gid: self._toggle_run_group(g))
+        self._apply_case_headers(col, lines, model, toggles)
+
+    def _apply_case_headers(self, col, lines, model, toggles):
+        """Each test case's chevron and click (only one with notes has them)."""
+        for i, line in enumerate(lines):
+            chev = getattr(col.controls[i], "_qa_case_chev", None)
+            if chev is None:
+                continue
+            has = i in model["has_notes"]
+            chev.visible = has
+            glyph = (ft.Icons.EXPAND_MORE if log_view.case_is_open(line, toggles)
+                     else ft.Icons.CHEVRON_RIGHT)
+            for attr in ("icon", "name"):      # Flet renamed Icon.name -> Icon.icon
+                try:
+                    setattr(chev, attr, glyph)
+                except Exception:
+                    pass
+            col.controls[i].on_click = ((lambda e, j=i: self._toggle_run_case(j)) if has else None)
+
+    def _toggle_run_case(self, index):
+        lines = getattr(self, "_log_lines", [])
+        if index >= len(lines):
+            return
+        toggles = self._run_log_toggles = getattr(self, "_run_log_toggles", None) or {}
+        toggles[log_view.case_key(lines[index])] = not log_view.case_is_open(lines[index], toggles)
+        col = getattr(self, "_log_col", None)
+        try:
+            self._apply_run_log_view(col)
+            col.update()
+        except Exception:
+            pass
 
     def _toggle_run_group(self, gid):
         lines = getattr(self, "_log_lines", [])

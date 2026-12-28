@@ -121,7 +121,7 @@ def screen(app):
             motion.count_up(app, numbers, story_rings)
 
         # Collapsible run activity log below the breakdown
-        log_lines = app._render_log_lines() if getattr(app, "_log_lines", None) else [
+        log_lines = app._render_log_lines(notes=False) if getattr(app, "_log_lines", None) else [
             ft.Text(strings.t("report_no_activity"), size=12, color=T.INK_3, weight=ft.FontWeight.W_500)]
 
         def _log_tool_btn(icon, tip, cb, danger=False):

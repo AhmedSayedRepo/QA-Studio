@@ -6222,12 +6222,12 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                     return res
             else:
                 return res
-            cb("log", {"msg": friendly, "tone": "err", "id": res.get("tc_id")})
+            cb("log", {"msg": friendly, "tone": "err", "id": res.get("tc_id"), "sub": True})
             cb("log", {"msg": _paused_on_error_msg(), "tone": "warn", "ico": "⏸"})
             if on_ai_error(friendly) == "retry":
                 cb("log", {"msg": (res.get("tc_title") or "") +
                                   f" — retrying with {T_disp(AI_PROVIDER)}…",
-                           "tone": "dim", "id": res.get("tc_id"), "ar": True})
+                           "tone": "dim", "id": res.get("tc_id"), "ar": True, "sub": True})
                 continue
             return res
 
