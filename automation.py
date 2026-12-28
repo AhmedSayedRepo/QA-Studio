@@ -284,26 +284,34 @@ def screen(app):
                                         if backend_setup.automation_uses_file_source(app)
                                         else bool(app._auto_plans_selected and app._auto_selected))
             _refresh_auto_state(app)
+            # Picking a story updates in place (no render), so the "what's
+            # missing" note has to follow the buttons here.
+            hint = getattr(app, "_auto_hint_ctr", None)
+            if hint is not None:
+                hint.visible = not app._auto_buttons_ready
+                try:
+                    hint.update()
+                except Exception:
+                    pass
         app._auto_refresh_gen_btn = _auto_refresh_gen_btn
 
         # "What's missing" note. It lives INSIDE the Test-case source card,
         # right under the controls it refers to — it used to float between
         # cards A and B with a light-theme-only border that glared in dark mode.
-        setup_hint = None
-        if not ready:
-            # Same centred "locked" pill as Setup's Task card ("Connect to load
-            # projects, plans & stories"): lock icon + bold text in a rounded
-            # chip — no amber box.
-            setup_hint = ft.Container(
-                ft.Container(
-                    ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=14, color=T.INK_2),
-                            ft.Text(strings.t("auto_file_setup_hint") if file_source else strings.t("auto_setup_hint"),
-                                    size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)],
-                           spacing=6, tight=True, wrap=True,
-                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    padding=ft.Padding.symmetric(vertical=12, horizontal=14),
-                    bgcolor=T.CARD, border_radius=20, border=ft.Border.all(1, T.BORDER)),
-                alignment=ft.Alignment.CENTER)
+        # Same centred "locked" pill as Setup's Task card ("Connect to load
+        # projects, plans & stories"): lock icon + bold text in a rounded
+        # chip — no amber box.
+        app._auto_hint_ctr = ft.Container(
+            ft.Container(
+                ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=14, color=T.INK_2),
+                        ft.Text(strings.t("auto_file_setup_hint") if file_source else strings.t("auto_setup_hint"),
+                                size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)],
+                       spacing=6, tight=True, wrap=True,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                padding=ft.Padding.symmetric(vertical=12, horizontal=14),
+                bgcolor=T.CARD, border_radius=20, border=ft.Border.all(1, T.BORDER)),
+            alignment=ft.Alignment.CENTER, visible=not ready,
+            padding=ft.Padding.only(top=12))
 
         def _picked_browsers():
             got = [b for b in ("chrome", "edge", "firefox") if b in (app.creds.get("auto_browsers") or [])]
@@ -482,7 +490,7 @@ def screen(app):
             ft.Container(height=12),
             source_details,
             *only_tagged,
-            *([ft.Container(height=12), setup_hint] if setup_hint else []),
+            app._auto_hint_ctr,
         ], spacing=0))
 
         framework_card = card(ft.Column([
