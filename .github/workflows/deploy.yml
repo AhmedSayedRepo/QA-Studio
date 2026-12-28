@@ -131,7 +131,12 @@ jobs:
             gh release create "v$VER" $files --repo "$DIST" --title "QA Studio v$VER" \
               --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
-          live=$(curl -fsSL "https://github.com/$DIST/releases/latest/download/VERSION" | tr -d ' \r\n')
+          # GitHub takes a few seconds to move "latest" to a new release.
+          for _ in $(seq 1 12); do
+            live=$(curl -fsSL "https://github.com/$DIST/releases/latest/download/VERSION" | tr -d ' \r\n') || live=""
+            [ "$live" = "$VER" ] && break
+            sleep 10
+          done
           if [ "$live" != "$VER" ]; then
             echo "::error::Published v$VER but the latest public release says $live."
             exit 1
