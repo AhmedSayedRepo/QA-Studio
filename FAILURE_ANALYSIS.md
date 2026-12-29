@@ -177,3 +177,15 @@ through `run_results.py`; `engine.run_project_tests` returns the analyses as
 - Rules match wording that frameworks or our templates write, on the first line
   or in a fixed framework block, so text quoted from the page can't pick the
   verdict. When a template's error text changes, update its rule and test.
+
+### The failure corpus
+
+`tests/failure_corpus/` holds 50 real Playwright failures, each caused on purpose
+in a small demo shop: 20 app bugs, 18 test problems, 12 environment problems.
+`labels.json` has the true cause and `STORY.md` says what a healthy shop does.
+Rebuild with `python tests/failure_corpus/build.py`. Rules alone: 32 right (12
+settled), 11 "needs a look", 7 wrong but none of those settled. It covers
+Playwright only, and staged failures are simpler than real ones.
+
+Several opposite causes (Pay is gone / Pay was renamed) end in exactly the same
+error, so the error text alone can't separate them.

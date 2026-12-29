@@ -28,7 +28,8 @@ class LocatorAnalyzer(RuleAnalyzer):
         Rule("The locator is not valid.", _FIX, V.TEST_PROBLEM, .95,
              types=frozenset({"InvalidSelectorException"})),
         Rule("The locator is not valid.", _FIX, V.TEST_PROBLEM, .95,
-             first_line=re.compile(r"^(?:Error: )?[\w.]+: (?:Error: )?Unexpected token .* while parsing ")),
+             first_line=re.compile(r"^(?:Error: )?[\w.]+: (?:Error: )?(?:Unexpected token .* while parsing |"
+                                   r"SyntaxError: Failed to execute '(?:evaluate|querySelector(?:All)?)' on )")),
         Rule("The page redrew the element while the test was using it.",
              "Find the element again after the page updates, or wait for the update to end.", V.TEST_PROBLEM, .8,
              types=frozenset({"StaleElementReferenceException"})),

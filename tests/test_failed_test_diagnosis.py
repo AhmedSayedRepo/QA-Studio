@@ -153,9 +153,44 @@ class Rules(Quiet):
             t = failed('Error: expect(locator).toHaveText(expected) failed\n\nExpected: "Hi"\nReceived: "%s"' % text)
             self.check(PW, t, C.ASSERTION, V.APP_BUG, False)
 
+    def test_gaps_found_by_the_corpus(self):
+        self.check(PW, failed("Error: locator.click: SyntaxError: Failed to execute 'evaluate' on 'Document': "
+                              "The string '//li[' is not a valid XPath expression."), C.LOCATOR, V.TEST_PROBLEM, True)
+        self.check(PW, failed("Error: locator.click: Target page, context or browser has been closed"),
+                   C.ENVIRONMENT, V.ENVIRONMENT, False)
+        self.check(PW, failed('TimeoutError: page.goto: Timeout 2500ms exceeded.\nCall log:\n  - navigating to "x"'),
+                   C.NETWORK, V.ENVIRONMENT, False)
+
     def test_unrecognised_errors_stay_unknown(self):
         for t in (failed("Error: something else"), failed("")):
             self.check(PW, t, C.UNKNOWN, V.UNKNOWN, False)
+
+
+class Corpus(Quiet):
+    """50 real failures with a known cause (tests/failure_corpus)."""
+
+    def setUp(self):
+        import json
+        super().setUp()
+        here = os.path.join(ROOT, "tests", "failure_corpus")
+        with open(os.path.join(here, "run.json"), encoding="utf-8") as f:
+            found = diagnose_run(json.load(f))
+        with open(os.path.join(here, "labels.json"), encoding="utf-8") as f:
+            labels = json.load(f)
+        self.rows = [(labels[a.context.test_name.split()[0]], conclude(a)) for a in found]
+
+    def test_every_case_is_there(self):
+        self.assertEqual(len(self.rows), 50)
+
+    def test_a_settled_verdict_is_never_wrong(self):
+        self.assertEqual([x["cause"] for x, end in self.rows if end.settled and end.verdict.value != x["verdict"]], [])
+
+    def test_an_app_bug_is_never_called_something_else(self):
+        self.assertEqual([x["cause"] for x, end in self.rows
+                          if x["verdict"] == "app_bug" and end.verdict not in (V.APP_BUG, V.UNKNOWN)], [])
+
+    def test_rules_settle_at_least_what_they_did(self):
+        self.assertGreaterEqual(sum(end.settled for _, end in self.rows), 12)
 
 
 class Diagnosis(Quiet):

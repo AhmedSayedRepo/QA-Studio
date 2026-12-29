@@ -1,0 +1,202 @@
+{
+ "C01": {
+  "verdict": "app_bug",
+  "cause": "The Pay button is gone"
+ },
+ "C02": {
+  "verdict": "app_bug",
+  "cause": "Pay stays disabled with an item in the cart"
+ },
+ "C03": {
+  "verdict": "app_bug",
+  "cause": "Pay does nothing"
+ },
+ "C04": {
+  "verdict": "app_bug",
+  "cause": "Paying never ends"
+ },
+ "C05": {
+  "verdict": "app_bug",
+  "cause": "The payment API answers 500"
+ },
+ "C06": {
+  "verdict": "app_bug",
+  "cause": "Paying goes back to the start instead of confirming"
+ },
+ "C07": {
+  "verdict": "app_bug",
+  "cause": "The loading layer never closes"
+ },
+ "C08": {
+  "verdict": "app_bug",
+  "cause": "The total is 5 too high"
+ },
+ "C09": {
+  "verdict": "app_bug",
+  "cause": "Add does not change the cart"
+ },
+ "C10": {
+  "verdict": "app_bug",
+  "cause": "Add puts two items in the cart"
+ },
+ "C11": {
+  "verdict": "app_bug",
+  "cause": "The coupon is ignored"
+ },
+ "C12": {
+  "verdict": "app_bug",
+  "cause": "Prices are in the wrong currency"
+ },
+ "C13": {
+  "verdict": "app_bug",
+  "cause": "The product list is empty"
+ },
+ "C14": {
+  "verdict": "app_bug",
+  "cause": "Products are in the wrong order"
+ },
+ "C15": {
+  "verdict": "app_bug",
+  "cause": "The title shows broken characters"
+ },
+ "C16": {
+  "verdict": "app_bug",
+  "cause": "The page script crashes, so nothing can be added"
+ },
+ "C17": {
+  "verdict": "app_bug",
+  "cause": "A wrong email shows no message"
+ },
+ "C18": {
+  "verdict": "app_bug",
+  "cause": "The Help link leads to a missing page"
+ },
+ "C19": {
+  "verdict": "app_bug",
+  "cause": "Close does not close the terms"
+ },
+ "C20": {
+  "verdict": "app_bug",
+  "cause": "The shop page itself answers 500"
+ },
+ "C21": {
+  "verdict": "test_problem",
+  "cause": "Pay was renamed Place order"
+ },
+ "C22": {
+  "verdict": "test_problem",
+  "cause": "The id of Pay changed"
+ },
+ "C23": {
+  "verdict": "test_problem",
+  "cause": "Pay moved into the More menu"
+ },
+ "C24": {
+  "verdict": "test_problem",
+  "cause": "Pay moved into a frame"
+ },
+ "C25": {
+  "verdict": "test_problem",
+  "cause": "The test does not accept the new cookie bar"
+ },
+ "C26": {
+  "verdict": "test_problem",
+  "cause": "The test pays with an empty cart"
+ },
+ "C27": {
+  "verdict": "test_problem",
+  "cause": "The locator matches three buttons"
+ },
+ "C28": {
+  "verdict": "test_problem",
+  "cause": "The CSS selector is broken"
+ },
+ "C29": {
+  "verdict": "test_problem",
+  "cause": "The XPath is broken"
+ },
+ "C30": {
+  "verdict": "test_problem",
+  "cause": "The test expects a title the shop never had"
+ },
+ "C31": {
+  "verdict": "test_problem",
+  "cause": "The test expects an old price"
+ },
+ "C32": {
+  "verdict": "test_problem",
+  "cause": "The test adds two items and expects one"
+ },
+ "C33": {
+  "verdict": "test_problem",
+  "cause": "The test reads the cart before it can change"
+ },
+ "C34": {
+  "verdict": "test_problem",
+  "cause": "The test waits 1 second for reports that may take 4"
+ },
+ "C35": {
+  "verdict": "test_problem",
+  "cause": "The test opens a wrong path"
+ },
+ "C36": {
+  "verdict": "test_problem",
+  "cause": "A name in the test is misspelled"
+ },
+ "C37": {
+  "verdict": "test_problem",
+  "cause": "The test uses a value that is null"
+ },
+ "C38": {
+  "verdict": "test_problem",
+  "cause": "A helper file is missing"
+ },
+ "C39": {
+  "verdict": "environment",
+  "cause": "The address does not resolve"
+ },
+ "C40": {
+  "verdict": "environment",
+  "cause": "The server is not running"
+ },
+ "C41": {
+  "verdict": "environment",
+  "cause": "The server drops the connection"
+ },
+ "C42": {
+  "verdict": "environment",
+  "cause": "The server never answers"
+ },
+ "C43": {
+  "verdict": "environment",
+  "cause": "The gateway answers 502"
+ },
+ "C44": {
+  "verdict": "environment",
+  "cause": "The gateway answers 503"
+ },
+ "C45": {
+  "verdict": "environment",
+  "cause": "The site is in maintenance"
+ },
+ "C46": {
+  "verdict": "environment",
+  "cause": "HTTPS is not set up on the test server"
+ },
+ "C47": {
+  "verdict": "environment",
+  "cause": "The computer is offline"
+ },
+ "C48": {
+  "verdict": "environment",
+  "cause": "The browser is closed during the test"
+ },
+ "C49": {
+  "verdict": "environment",
+  "cause": "A password is not set"
+ },
+ "C50": {
+  "verdict": "environment",
+  "cause": "The stock service is down"
+ }
+}

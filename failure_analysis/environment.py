@@ -42,6 +42,9 @@ class NetworkAnalyzer(RuleAnalyzer):
         Rule("The server answered this request with an error (HTTP 5xx).",
              "Look at the server log for this request; it is often a bug in the app.", V.APP_BUG, .6,
              first_line=_CY_REQUEST, anywhere=re.compile(r"^ *> 5\d\d: ", re.M), category=C.BACKEND),
+        Rule("The page did not finish opening in time.",
+             "Open the address yourself: if it is slow or never loads, check the server.", V.ENVIRONMENT, .6,
+             first_line=re.compile(r"^TimeoutError: page\.(?:goto|reload): Timeout \d+ms exceeded")),
         Rule("A request the test sent itself got no answer.",
              "Check that the API address is right and the service is up.", V.ENVIRONMENT, .6,
              first_line=re.compile(r"^TypeError: fetch failed$|^API request failed: ")),
@@ -62,6 +65,10 @@ class BrowserAnalyzer(RuleAnalyzer):
         Rule("The browser closed or stopped answering during the test.",
              "Run the test again; if it repeats, check the memory and the browser version.", V.ENVIRONMENT, .8,
              types=frozenset({"NoSuchSessionException", "UnreachableBrowserException"})),
+        # Not settled: a test that closes its own page ends the same way.
+        Rule("The page or the browser closed during the test.",
+             "Run the test again; if it repeats, check whether the test closes the page itself.", V.ENVIRONMENT, .6,
+             first_line=re.compile(r"^(?:Error: )?[\w.]+: Target page, context or browser has been closed")),
     )
 
 
