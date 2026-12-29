@@ -9511,6 +9511,7 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
                     intent["live_locator"] = {
                         "by": str(locator["by"]).strip(),
                         "value": str(locator["value"]).strip(),
+                        **({"text": str(locator["text"])} if locator.get("text") else {}),
                     }
                     break
                 if source in ("snapshot", "guess"):
@@ -9932,6 +9933,46 @@ def _positional(sel, text):
     or that spells out run-specific text."""
     return bool(re.search(r":nth-(?:of-type|child)\(", sel or "")) or \
         bool(_VOLATILE_TEXT.search(sel or "") and (_VOLATILE_TEXT.search(text or "")))
+
+
+def _usable_fallbacks(live, keep_places=False):
+    """The proven fallbacks a step may use. A place on the page ("the first
+    button") is left out: when the step's own element is gone, that place holds
+    a DIFFERENT element, so the test would act on it and could still pass."""
+    return [f for f in ((live or {}).get("fallbacks") or [])
+            if f.get("by") and f.get("value") and (keep_places or not _positional(f["value"], ""))]
+
+
+_XPATH_TEXT = re.compile(r"""normalize-space\(\)=(["'])(.*?)\1\]$""")
+
+
+def _seen_text(intent, el):
+    """The part of a check's expected text that its element showed when it was
+    inspected ("" = none). The generated check then looks for that text, not only
+    for an element in that spot. Run-specific text (a timestamp) is not used."""
+    def fold(s):
+        return " ".join(_replay_norm(s).split())
+    shown = fold((el or {}).get("text"))
+    words = [str(intent.get("expected") or "")] + sorted(
+        (str(k) for k in intent.get("keywords") or []), key=len, reverse=True)
+    for word in (" ".join(w.split()) for w in words):
+        if len(word) > 1 and "{{" not in word and not _VOLATILE_TEXT.search(word) and fold(word) in shown:
+            return word
+    return ""
+
+
+def _expected_text(intent):
+    """The text a "shows ..." check must find, or "" to check visibility only."""
+    live = intent.get("live_locator") or {}
+    if live.get("text"):
+        return str(live["text"])
+    # A plan saved before the text was kept: a proven "has this exact text"
+    # locator says what the element showed.
+    for loc in [live] + list(live.get("fallbacks") or []):
+        m = _XPATH_TEXT.search(str(loc.get("value") or ""))
+        if m:
+            return _seen_text(intent, {"text": m[2]})
+    return ""
 
 
 def _locator_candidates(el):
@@ -11431,6 +11472,8 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                         captured = (to_locator(el, prove=(src == "live" and not is_negative))
                                     if el else None)
                         it["inspection_source"] = src
+                        if isinstance(captured, dict) and not is_negative and _seen_text(it, el):
+                            captured["text"] = _seen_text(it, el)
                         if is_negative and captured:
                             it["assert_before_action"] = True
                             if isinstance(captured, dict) and not captured.get("verified"):
@@ -18403,6 +18446,13 @@ def _replay_reset_context(driver, ctx):
         ctx["handles"] = set()
 
 
+# Checks of a state, not of a text (each has its own generated assertion).
+_STATE_CHECKS = ("checked", "enabled", "disabled", "invalid", "value", "selected", "selected_value", "value_selected")
+# Everything a user reads as the element's text (also a button's value, an icon's label).
+_SHOWN_TEXT_JS = ("var e=arguments[0]; return [e.innerText, e.type==='password' ? '' : e.value, "
+                  "e.getAttribute('aria-label'), e.title, e.alt, e.placeholder].filter(Boolean).join(' ');")
+
+
 def _replay_norm(s):
     """Same folding as the generated Healer.normText (Arabic-aware)."""
     s = (s or "").lower()
@@ -18515,9 +18565,7 @@ def replay_sequenced(sequenced, base_url, login, make_driver, By, cb=None,
                 if seed_val == "TODO_RESOLVE_AT_RUNTIME":
                     return []
                 out = [(seed_by, seed_val)]
-                for fb in ((intent.get("live_locator") or {}).get("fallbacks") or []):
-                    if fb.get("by") and fb.get("value"):
-                        out.append((fb["by"], fb["value"]))
+                out += [(fb["by"], fb["value"]) for fb in _usable_fallbacks(intent.get("live_locator"))]
                 return out
 
             def run_intent(intent, app_page):
@@ -18615,6 +18663,20 @@ def replay_sequenced(sequenced, base_url, login, make_driver, By, cb=None,
                             time.sleep(0.25)
                         if not (want and want in got):
                             return "wrong-value", idx > 0
+                    text = _expected_text(intent) if check not in _STATE_CHECKS else ""
+                    if text:
+                        want = " ".join(_replay_norm(text).split())
+                        def _text_ok():
+                            for e in (e for loc in locs for e in find_all(*loc)):
+                                try:
+                                    if _displayed(e) and want in " ".join(
+                                            _replay_norm(driver.execute_script(_SHOWN_TEXT_JS, e)).split()):
+                                        return True
+                                except Exception:
+                                    pass        # redrawn meanwhile: read it again
+                            return False
+                        if not poll(_text_ok, min(wait, 10)):
+                            return "wrong-text", idx > 0
                     return "", idx > 0
                 verb = intent.get("verb") or "click"
                 value = str(intent.get("value") or "")
@@ -20414,6 +20476,32 @@ public final class Healer {
         catch (Exception e) { return false; }
     }
 
+    /** Visible AND showing the expected text within 10 s: an element in the
+     *  right spot that shows something else is a failure. */
+    public boolean assertVisible(String key, By seed, String intentJson, String text) {
+        try {
+            WebElement el = find(key, seed, intentJson);
+            String want = squash(text);
+            long end = System.currentTimeMillis() + 10000;
+            do {
+                java.util.List<WebElement> all = new java.util.ArrayList<>();
+                all.add(el);
+                if (seed != null) all.addAll(driver.findElements(seed));
+                for (WebElement e : all) {
+                    try {
+                        if (e.isDisplayed() && squash(String.valueOf(((JavascriptExecutor) driver)
+                                .executeScript(SHOWN_TEXT_JS, e))).contains(want)) return true;
+                    } catch (Exception redrawn) { /* read it again */ }
+                }
+                Thread.sleep(250);
+            } while (System.currentTimeMillis() < end);
+            System.out.println("[heal] " + key + " is there but does not show: " + text);
+        } catch (Exception e) { System.out.println("[heal] assertVisible " + key + " failed: " + e.getMessage()); }
+        return false;
+    }
+    private static final String SHOWN_TEXT_JS = __SHOWN_TEXT_JS__;
+    private static String squash(String s) { return normText(s).replaceAll("\\\\s+", " ").trim(); }
+
     public boolean assertChecked(String key, By seed, String intentJson) {
         try { return find(key, seed, intentJson).isSelected(); }
         catch (Exception e) { return false; }
@@ -20652,6 +20740,7 @@ public final class Healer {
     }
 }
 """.replace("__PKG__", pkg)
+            .replace("__SHOWN_TEXT_JS__", json.dumps(_SHOWN_TEXT_JS))
             .replace("__PICK_OPTION_JS__", json.dumps(_PICK_OPTION_JS))
             .replace("__SHADOW_FIND_JS__", json.dumps(_SHADOW_FIND_JS))
             .replace("__SCROLL_MAX__", str(_SCROLL_MAX))
@@ -21023,8 +21112,7 @@ def _emit_intent(lines, key, intent, seed_sink=None, app_page=False):
             else 'Healer.toBy("%s", "%s")' % (by, _java_str(val)))
     # Proven fallbacks (see _prove_locator) ride along via Selenium's ByAll, so
     # a broken primary resolves without any AI healing call.
-    _fbs = [f for f in ((intent.get("live_locator") or {}).get("fallbacks") or [])
-            if f.get("by") and f.get("value")]
+    _fbs = _usable_fallbacks(intent.get("live_locator"))
     if seed != "null" and _fbs:
         seed = "Healer.anyOf(%s)" % ", ".join(
             [seed] + ['Healer.toBy("%s", "%s")' % ("cssSelector" if f["by"] == "css" else f["by"],
@@ -21118,6 +21206,13 @@ def _emit_intent(lines, key, intent, seed_sink=None, app_page=False):
             lines.append('        org.testng.Assert.assertTrue('
                          'heal.assertTextPresent(new String[]{%s}),' % arr)
             lines.append('            "expected text: %s");' % _java_str(target)[:60])
+            return
+        text = _expected_text(intent) if seed != "null" else ""
+        if text:
+            lines.append('        org.testng.Assert.assertTrue(heal.assertVisible("%s", %s, "%s", "%s"),'
+                         % (_java_str(key), seed, _java_str(ij), _java_str(text)))
+            lines.append('            "expected text: %s");' % _java_str(text[:60]))
+            _seed(key)
             return
         lines.append('        org.testng.Assert.assertTrue(heal.assertVisible("%s", %s, "%s"),'
                      % (_java_str(key), seed, _java_str(ij)))

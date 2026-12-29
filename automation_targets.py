@@ -2041,9 +2041,28 @@ class Healer {
 
   // Late content ('Hello World!' after a loading bar): wait up to 10 s for
   // the element to become visible instead of reading its state once.
-  async assertVisible(key, seed, intent) {
+  // With `text`: visible AND showing it within 10 s. An element in the right
+  // spot that shows something else is a failure.
+  async assertVisible(key, seed, intent, text) {
     try {
       const el = await this.resolve(key, seed, intent);
+      if (text) {
+        const squash = (s) => normText(s).replace(/\\s+/g, ' ').trim();
+        const specs = [this.store[key], seed].concat((seed && seed.fallbacks) || []).filter(Boolean);
+        const end = Date.now() + 10000;
+        do {
+          for (const spec of specs) {
+            const shown = await this.scope.locator(toSelector(spec)).evaluateAll((ns) => ns
+              .filter((n) => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden')
+              .map((n) => [n.innerText, n.type === 'password' ? '' : n.value, n.getAttribute('aria-label'),
+                n.title, n.alt, n.placeholder].filter(Boolean).join(' '))).catch(() => []);
+            if (shown.some((t) => squash(t).includes(squash(text)))) return true;
+          }
+          await this.page.waitForTimeout(250);
+        } while (Date.now() < end);
+        console.log('[heal] ' + key + ' is there but does not show: ' + text);
+        return false;
+      }
       await el.waitFor({ state: 'visible', timeout: 10000 });
       return true;
     } catch (e) { console.log('[heal] assertVisible ' + key + ' failed: ' + e.message); return false; }
@@ -2315,14 +2334,23 @@ def _cy_env(name):
     return "(Cypress.env('%s') || (() => { throw new Error(%s); })())" % (name, json.dumps(_CRED_MISSING % name))
 
 
+# The XPaths engine._locator_candidates writes; Cypress's toSelector reads them.
+_CY_XPATH = re.compile(
+    r"""^//[\w*-]+\[(?:@[\w-]+|normalize-space\(\))=(?:"[^"]*"|'[^']*')\]$|"""
+    r"""^\(//[\w*-]+\[contains\(normalize-space\(\), (?:"[^"]*"|'[^']*')\)\]\)\[(?:1|last\(\))\]$""")
+
+
 def _with_fallbacks(seed, intent, xpath_ok=True):
     """Attach the explorer's PROVEN fallback locators (engine._prove_locator)
     to a step's seed, so the runtime healer tries them before any AI call.
-    Cypress can't evaluate XPath without a plugin, so it gets none."""
+    Cypress has no XPath: it reads only the simple ones QA Studio writes, and
+    for any other it keeps the element's place, its one locator left."""
     if seed is None:
         return None
+    import engine as _E
     fbs = []
-    for fb in ((intent.get("live_locator") or {}).get("fallbacks") or []):
+    blind = not xpath_ok and seed["by"] == "xpath" and not _CY_XPATH.match(seed["value"])
+    for fb in _E._usable_fallbacks(intent.get("live_locator"), keep_places=blind):
         by = fb.get("by")
         if not (by and fb.get("value")) or (by == "xpath" and not xpath_ok):
             continue
@@ -2330,6 +2358,11 @@ def _with_fallbacks(seed, intent, xpath_ok=True):
     if fbs:
         seed = dict(seed, fallbacks=fbs)
     return seed
+
+
+def _shown_text(intent):
+    import engine as _E
+    return _E._expected_text(intent)
 
 
 def _emit_pw_intent(lines, key, intent, seed_fn, seeds, app_page=False):
@@ -2425,6 +2458,14 @@ def _emit_pw_intent(lines, key, intent, seed_fn, seeds, app_page=False):
                  or not kind)):
             lines.append("    expect(await heal.assertText(%s)).toBeTruthy();"
                          % json.dumps(kws, ensure_ascii=False))
+            return
+        text = _shown_text(intent) if seed is not None else ""
+        if text:
+            lines.append("    expect(await heal.assertVisible(%s, %s, %s, %s), %s).toBeTruthy();"
+                         % (json.dumps(key), json.dumps(seed, ensure_ascii=False), json.dumps(ij, ensure_ascii=False),
+                            json.dumps(text, ensure_ascii=False),
+                            json.dumps("expected text: " + text, ensure_ascii=False)))
+            _record()
             return
         _todo = "  // TODO verify locator (resolved at runtime)" if seed is None else ""
         lines.append("    expect(await heal.assertVisible(%s, %s, %s)).toBeTruthy();%s"
@@ -4402,12 +4443,32 @@ function toSelector(spec) {
     case 'tagName':   return v;
     case 'linkText':
     case 'text':      return ':contains(' + JSON.stringify(v) + ')';
-    case 'xpath':     return null; // xpath needs a plugin; fall through to heal
+    case 'xpath':     return xpathToSelector(v);
     case 'shadow':    return SHADOW_PREFIX + v;
     case 'css':
     case 'cssSelector':
     default:          return v;
   }
+}
+// Cypress has no XPath. The simple ones QA Studio writes (by label or by exact
+// text) are read as jQuery; any other gives null and falls through to healing.
+function xpathToSelector(v) {
+  const text = (q) => JSON.stringify(q.slice(1, -1));
+  let m = v.match(/^\\/\\/([\\w*-]+)\\[@([\\w-]+)=("[^"]*"|'[^']*')\\]$/);
+  if (m) return m[1] + '[' + m[2] + '=' + text(m[3]) + ']';
+  m = v.match(/^\\/\\/([\\w*-]+)\\[normalize-space\\(\\)=("[^"]*"|'[^']*')\\]$/);
+  if (m) return m[1] + ':qaText(' + text(m[2]) + ')';
+  m = v.match(/^\\(\\/\\/([\\w*-]+)\\[contains\\(normalize-space\\(\\), ("[^"]*"|'[^']*')\\)\\]\\)\\[(1|last\\(\\))\\]$/);
+  if (m) return m[1] + ':contains(' + text(m[2]) + ')' + (m[3] === '1' ? ':first' : ':last');
+  return null;
+}
+// :qaText("...") = the element's whole text, spaces folded (XPath normalize-space()).
+if (typeof Cypress !== 'undefined') {
+  const pseudos = Cypress.$.expr.pseudos;
+  pseudos.qaText = Cypress.$.expr.createPseudo((arg) => {
+    const want = arg.replace(/\\\\(.)/g, '$1');
+    return (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim() === want;
+  });
 }
 // Poll for a locator for up to tries x 250ms (a one-shot jQuery check sent
 // not-yet-rendered elements straight to AI healing). Yields true/false.
@@ -4790,9 +4851,18 @@ Cypress.Commands.add('healAct', (key, verb, seed, intent, value) => {
   });
 });
 
-Cypress.Commands.add('healAssertVisible', (key, seed, intent) => {
+// With `text`: visible AND showing it. An element in the right spot that shows
+// something else is a failure.
+Cypress.Commands.add('healAssertVisible', (key, seed, intent, text) => {
   cy.healSelector(key, seed, intent).then((sel) => {
-    _q(sel).first().should('be.visible');
+    if (!text) { _q(sel).first().should('be.visible'); return; }
+    const squash = (s) => _cyNormText(s).replace(/\\s+/g, ' ').trim();
+    _q(sel).should(($e) => {
+      const ok = $e.toArray().some((n) => Cypress.dom.isVisible(n)
+        && squash([n.innerText, n.type === 'password' ? '' : n.value, n.getAttribute('aria-label'),
+          n.title, n.alt, n.placeholder].filter(Boolean).join(' ')).includes(squash(text)));
+      expect(ok, 'expected text: ' + text).to.equal(true);
+    });
   });
 });
 
@@ -5333,6 +5403,13 @@ def _emit_cy_intent(lines, key, intent, seed_fn, seeds, app_page=False):
                 (kind in ("text", "message", "menu", "validation", "error")
                  or not kind)):
             lines.append("    cy.healAssertText(%s);" % json.dumps(kws, ensure_ascii=False))
+            return
+        text = _shown_text(intent) if seed is not None else ""
+        if text:
+            lines.append("    cy.healAssertVisible(%s, %s, %s, %s);"
+                         % (json.dumps(key), json.dumps(seed, ensure_ascii=False), json.dumps(ij, ensure_ascii=False),
+                            json.dumps(text, ensure_ascii=False)))
+            _record()
             return
         _todo = "  // TODO verify locator (resolved at runtime)" if seed is None else ""
         lines.append("    cy.healAssertVisible(%s, %s, %s);%s"
