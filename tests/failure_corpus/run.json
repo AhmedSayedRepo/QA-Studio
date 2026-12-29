@@ -22,12 +22,24 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at buy (/tests/cases.spec.js:20:63)",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at buy (/tests/cases.spec.js:22:63)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -39,12 +51,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n    - locator resolved to <button id=\"pay\" disabled>Pay</button>\n  - attempting click action\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n    - waiting 20ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n      - waiting 100ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n      - waiting 500ms\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at buy (/tests/cases.spec.js:20:63)",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at buy (/tests/cases.spec.js:22:63)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -56,12 +81,26 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Order confirmed\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at buy (/tests/cases.spec.js:20:86)",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at buy (/tests/cases.spec.js:22:86)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\"",
+    "Step 4 · Verify: \"Order confirmed\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -73,12 +112,26 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Order confirmed\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at buy (/tests/cases.spec.js:20:86)",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at buy (/tests/cases.spec.js:22:86)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\"",
+    "Step 4 · Verify: \"Order confirmed\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -90,12 +143,26 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Order confirmed\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at buy (/tests/cases.spec.js:20:86)",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at buy (/tests/cases.spec.js:22:86)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\"",
+    "Step 4 · Verify: \"Order confirmed\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -107,12 +174,26 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Order confirmed\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at buy (/tests/cases.spec.js:20:86)",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at buy (/tests/cases.spec.js:22:86)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\"",
+    "Step 4 · Verify: \"Order confirmed\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -124,12 +205,24 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('listitem').filter({ hasText: 'Pen' }).getByRole('button')\n    - locator resolved to <button data-i=\"Pen\">Add</button>\n  - attempting click action\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div class=\"layer\">Loading…</div> intercepts pointer events\n    - retrying click action\n    - waiting 20ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div class=\"layer\">Loading…</div> intercepts pointer events\n    - retrying click action\n      - waiting 100ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div class=\"layer\">Loading…</div> intercepts pointer events\n    - retrying click action\n      - waiting 500ms\n",
-   "stack": "    at /tests/cases.spec.js:13:130\n    at /tests/cases.spec.js:30:94",
+   "stack": "    at /tests/cases.spec.js:15:146\n    at /tests/cases.spec.js:32:94",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -141,12 +234,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#total')\nExpected: \"10 USD\"\nReceived: \"15 USD\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#total') with timeout 1200ms\n  - waiting for locator('#total')\n    3 × locator resolved to <b id=\"total\">0 USD</b>\n      - unexpected value \"0 USD\"\n    10 × locator resolved to <b id=\"total\">15 USD</b>\n       - unexpected value \"15 USD\"\n",
-   "stack": "    at /tests/cases.spec.js:19:95\n    at /tests/cases.spec.js:31:106",
+   "stack": "    at /tests/cases.spec.js:21:99\n    at /tests/cases.spec.js:33:106",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Verify: total is \"10 USD\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -158,12 +264,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#count')\nExpected: \"1\"\nReceived: \"0\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#count') with timeout 1200ms\n  - waiting for locator('#count')\n    13 × locator resolved to <b id=\"count\">0</b>\n       - unexpected value \"0\"\n",
-   "stack": "    at /tests/cases.spec.js:19:95\n    at /tests/cases.spec.js:32:112",
+   "stack": "    at /tests/cases.spec.js:21:99\n    at /tests/cases.spec.js:34:112",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Verify: count is \"1\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -175,12 +294,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#count')\nExpected: \"1\"\nReceived: \"2\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#count') with timeout 1200ms\n  - waiting for locator('#count')\n    3 × locator resolved to <b id=\"count\">0</b>\n      - unexpected value \"0\"\n    10 × locator resolved to <b id=\"count\">2</b>\n       - unexpected value \"2\"\n",
-   "stack": "    at /tests/cases.spec.js:19:95\n    at /tests/cases.spec.js:33:112",
+   "stack": "    at /tests/cases.spec.js:21:99\n    at /tests/cases.spec.js:35:112",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Verify: count is \"1\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -191,13 +323,28 @@
    "title": "C11 Applies a coupon",
    "data_set": "",
    "error_type": "Error",
-   "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#total')\nExpected: \"5 USD\"\nReceived: \"10 USD\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#total') with timeout 1200ms\n  - waiting for locator('#total')\n    3 × locator resolved to <b id=\"total\">0 USD</b>\n      - unexpected value \"0 USD\"\n    10 × locator resolved to <b id=\"total\">10 USD</b>\n       - unexpected value \"10 USD\"\n",
-   "stack": "    at /tests/cases.spec.js:19:95\n    at /tests/cases.spec.js:34:196",
+   "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#total')\nExpected: \"5 USD\"\nReceived: \"10 USD\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#total') with timeout 1200ms\n  - waiting for locator('#total')\n    2 × locator resolved to <b id=\"total\">0 USD</b>\n      - unexpected value \"0 USD\"\n    11 × locator resolved to <b id=\"total\">10 USD</b>\n       - unexpected value \"10 USD\"\n",
+   "stack": "    at /tests/cases.spec.js:21:99\n    at /tests/cases.spec.js:36:207",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Type \"SAVE5\" into \"Coupon\"",
+    "Step 4 · Click \"Apply\"",
+    "Step 5 · Verify: total is \"5 USD\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 4,
    "screenshot": "",
    "video": ""
   },
@@ -209,12 +356,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Pen - 10 USD\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:35:108",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:37:108",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Pen - 10 USD\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -226,12 +385,23 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Pen\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:36:97",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:38:97",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Pen\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -243,12 +413,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(locator).toContainText(expected) failed\n\nLocator: getByRole('listitem').first()\nExpected substring: \"Pen\"\nReceived string:    \"Cup - 10 USD Add\"\nTimeout: 1200ms\n\nCall log:\n  - Expect \"toContainText\" getByRole('listitem').first() with timeout 1200ms\n  - waiting for getByRole('listitem').first()\n    13 × locator resolved to <li>…</li>\n       - unexpected value \"Cup - 10 USD Add\"\n",
-   "stack": "    at /tests/cases.spec.js:37:185\n    at /tests/cases.spec.js:37:101",
+   "stack": "    at /tests/cases.spec.js:39:196\n    at /tests/cases.spec.js:39:101",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: the first product is \"Pen\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -260,12 +442,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Shop\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:38:104",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:40:104",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Shop\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: ????",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -277,12 +471,23 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('listitem').filter({ hasText: 'Bag' }).getByRole('button')\n",
-   "stack": "    at /tests/cases.spec.js:13:130\n    at /tests/cases.spec.js:39:112",
+   "stack": "    at /tests/cases.spec.js:15:146\n    at /tests/cases.spec.js:41:112",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Bag"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -294,12 +499,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Enter a valid email\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:40:217",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:42:225",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Type \"nobody\" into \"Email\"",
+    "Step 3 · Verify: \"Enter a valid email\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -311,12 +529,20 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: How can we help?\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:41:192",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:43:194",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Help\"",
+    "Step 3 · Verify: \"How can we help?\" is shown"
+   ],
+   "page": [
+    "title: Page not found",
+    "heading: Page not found"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -328,12 +554,27 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('listitem').filter({ hasText: 'Pen' }).getByRole('button')\n    - locator resolved to <button data-i=\"Pen\">Add</button>\n  - attempting click action\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"dialog\" class=\"layer\">…</div> intercepts pointer events\n    - retrying click action\n    - waiting 20ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"dialog\" class=\"layer\">…</div> intercepts pointer events\n    - retrying click action\n      - waiting 100ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"dialog\" class=\"layer\">…</div> intercepts pointer events\n    - retrying click action\n      - waiting 500ms\n",
-   "stack": "    at /tests/cases.spec.js:13:130\n    at /tests/cases.spec.js:42:151",
+   "stack": "    at /tests/cases.spec.js:15:146\n    at /tests/cases.spec.js:44:151",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Terms\"",
+    "Step 3 · Click \"Close\"",
+    "Step 4 · Click \"Add\" next to Pen"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports",
+    "button: Close"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -345,12 +586,19 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Shop\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:43:99",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:45:99",
    "site_down": "the server answered 500 Internal Server Error — the site was down or erroring, not a test problem.",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Shop\" is shown"
+   ],
+   "page": [
+    "title: Internal Server Error",
+    "heading: Internal Server Error"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -362,12 +610,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at buy (/tests/cases.spec.js:20:63)",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at buy (/tests/cases.spec.js:22:63)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Place order",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -379,12 +640,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for locator('#pay')\n",
-   "stack": "    at /tests/cases.spec.js:46:149\n    at /tests/cases.spec.js:46:101",
+   "stack": "    at /tests/cases.spec.js:48:151\n    at /tests/cases.spec.js:48:101",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -396,12 +670,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at buy (/tests/cases.spec.js:20:63)",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at buy (/tests/cases.spec.js:22:63)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: More",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -413,12 +700,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at buy (/tests/cases.spec.js:20:63)",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at buy (/tests/cases.spec.js:22:63)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Terms",
+    "button: Reports",
+    "frame: Payment"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -430,12 +730,25 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('listitem').filter({ hasText: 'Pen' }).getByRole('button')\n    - locator resolved to <button data-i=\"Pen\">Add</button>\n  - attempting click action\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"bar\" class=\"bar\">…</div> intercepts pointer events\n    - retrying click action\n    - waiting 20ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"bar\" class=\"bar\">…</div> intercepts pointer events\n    - retrying click action\n      - waiting 100ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is visible, enabled and stable\n      - scrolling into view if needed\n      - done scrolling\n      - <div id=\"bar\" class=\"bar\">…</div> intercepts pointer events\n    - retrying click action\n      - waiting 500ms\n",
-   "stack": "    at /tests/cases.spec.js:13:130\n    at buy (/tests/cases.spec.js:20:49)",
+   "stack": "    at /tests/cases.spec.js:15:146\n    at buy (/tests/cases.spec.js:22:49)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports",
+    "button: Accept"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -447,12 +760,24 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay', exact: true })\n    - locator resolved to <button id=\"pay\" disabled>Pay</button>\n  - attempting click action\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n    - waiting 20ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n      - waiting 100ms\n    2 × waiting for element to be visible, enabled and stable\n      - element is not enabled\n    - retrying click action\n      - waiting 500ms\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at /tests/cases.spec.js:50:92",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at /tests/cases.spec.js:52:92",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -464,12 +789,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: locator.click: Error: strict mode violation: getByRole('button', { name: 'Add', exact: true }) resolved to 3 elements:\n    1) <button data-i=\"Pen\">Add</button> aka getByRole('listitem').filter({ hasText: 'Pen - 10 USD Add' }).getByRole('button')\n    2) <button data-i=\"Bag\">Add</button> aka getByRole('listitem').filter({ hasText: 'Bag - 10 USD Add' }).getByRole('button')\n    3) <button data-i=\"Cup\">Add</button> aka getByRole('listitem').filter({ hasText: 'Cup - 10 USD Add' }).getByRole('button')\n\nCall log:\n  - waiting for getByRole('button', { name: 'Add', exact: true })\n",
-   "stack": "    at /tests/cases.spec.js:14:101\n    at /tests/cases.spec.js:51:90",
+   "stack": "    at /tests/cases.spec.js:16:103\n    at /tests/cases.spec.js:53:90",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -481,12 +818,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: locator.click: Unexpected token \"\" while parsing css selector \"li[[button\". Did you mean to CSS.escape it?\nCall log:\n  - waiting for li[[button\n",
-   "stack": "    at /tests/cases.spec.js:52:135\n    at /tests/cases.spec.js:52:81",
+   "stack": "    at /tests/cases.spec.js:54:137\n    at /tests/cases.spec.js:54:81",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -498,12 +847,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: locator.click: SyntaxError: Failed to execute 'evaluate' on 'Document': The string '//li[' is not a valid XPath expression.\n    at Object.queryAll (<anonymous>:6381:25)\n    at InjectedScript._queryEngineAll (<anonymous>:7059:49)\n    at InjectedScript.querySelectorAll (<anonymous>:7046:30)\n    at eval (eval at evaluate (:311:30), <anonymous>:2:42)\n    at UtilityScript.evaluate (<anonymous>:313:16)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)\nCall log:\n  - waiting for locator('//li[')\n",
-   "stack": "    at Object.queryAll (<anonymous>:6381:25)\n    at InjectedScript._queryEngineAll (<anonymous>:7059:49)\n    at InjectedScript.querySelectorAll (<anonymous>:7046:30)\n    at eval (eval at evaluate (:311:30), <anonymous>:2:42)\n    at UtilityScript.evaluate (<anonymous>:313:16)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)\n    at Object.queryAll (<anonymous>:6381:25)\n    at InjectedScript._queryEngineAll (<anonymous>:7059:49)\n    at InjectedScript.querySelectorAll (<anonymous>:7046:30)\n    at eval (eval at evaluate (:311:30), <anonymous>:2:42)\n    at UtilityScript.evaluate (<anonymous>:313:16)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)\n    at /tests/cases.spec.js:53:136\n    at /tests/cases.spec.js:53:81",
+   "stack": "    at Object.queryAll (<anonymous>:6381:25)\n    at InjectedScript._queryEngineAll (<anonymous>:7059:49)\n    at InjectedScript.querySelectorAll (<anonymous>:7046:30)\n    at eval (eval at evaluate (:311:30), <anonymous>:2:42)\n    at UtilityScript.evaluate (<anonymous>:313:16)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)\n    at Object.queryAll (<anonymous>:6381:25)\n    at InjectedScript._queryEngineAll (<anonymous>:7059:49)\n    at InjectedScript.querySelectorAll (<anonymous>:7046:30)\n    at eval (eval at evaluate (:311:30), <anonymous>:2:42)\n    at UtilityScript.evaluate (<anonymous>:313:16)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)\n    at /tests/cases.spec.js:55:138\n    at /tests/cases.spec.js:55:81",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -515,12 +876,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: My Store\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:54:107",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:56:107",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"My Store\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -532,12 +905,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Pen - 8 USD\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:55:93",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:57:93",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Pen - 8 USD\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -549,12 +934,26 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#count')\nExpected: \"1\"\nReceived: \"2\"\nTimeout:  1200ms\n\nCall log:\n  - Expect \"toHaveText\" locator('#count') with timeout 1200ms\n  - waiting for locator('#count')\n    3 × locator resolved to <b id=\"count\">0</b>\n      - unexpected value \"0\"\n    10 × locator resolved to <b id=\"count\">2</b>\n       - unexpected value \"2\"\n",
-   "stack": "    at /tests/cases.spec.js:19:95\n    at /tests/cases.spec.js:56:134",
+   "stack": "    at /tests/cases.spec.js:21:99\n    at /tests/cases.spec.js:58:134",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Click \"Add\" next to Bag",
+    "Step 4 · Verify: count is \"1\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 3,
    "screenshot": "",
    "video": ""
   },
@@ -566,12 +965,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: \"1\"\nReceived: \"0\"",
-   "stack": "    at /tests/cases.spec.js:57:211\n    at /tests/cases.spec.js:57:118",
+   "stack": "    at /tests/cases.spec.js:59:215\n    at /tests/cases.spec.js:59:118",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen",
+    "Step 3 · Verify: count is \"1\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -583,12 +995,25 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: 3 reports\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:58:140",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:60:140",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Reports\"",
+    "Step 3 · Verify: \"3 reports\" is shown"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -600,12 +1025,19 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Shop\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:59:135",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:61:135",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Shop\" is shown"
+   ],
+   "page": [
+    "title: Page not found",
+    "heading: Page not found"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -617,12 +1049,25 @@
    "data_set": "",
    "error_type": "ReferenceError",
    "error": "ReferenceError: clik is not defined",
-   "stack": "    at /tests/cases.spec.js:60:142\n    at /tests/cases.spec.js:60:112",
+   "stack": "    at /tests/cases.spec.js:62:144\n    at /tests/cases.spec.js:62:112",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Cup",
+    "Step 3 · Click \"Pay\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 2,
    "screenshot": "",
    "video": ""
   },
@@ -634,12 +1079,24 @@
    "data_set": "",
    "error_type": "TypeError",
    "error": "TypeError: Cannot read properties of null (reading '0')",
-   "stack": "    at /tests/cases.spec.js:61:211\n    at /tests/cases.spec.js:61:94",
+   "stack": "    at /tests/cases.spec.js:63:229\n    at /tests/cases.spec.js:63:94",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: the total has a currency"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -651,12 +1108,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: Cannot find module './price-list.js'\nRequire stack:\n- /tests/cases.spec.js\n- /node_modules/playwright/lib/common/index.js\n- /node_modules/playwright/lib/worker/workerProcessEntry.js",
-   "stack": "    at /tests/cases.spec.js:62:128\n    at /tests/cases.spec.js:62:88",
+   "stack": "    at /tests/cases.spec.js:64:128\n    at /tests/cases.spec.js:64:88",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Open the price list"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -668,12 +1137,15 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: page.goto: net::ERR_NAME_NOT_RESOLVED at http://shop.invalid/\nCall log:\n  - navigating to \"http://shop.invalid/\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:64:94",
+   "stack": "    at /tests/cases.spec.js:66:94",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 0,
    "screenshot": "",
    "video": ""
   },
@@ -685,12 +1157,15 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:59999/shop\nCall log:\n  - navigating to \"http://127.0.0.1:59999/shop\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:65:92",
+   "stack": "    at /tests/cases.spec.js:67:92",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 0,
    "screenshot": "",
    "video": ""
   },
@@ -702,12 +1177,15 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: page.goto: net::ERR_EMPTY_RESPONSE at http://127.0.0.1:8080/shop\nCall log:\n  - navigating to \"http://127.0.0.1:8080/shop\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:12:59",
+   "stack": "    at /tests/cases.spec.js:14:59",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 0,
    "screenshot": "",
    "video": ""
   },
@@ -719,12 +1197,15 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: page.goto: Timeout 2500ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:8080/shop\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:12:59",
+   "stack": "    at /tests/cases.spec.js:14:59",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 0,
    "screenshot": "",
    "video": ""
   },
@@ -736,12 +1217,19 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Pen\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:68:90",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:70:90",
    "site_down": "the server answered 502 Bad Gateway — the site was down or erroring, not a test problem.",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Pen\" is shown"
+   ],
+   "page": [
+    "title: 502 Bad Gateway",
+    "heading: 502 Bad Gateway"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -753,12 +1241,19 @@
    "data_set": "",
    "error_type": "TimeoutError",
    "error": "TimeoutError: locator.click: Timeout 1200ms exceeded.\nCall log:\n  - waiting for getByRole('listitem').filter({ hasText: 'Bag' }).getByRole('button')\n",
-   "stack": "    at /tests/cases.spec.js:13:130\n    at /tests/cases.spec.js:69:90",
+   "stack": "    at /tests/cases.spec.js:15:146\n    at /tests/cases.spec.js:71:90",
    "site_down": "the server answered 503 Service Unavailable — the site was down or erroring, not a test problem.",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Bag"
+   ],
+   "page": [
+    "title: 503 Service Unavailable",
+    "heading: 503 Service Unavailable"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -770,12 +1265,19 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: expected text: Cup\n\nexpect(received).toBeTruthy()\n\nReceived: false",
-   "stack": "    at /tests/cases.spec.js:17:40\n    at /tests/cases.spec.js:70:100",
+   "stack": "    at /tests/cases.spec.js:19:40\n    at /tests/cases.spec.js:72:100",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Verify: \"Cup\" is shown"
+   ],
+   "page": [
+    "title: We will be back soon",
+    "heading: We will be back soon"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -787,12 +1289,15 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://127.0.0.1:8080/shop\nCall log:\n  - navigating to \"https://127.0.0.1:8080/shop\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:71:111",
+   "stack": "    at /tests/cases.spec.js:73:111",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 0,
    "screenshot": "",
    "video": ""
   },
@@ -804,12 +1309,16 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: page.goto: net::ERR_INTERNET_DISCONNECTED at http://127.0.0.1:8080/shop\nCall log:\n  - navigating to \"http://127.0.0.1:8080/shop\", waiting until \"load\"\n",
-   "stack": "    at /tests/cases.spec.js:12:59\n    at /tests/cases.spec.js:72:130",
+   "stack": "    at /tests/cases.spec.js:14:59\n    at /tests/cases.spec.js:74:147",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Refresh the connection",
+    "Step 2 · Open the shop"
+   ],
+   "page": [],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -821,12 +1330,16 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: locator.click: Target page, context or browser has been closed",
-   "stack": "    at /tests/cases.spec.js:73:179\n    at /tests/cases.spec.js:73:96",
+   "stack": "    at /tests/cases.spec.js:75:195\n    at /tests/cases.spec.js:75:96",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Click \"Add\" next to Pen"
+   ],
+   "page": [],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -838,12 +1351,24 @@
    "data_set": "",
    "error_type": "Error",
    "error": "Error: CORPUS_PASS is not set: add it to .env (copy .env.example) or to the run configuration's environment variables, then run again.",
-   "stack": "    at /tests/cases.spec.js:74:185\n    at /tests/cases.spec.js:74:328\n    at /tests/cases.spec.js:74:74",
+   "stack": "    at /tests/cases.spec.js:76:188\n    at /tests/cases.spec.js:76:331\n    at /tests/cases.spec.js:76:74",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Type into \"Password\""
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   },
@@ -855,12 +1380,24 @@
    "data_set": "",
    "error_type": "TypeError",
    "error": "TypeError: fetch failed",
-   "stack": "    at cases (/tests/cases.spec.js:75:85)",
+   "stack": "    at cases (/tests/cases.spec.js:77:85)",
    "site_down": "",
    "status": "failed",
    "duration_ms": 0,
-   "steps": [],
-   "failed_step": null,
+   "steps": [
+    "Step 1 · Open the shop",
+    "Step 2 · Open the stock service"
+   ],
+   "page": [
+    "title: Shop",
+    "heading: Shop",
+    "button: Add (3)",
+    "button: Apply",
+    "button: Pay (disabled)",
+    "button: Terms",
+    "button: Reports"
+   ],
+   "failed_step": 1,
    "screenshot": "",
    "video": ""
   }

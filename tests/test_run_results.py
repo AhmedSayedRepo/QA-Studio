@@ -20,7 +20,7 @@ NODE = shutil.which("node")
 JAVAC, JAVA = shutil.which("javac"), shutil.which("java")
 
 TEST_KEYS = {"story", "browser", "file", "title", "data_set", "status", "duration_ms", "steps",
-             "failed_step", "error_type", "error", "stack", "site_down", "screenshot", "video"}
+             "failed_step", "error_type", "error", "stack", "site_down", "screenshot", "video", "page"}
 RUN_KEYS = {"schema_version", "tool_version", "framework", "started_at", "duration_ms",
             "setup_error", "totals", "env", "tests"}
 

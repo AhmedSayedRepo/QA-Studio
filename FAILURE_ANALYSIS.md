@@ -21,8 +21,9 @@ existing failure processing
 ```
 
 The package uses only the standard library and the existing local diagnostic
-logger. There is no AI provider, network call, self-healing, selector modification,
-retry policy, dynamic discovery, or new endpoint in this subsystem.
+logger. It makes no network call itself and has no self-healing, selector
+modification, retry policy, dynamic discovery, or endpoint. The one AI step
+(`ai_triage.py`, off by default, below) gets its `ask` function from the caller.
 
 The registry owns explicit analyzer registration in `failure_analysis/__init__.py`.
 To add an analyzer, implement `FailureAnalyzer` from `ports.py` and register an
@@ -189,3 +190,20 @@ Playwright only, and staged failures are simpler than real ones.
 
 Several opposite causes (Pay is gone / Pay was renamed) end in exactly the same
 error, so the error text alone can't separate them.
+
+### The AI step (off by default)
+
+With the switch under "After generating: run the tests" on, `ai_triage.py` asks
+the app's AI provider about failures the rules did not settle: at most 20
+questions per run, identical failures once, tagged `failure_triage` in AI usage.
+
+- Sent: test name, step names, error, and the page outline (`page` in the results
+  file: title, headings, buttons, messages, dialogs, frames). Never screenshots.
+  `facts_of()` takes out typed values and what the error quotes from the page;
+  known secrets, emails and long numbers are masked. A new kind of step label is
+  hidden until it is added there.
+- Believed only if it quotes the facts. It is never settled, and it can't turn a
+  rule's likely app bug into anything but "needs a look": page text can steer it.
+- On the corpus, answered blind by a Claude model (not through the app's
+  provider): 40 right, 6 "needs a look", 4 wrong, against 32 / 11 / 7 for rules
+  alone. No app bug was called anything else. One run on staged failures.

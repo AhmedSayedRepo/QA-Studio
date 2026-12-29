@@ -332,6 +332,7 @@ _USAGE_TAG_LABELS = {
     "evaluate_existing_steps": "Run · Evaluate existing",
     "dedupe_ai_clusters":      "Dedup · AI clustering",
     "dedupe_titles_ai":        "Dedup · New-title check",
+    "failure_triage":          "Automation · Failure analysis",
     "automation_compile":      "Automation · Compile",
     "automation_tiebreak":     "Automation · Tie-break",
     "automation_match_element": "Automation · Element match",
@@ -15469,6 +15470,35 @@ _PAGE_ACTIONS = ("remember", "go_back", "go_forward", "refresh", "dismiss_if_pre
 # Clicks the visible control named `name` (text, aria-label, title, value), or -
 # with no name - a close/accept control inside a dialog, pop-up or cookie
 # banner. Returns what it clicked, or "" when nothing is shown (not a failure).
+# What a failed test's page showed, for the diagnosis (qa-studio-run.json "page").
+# Buttons, headings, messages, dialogs and frames only: no tables, links, plain
+# text or typed values, which can hold customer data. Emails and long numbers
+# are masked here, as whole words, so they are never saved.
+_PAGE_OUTLINE_FN = r"""function(doc) {
+  var out = [], count = {}, data = 'table,[role=table],[role=grid],[role=treegrid],[role=row]';
+  var clean = function(s) { return String(s || '').replace(/\s+/g, ' ').trim()
+    .split(' ').map(function(w) { return /@.*\./.test(w) ? '[email]' : (w.match(/\d/g) || []).length > 5 ? '[number]' : w; }).join(' ')
+    .replace(/\d([ -]?\d){5,}/g, '[number]'); };
+  var shown = function(e) { return e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  var add = function(kind, text, more) { text = clean(text); if (!text) return;
+    if (text.length > 120) text = '(long text)';     // whole, never cut: a cut could keep part of a secret
+    var line = kind + ': ' + text + (more || ''); if (count[line]) { count[line]++; return; } count[line] = 1; out.push(line); };
+  try {
+    add('title', doc.title);
+    var each = function(css, fn) { Array.prototype.forEach.call(doc.querySelectorAll(css), function(e) {
+      if (out.length < 40 && shown(e) && !e.closest(data) && !e.querySelector(data + ',ul,ol,input,select,textarea')) fn(e); }); };
+    each('h1,h2,h3,h4,[role=heading]', function(e) { add('heading', e.innerText); });
+    each('button,[role=button],input[type=submit],input[type=button],input[type=reset]', function(e) {
+      add('button', e.getAttribute('aria-label') || e.innerText || (e.tagName === 'INPUT' ? e.value : '') || e.title,
+        e.disabled || e.getAttribute('aria-disabled') === 'true' ? ' (disabled)' : ''); });
+    each('[role=alert],[role=status],[role=alertdialog],[aria-live=polite],[aria-live=assertive],.error,.alert,.toast,.invalid-feedback',
+      function(e) { add('message', e.innerText); });
+    each('dialog[open],[role=dialog],[aria-modal=true]', function(e) { add('dialog', e.getAttribute('aria-label') || 'open'); });
+    each('iframe', function(e) { add('frame', e.title || e.name || 'untitled'); });
+  } catch (e) { /* keep what was read */ }
+  return out.map(function(l) { return count[l] > 1 ? l + ' (' + count[l] + ')' : l; });
+}"""
+
 _DISMISS_FN = r"""function(name, doc) {
   function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase(); }
   function shown(el) {
@@ -17263,12 +17293,14 @@ def _test_command(out_dir, target):
     return [npm, "run", "test:headless"] if target == "cypress" else [npm, "test"]
 
 
-def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600):
+def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600, ai_triage=False):
     """Run the generated tests once with hidden browsers, streaming the result
     lines to cb. Returns {"ran", "code", "summary", "results", "failures"}:
     "results" is this run's qa-studio-run.json (run_results.load), None when it
     wrote none (e.g. a project generated before that file existed); "failures"
-    says why each failed test failed (failure_analysis.generated_tests)."""
+    says why each failed test failed (failure_analysis.generated_tests).
+    ai_triage also asks the AI about those the rules can't settle; it sends text
+    only (failure_analysis.ai_triage)."""
     import subprocess
     import run_results
     cb = cb or (lambda *a, **k: None)
@@ -17320,21 +17352,29 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     secrets = run_results.project_secrets(out_dir)
     results = run_results.load(out_dir, target, since=start - 2, secrets=secrets)
     return {"ran": True, "code": proc.returncode, "summary": text, "results": results,
-            "failures": _explain_failures(results, secrets, cb)}
+            "failures": _explain_failures(results, secrets, cb, should_stop if ai_triage else None)}
 
 
 _VERDICT_LABELS = {"app_bug": "looks like a bug in the app", "test_problem": "problem in the test",
                    "environment": "problem in the environment", "unknown": "needs a look"}
 
 
-def _explain_failures(results, secrets, cb, shown=10):
-    """Why each failed test failed, by rules (no AI); the first few go to cb."""
+def _explain_failures(results, secrets, cb, ai_stop=None, shown=10):
+    """Why each failed test failed, by rules; the first few go to cb. ai_stop (the
+    run's should_stop) also asks the AI about the ones the rules can't settle."""
     try:
         from failure_analysis.generated_tests import conclude, diagnose_run
+        from failure_analysis.ai_triage import opinion, triage
         found = diagnose_run(results, secrets)
+        if ai_stop and any(not conclude(a).settled for a in found):
+            cb("Asking the AI about the failures the rules can't explain (text only)…", "info")
+            found = triage(found, lambda p: _run_stopaware(lambda: ai_complete(
+                p, max_tokens=700, timeout=60, want_json=True, usage_tag="failure_triage"), ai_stop), secrets,
+                on_error=lambda e: cb("The AI couldn't help: %s" % type(e).__name__, "dim"))
         for a in found[:shown]:
             end = conclude(a)
-            cb("   %s — %s: %s" % (a.context.test_name, _VERDICT_LABELS[end.verdict.value], end.explanation), "warn")
+            cb("   %s — %s%s: %s" % (a.context.test_name, _VERDICT_LABELS[end.verdict.value],
+                                     " (AI opinion)" if opinion(a) else "", end.explanation), "warn")
         if len(found) > shown:
             cb("   …and %d more failed tests." % (len(found) - shown), "warn")
         return found
@@ -17472,13 +17512,13 @@ def github_fetch_ci_baselines(repo_dir, remote_url, token, branch="main", cb=Non
     return added
 
 
-def run_and_push(project_dir, target, git, cb=None, should_stop=None):
+def run_and_push(project_dir, target, git, cb=None, should_stop=None, ai_triage=False):
     """'After generating: run and push': run the tests (hidden browsers), push
     whatever the result, then (GitHub) wait for the CI run and push the visual
     baselines it made. git = {url, token, branch}."""
     cb = cb or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
-    result = run_project_tests(project_dir, target, cb, should_stop)
+    result = run_project_tests(project_dir, target, cb, should_stop, ai_triage=ai_triage)
     if should_stop():
         return result
     url, token = (git or {}).get("url", "").strip(), (git or {}).get("token", "").strip()
@@ -21346,6 +21386,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
     private static final class T {
         String title, status, error = "", shot = "", cid = "", site = "", dataSet = "", fullError = "", stack = "", video = "",
             story = "", browser = "", file = "", errorType = "";
+        List<String> page = new ArrayList<>();
         List<String> steps = new ArrayList<>();
         boolean flaky;
         long ms;
@@ -21441,6 +21482,15 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             }
             return false;
         }
+    }
+
+    /** Buttons, headings and messages the page showed (no tables or typed values). */
+    static List<?> pageOutline(WebDriver driver) {
+        try {
+            Object v = ((org.openqa.selenium.JavascriptExecutor) driver).executeScript(
+                "return (" + __PAGE_OUTLINE_FN__ + ")(document);");
+            return v instanceof List ? (List<?>) v : new ArrayList<Object>();
+        } catch (Exception e) { return new ArrayList<Object>(); }
     }
 
     /** Host/server error page instead of the app (Heroku "Application error",
@@ -21599,6 +21649,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             if (r.getStatus() == ITestResult.FAILURE) {
                 String why = siteDown(driver);
                 if (!why.isEmpty()) r.setAttribute("qa.site", why);
+                r.setAttribute("qa.page", pageOutline(driver));
             }
             // TestNG reports live in target/surefire-reports — link the image from there.
             ITestResult prev = Reporter.getCurrentTestResult();
@@ -21680,6 +21731,9 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             if (video != null) t.video = video.toString();
             Object site = r.getAttribute("qa.site");
             if (site != null && "failed".equals(t.status)) t.site = site.toString();
+            Object page = r.getAttribute("qa.page");
+            if (page instanceof List && "failed".equals(t.status))
+                for (Object line : (List<?>) page) t.page.add(String.valueOf(line));
             t.flaky = "passed".equals(t.status) && retried.contains(key(r));
             if (t.flaky) flaky++;
             for (String line : Reporter.getOutput(r)) if (line != null && line.startsWith("Step ")) t.steps.add(line);
@@ -21764,6 +21818,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             m.put("error", t.fullError);
             m.put("stack", t.stack);
             m.put("site_down", t.site);
+            m.put("page", t.page);
             m.put("screenshot", RunResults.relative(t.shot));
             m.put("video", RunResults.relative(t.video));
             tests.add(m);
@@ -22169,6 +22224,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 }
 """.replace("__PKG__", pkg)
             .replace("__QA_VERSION__", ver if ver and ver != "0.0.0" else "__QA_VERSION__")
+            .replace("__PAGE_OUTLINE_FN__", json.dumps(_PAGE_OUTLINE_FN))
             .replace("__DETAIL_CSS__", json.dumps(_SH_DETAIL_CSS))
             .replace("__DETAIL_JS__", json.dumps(_SH_DETAIL_JS)))
 

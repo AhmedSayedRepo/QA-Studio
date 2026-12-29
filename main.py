@@ -402,6 +402,7 @@ class QAStudio:
         # After generating: run the tests (hidden browsers), push, then bring the
         # GitHub run's visual baselines back into the repo (desktop only).
         self.auto_run_push = bool(self.creds.get("auto_run_push", False))
+        self.auto_ai_triage = bool(self.creds.get("auto_ai_triage", False))
         # A GitHub repo QA Studio creates on the first push: private by default.
         self.auto_git_public = bool(self.creds.get("auto_git_public", False))
         # Email footers name the ACTIVE backend (read live, so a backend switch
@@ -12603,7 +12604,8 @@ class QAStudio:
                                     "token": (self.auto_git_token or "").strip(),
                                     "branch": (self.auto_git_branch or "").strip() or "main",
                                     "public": bool(getattr(self, "auto_git_public", False))},
-                                   cb=cb, should_stop=lambda: self._auto_stop)
+                                   cb=cb, should_stop=lambda: self._auto_stop,
+                                   ai_triage=bool(getattr(self, "auto_ai_triage", False)))
             except Exception as ex:
                 self._auto_result = ("failed", str(ex)[:120])
                 cb(f"Automation failed: {str(ex)[:200]}", "err")

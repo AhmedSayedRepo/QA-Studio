@@ -60,6 +60,12 @@ def conclude(analysis: FailureAnalysis) -> Conclusion:
     sure = [r for r in known if (r.verdict_confidence or 0) >= SETTLED]
     best = known[0] if known else analysis.results[0] if analysis.results else AnalysisResult()
     clash = len({r.verdict for r in sure}) > 1
+    ai = next((r for r in known if r.analyzer_id == "ai"), None)
+    bug = next((r for r in known if r.analyzer_id != "ai" and r.verdict == Verdict.APP_BUG), None)
+    if ai and bug and ai.verdict != Verdict.APP_BUG:
+        # Text on the page can steer the AI, so it never talks a likely bug away.
+        return Conclusion(Verdict.UNKNOWN, False, "%s The AI disagrees: %s" % (bug.explanation, ai.explanation),
+                          (ai.recommendations or bug.recommendations or ("",))[0], bug.category)
     return Conclusion(Verdict.UNKNOWN if clash else best.verdict, bool(sure) and not clash,
                       best.explanation, (best.recommendations or ("",))[0], best.category)
 
@@ -77,7 +83,8 @@ def _diagnose(run, test, run_id, number, secrets):
         duration_ms=test.get("duration_ms"),
         runtime=tuple(Attr(k, v) for k, v in (
             ("runtime", framework), ("scope", "test"), *((k, test.get(k)) for k in (
-                "story", "browser", "file", "data_set", "site_down", "video"))) if v),
+                "story", "browser", "file", "data_set", "site_down", "video")),
+            ("steps", "\n".join(steps)), ("page", "\n".join(test.get("page") or ()))) if v),
         evidence=(FailureEvidence("shot", EvidenceType.SCREENSHOT, framework, stamp, reference=shot),) if shot else ())
 
 

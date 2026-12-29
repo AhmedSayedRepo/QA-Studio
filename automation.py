@@ -606,6 +606,15 @@ def screen(app):
             except Exception:
                 pass
 
+        def _flip_ai_triage(e):
+            app.auto_ai_triage = bool(e.control.value)
+            try:
+                app.creds["auto_ai_triage"] = app.auto_ai_triage
+                import store
+                store.save(app.creds)
+            except Exception:
+                pass
+
         def _flip_git_public(e):
             app.auto_git_public = bool(e.control.value)
             try:
@@ -745,6 +754,11 @@ def screen(app):
                 ft.Checkbox(value=bool(getattr(app, "auto_run_push", False)),
                             active_color=T.VIOLET, on_change=_flip_run_push),
                 ft.Text(strings.t("auto_run_push"), size=11.5, color=T.INK_2, expand=True),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
+            *([] if remote else [ft.Container(height=4), ft.Row([
+                ft.Checkbox(value=bool(getattr(app, "auto_ai_triage", False)),
+                            active_color=T.VIOLET, on_change=_flip_ai_triage),
+                ft.Text(strings.t("auto_ai_triage"), size=11.5, color=T.INK_2, expand=True),
             ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
             *([] if remote else [ft.Container(height=4), ft.Row([
                 ft.Checkbox(value=bool(getattr(app, "auto_git_public", False)),

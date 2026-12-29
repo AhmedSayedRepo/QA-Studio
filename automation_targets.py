@@ -59,6 +59,7 @@ def _with_batch2_js(text):
                 .replace("__DISMISS_FN__", json.dumps(_E._DISMISS_FN))
                 .replace("__DROP_FILE_FN__", json.dumps(_E._DROP_FILE_FN))
                 .replace("__MENU_ITEM_FN__", json.dumps(_E._MENU_ITEM_FN))
+                .replace("__PAGE_OUTLINE_FN__", json.dumps(_E._PAGE_OUTLINE_FN))
                 .replace("__READY_FN__", json.dumps(_E._READY_FN))
                 .replace("__SCROLL_PAGE_FN__", json.dumps(_E._SCROLL_PAGE_FN))
                 .replace("__PAGINATE_FN__", json.dumps(_E._PAGINATE_FN))
@@ -1053,6 +1054,9 @@ const test = base.test.extend({
       const why = qaSiteDown(title, text);
       if (why) testInfo.annotations.push({ type: 'Site unavailable',
         description: why + ' — the site was down or erroring, not a test problem.' });
+      // What the page showed, for qa-studio-run.json: no tables or typed values.
+      const outline = await page.evaluate('(' + __PAGE_OUTLINE_FN__ + ')(document)').catch(() => []);
+      await testInfo.attach('qa-page', { body: JSON.stringify(outline), contentType: 'application/json' });
     }
   },
 });
@@ -2905,7 +2909,7 @@ function writeResults(run, dir) {
         failed_step: !failed ? null : x.failIdx >= 0 ? x.failIdx : last,
         error_type: (error.match(/^\\s*(\\w*(?:Error|Exception))\\b/) || [])[1] || '',
         error, stack: failed ? x.stack || '' : '', site_down: x.site || '',
-        screenshot: relativeFile(x.screenshot), video: relativeFile(x.video) });
+        screenshot: relativeFile(x.screenshot), video: relativeFile(x.video), page: x.page || [] });
     }
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'qa-studio-run.json'), JSON.stringify({ schema_version: 1,
@@ -3072,11 +3076,14 @@ class AfterRun {
       }
       const shot = (r.attachments || []).find((a) => a.name === 'screenshot' && a.path);
       const video = (r.attachments || []).find((a) => a.name === 'video' && a.path);
+      const seen = (r.attachments || []).find((a) => a.name === 'qa-page' && a.body);
+      let page = [];
+      try { if (seen && status === 'failed') page = JSON.parse(String(seen.body)); } catch (e) { /* optional */ }
       const err = r.error || (r.errors || [])[0];
       const down = [...(t.annotations || []), ...(r.annotations || [])]
         .find((a) => a && a.type === 'Site unavailable');
       const tsteps = (r.steps || []).filter((x) => x.category === 'test.step' && /^Step \\d+ /.test(x.title));
-      stories.get(name).tests.push({ title: t.title, status, duration: r.duration || 0,
+      stories.get(name).tests.push({ title: t.title, status, duration: r.duration || 0, page,
         steps: tsteps.map((x) => x.title),
         failIdx: tsteps.findIndex((x) => x.error),
         fullError: err ? stripAnsi(err.message).slice(0, 4000) : '',
@@ -3477,7 +3484,7 @@ def build_playwright_project(out_dir, sequenced, cfg, seed_fn, harvest_js,
     _wif(os.path.join(out_dir, ".gitignore"), _PW_GITIGNORE, written, out_dir)
     _wif(os.path.join(out_dir, ".env.example"), _PW_ENV_EXAMPLE, written, out_dir)
     _wif(os.path.join(out_dir, "README.md"), _PW_README, written, out_dir)
-    _wif(os.path.join(out_dir, "fixtures.js"), _PW_FIXTURES, written, out_dir)
+    _wif(os.path.join(out_dir, "fixtures.js"), _with_batch2_js(_PW_FIXTURES), written, out_dir)
     _wif(os.path.join(fixtures_dir, "qastudio-upload.txt"),
          "QA Studio generated automation fixture.\n", written, out_dir)
     _wif(os.path.join(support_dir, "locators.js"), _PW_LOCATORS_JS, written, out_dir)
@@ -3862,6 +3869,7 @@ module.exports = defineConfig({
       const { beforeRunHook, afterRunHook } = require('cypress-mochawesome-reporter/lib');
       let browserInfo = {};
       const qaStepStore = new Map();
+      const qaPageStore = new Map();
       // Live progress window (cypress/progress.js). With several browsers,
       // run-browsers.js owns the window and this run only reports to it.
       const progress = require('./cypress/progress');
@@ -3935,7 +3943,7 @@ module.exports = defineConfig({
             const steps = (qaStepStore.get(specRel + '::' + title) || []);
             const flakyRun = status === 'passed' && (t.attempts || []).length > 1;
             stories.get(name).tests.push({ title, status: flakyRun ? 'flaky' : status, duration, step: '',
-              steps,
+              steps, page: status === 'failed' ? qaPageStore.get(specRel + '::' + title) || [] : [],
               fullError: status === 'failed' ? (atIdx > 0 ? dlines.slice(0, atIdx) : dlines).join('\\n').trim().slice(0, 4000) : '',
               stack: status === 'failed' && atIdx > 0 ? dlines.slice(atIdx, atIdx + 14).map((l) => l.trim()).join('\\n') : '',
               site: downAt >= 0 ? downMsg.slice(downAt + 19).split('. The site was down')[0] : '',
@@ -3978,8 +3986,9 @@ module.exports = defineConfig({
         // Progress window: which test runs now, and each test's result.
         qaProgress(msg) { progress.event(msg); return null; },
         // Each test's "Step N · …" labels, kept for the detailed report.
-        qaSteps({ spec, title, steps }) {
+        qaSteps({ spec, title, steps, page }) {
           qaStepStore.set(String(spec || '') + '::' + String(title || ''), steps || []);
+          qaPageStore.set(String(spec || '') + '::' + String(title || ''), page || []);
           return null;
         },
         loadLocators: tasks.loadLocators,
@@ -4279,14 +4288,17 @@ function qaSiteDown(title, text) {
 
 // Step labels for the detailed report ("Step N · …", logged by every spec).
 let qaSteps = [];
-beforeEach(() => { qaSteps = []; });
+// What the page showed when a test failed: no tables or typed values.
+const qaPageOutline = eval('(' + __PAGE_OUTLINE_FN__ + ')');
+let qaPage = [];
+beforeEach(() => { qaSteps = []; qaPage = []; });
 Cypress.on('log:added', (attrs) => {
   const msg = String((attrs && attrs.message) || '').replace(/\\*\\*/g, '').trim();
   if (attrs && attrs.name === 'log' && /^Step \\d+ /.test(msg)) qaSteps.push(msg);
 });
 afterEach(function () {
   const t = this.currentTest;
-  cy.task('qaSteps', { spec: Cypress.spec.relative, title: t.title, steps: qaSteps.slice() }, { log: false });
+  cy.task('qaSteps', { spec: Cypress.spec.relative, title: t.title, steps: qaSteps.slice(), page: qaPage }, { log: false });
   // Passed tests get a screenshot too (QA_SCREENSHOTS=failed turns this off).
   if (t.state === 'passed' && String(Cypress.env('QA_SCREENSHOTS') || 'all') !== 'failed') {
     cy.screenshot('passed -- ' + t.title.replace(/[\\/:*?"<>|]/g, ''), { capture: 'viewport', log: false });
@@ -4296,6 +4308,7 @@ afterEach(function () {
 Cypress.on('fail', (err) => {
   try {
     const doc = cy.state('document');
+    if (doc) qaPage = qaPageOutline(doc);
     let text = doc && doc.body ? doc.body.innerText : '';
     if (doc) doc.querySelectorAll('iframe').forEach((f) => {
       try { text += ' ' + f.contentDocument.body.innerText; } catch (e) { /* cross-origin */ }
@@ -5471,7 +5484,7 @@ def build_cypress_project(out_dir, sequenced, cfg, seed_fn, harvest_js,
     _wif(os.path.join(out_dir, ".gitignore"), _CY_GITIGNORE, written, out_dir)
     _wif(os.path.join(out_dir, ".env.example"), _PW_ENV_EXAMPLE, written, out_dir)
     _wif(os.path.join(out_dir, "README.md"), _CY_README, written, out_dir)
-    _wif(os.path.join(support_dir, "e2e.js"), _CY_SUPPORT_E2E, written, out_dir)
+    _wif(os.path.join(support_dir, "e2e.js"), _with_batch2_js(_CY_SUPPORT_E2E), written, out_dir)
     _wif(os.path.join(support_dir, "harvest.js"),
          _CY_HARVEST_HEAD + (harvest_js or "return [];") + _CY_HARVEST_TAIL, written, out_dir)
     _wif(os.path.join(support_dir, "healer.js"),

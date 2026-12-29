@@ -21,6 +21,7 @@ SCHEMA_VERSION = 1
 MAX_BYTES = 32 * 1024 * 1024
 MAX_TESTS = 20000
 MAX_STEPS = 500
+MAX_PAGE = 40           # lines of the page outline
 MAX_FIELD = 10000       # the generated projects cap an error at about 4000 characters
 MAX_SECONDS = 10        # masking a real run takes well under a second
 OMITTED = "[text omitted: size limit]"
@@ -102,6 +103,7 @@ def failures(run):
 def _test(raw, project_dir, text):
     steps = raw.get("steps")
     steps = [text(s) for s in steps[:MAX_STEPS]] if isinstance(steps, list) else []
+    page = raw.get("page")          # buttons, headings and messages shown when it failed
     at = raw.get("failed_step")
     out = {k: text(raw.get(k)) for k in ("story", "browser", "file", "title", "data_set",
                                          "error_type", "error", "stack", "site_down")}
@@ -109,6 +111,7 @@ def _test(raw, project_dir, text):
         status=raw.get("status") if raw.get("status") in STATUSES else "unknown",
         duration_ms=_count(raw.get("duration_ms")),
         steps=steps,
+        page=[text(s) for s in page[:MAX_PAGE]] if isinstance(page, list) else [],
         failed_step=at if type(at) is int and 0 <= at < len(steps) else None,
         screenshot=_artifact(project_dir, raw.get("screenshot")),
         video=_artifact(project_dir, raw.get("video")),

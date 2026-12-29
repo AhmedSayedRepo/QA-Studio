@@ -13576,6 +13576,19 @@ _BATCH9_I18N = {
 for _language, _values in _BATCH9_I18N.items():
     _STRINGS[_language].update(_values)
 
+# The switch for failure_analysis/ai_triage.py.
+_AI_TRIAGE_I18N = {
+    "en": "After that run: ask the AI why unexplained tests failed. It gets the error, the step names, and the page's title, buttons, headings and messages. No screenshots, tables or typed values",
+    "ar": "بعد هذا التشغيل: سؤال الذكاء الاصطناعي عن سبب فشل الاختبارات غير المفسَّرة. يصله نص الخطأ وأسماء الخطوات وعنوان الصفحة وأزرارها وعناوينها ورسائلها، دون لقطات شاشة أو جداول أو قيم مكتوبة",
+    "fr": "Après cette exécution : demander à l'IA pourquoi les tests inexpliqués ont échoué. Elle reçoit l'erreur, le nom des étapes, ainsi que le titre, les boutons, les intertitres et les messages de la page. Ni captures d'écran, ni tableaux, ni valeurs saisies",
+    "tr": "Bu çalıştırmadan sonra: açıklanamayan testlerin neden başarısız olduğunu yapay zekâya sor. Hata metni, adım adları ve sayfanın başlığı, düğmeleri, alt başlıkları ve mesajları gönderilir. Ekran görüntüsü, tablo veya yazılan değer gönderilmez",
+    "es": "Después de esa ejecución: preguntar a la IA por qué fallaron las pruebas sin explicación. Recibe el error, los nombres de los pasos y el título, los botones, los encabezados y los mensajes de la página. Sin capturas, tablas ni valores escritos",
+    "de": "Nach diesem Lauf: die KI fragen, warum ungeklärte Tests fehlgeschlagen sind. Sie erhält den Fehler, die Schrittnamen sowie Titel, Schaltflächen, Überschriften und Meldungen der Seite. Keine Screenshots, Tabellen oder eingegebenen Werte",
+    "nl": "Na die run: de AI vragen waarom onverklaarde tests zijn mislukt. Die krijgt de fout, de stapnamen en de titel, knoppen, koppen en meldingen van de pagina. Geen schermafbeeldingen, tabellen of ingevulde waarden",
+}
+for _language, _value in _AI_TRIAGE_I18N.items():
+    _STRINGS[_language]["auto_ai_triage"] = _value
+
 # Sprint Report: skip translation when titles are already in the report
 # language, retry missed titles, live loader, expandable bug list.
 _SPR_REFINE_I18N = {
