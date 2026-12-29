@@ -15196,6 +15196,19 @@ _WIZARD_I18N = {
 for _language, _values in _WIZARD_I18N.items():
     _STRINGS[_language].update(_values)
 
+# Automation's source cards: why a source is off, in one line.
+_SOURCE_SHORT_I18N = {
+    "en": "Connect in Setup to use it",
+    "ar": "اتصل من الإعداد لاستخدامه",
+    "fr": "Connectez-vous dans Configuration",
+    "tr": "Kullanmak için Kurulum’dan bağlanın",
+    "es": "Conéctate en Configuración",
+    "de": "Zum Nutzen im Setup verbinden",
+    "nl": "Verbind in Setup om te gebruiken",
+}
+for _language, _value in _SOURCE_SHORT_I18N.items():
+    _STRINGS[_language]["auto_source_connect_short"] = _value
+
 # Release notes for the four-step Automation screen and the Run log folds.
 _WIZARD_NOTES_I18N = {
     "en": {"upd_note_auto_wizard": "Automation is now four guided steps: Stories, Website, Output and Check steps. You can go back to any step you've done.", "upd_note_run_log_cases": "The Run log opens the test case being worked on and folds it when it's done."},

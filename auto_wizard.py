@@ -316,6 +316,12 @@ def _page_width(app):
         return 1120.0
 
 
+def is_narrow(app):
+    """A desktop window near its smallest, where the form needs every pixel."""
+    width = getattr(getattr(app, "page", None), "width", None)
+    return isinstance(width, (int, float)) and not platform_caps.is_mobile() and width < 1060
+
+
 def _stepper(app):
     st = state(app)
     stacked = is_remote() or _page_width(app) < 1340
