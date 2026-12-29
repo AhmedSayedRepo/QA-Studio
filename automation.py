@@ -212,9 +212,10 @@ def _target_cards(app):
         cont = ft.Container(
             ft.Column([title, ft.Text(sub, size=10.5, color=T.INK_3, weight=ft.FontWeight.W_500)],
                       spacing=2),
-            # Narrower on a phone so "Playwright" stays on one line.
-            padding=ft.Padding.symmetric(horizontal=8 if platform_caps.is_mobile() else 14,
-                                         vertical=10),
+            # Less padding where space is short, so "Playwright" stays on one line.
+            padding=ft.Padding.symmetric(
+                horizontal=6 if platform_caps.is_mobile() or auto_wizard.is_narrow(app) else 14,
+                vertical=10),
             border_radius=T.R, expand=1, bgcolor=T.CARD_2,
             animate_scale=ft.Animation(110, ft.AnimationCurve.EASE_OUT),
             on_click=lambda e, k=key: pick(k))
@@ -315,11 +316,11 @@ def screen(app):
             ft.Container(
                 ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=14, color=T.INK_2),
                         ft.Text(strings.t("auto_file_setup_hint") if file_source else strings.t("auto_setup_hint"),
-                                size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)],
-                       spacing=6, tight=True, wrap=True,
+                                size=12, color=T.INK_2, weight=ft.FontWeight.BOLD, expand=True)],
+                       spacing=8,            # the icon stays beside the text as it wraps
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                padding=ft.Padding.symmetric(vertical=12, horizontal=14),
-                bgcolor=T.CARD, border_radius=20, border=ft.Border.all(1, T.BORDER)),
+                padding=ft.Padding.symmetric(vertical=8, horizontal=12),
+                bgcolor=T.CARD, border_radius=T.R, border=ft.Border.all(1, T.BORDER)),
             alignment=ft.Alignment.CENTER, visible=not ready,
             padding=ft.Padding.only(top=12))
 
@@ -354,10 +355,12 @@ def screen(app):
                             weight=ft.FontWeight.W_600)
             boxes = [_browser_box("chrome", "Chrome"), _browser_box("edge", "Edge"),
                      _browser_box("firefox", "Firefox")]
-            row = ft.Row([*boxes] if platform_caps.is_mobile() else [label, *boxes], spacing=12,
+            # No room for the label beside the three boxes on a phone or a
+            # small window.
+            short = platform_caps.is_mobile() or auto_wizard.is_narrow(app)
+            row = ft.Row(boxes if short else [label, *boxes], spacing=4 if short else 12,
                          vertical_alignment=ft.CrossAxisAlignment.CENTER)
-            # A phone has no room for the label beside the three boxes.
-            return ft.Column([label, row], spacing=4) if platform_caps.is_mobile() else row
+            return ft.Column([label, row], spacing=4) if short else row
 
         def _screen_picker():
             # Phone / tablet screen the tests (and live inspection) emulate. Saved
@@ -422,8 +425,8 @@ def screen(app):
                         ft.Column([ft.Text(title, size=12.5, weight=ft.FontWeight.BOLD,
                                            color=T.VIOLET_INK if active else T.INK_2),
                                    ft.Text(desc, size=10.5, color=T.INK_3)],
-                                  spacing=2, expand=True)], spacing=8),
-                padding=ft.Padding.symmetric(horizontal=12, vertical=10), expand=True,
+                                  spacing=2, expand=True, tight=True)], spacing=10),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
                 bgcolor=T.VIOLET_SOFT if active else T.CARD_2,
                 border=ft.Border.all(2 if active else 1, T.VIOLET if active else T.BORDER),
                 border_radius=T.R, on_click=(_pick if enabled else None),
@@ -493,20 +496,22 @@ def screen(app):
         source_card = card(ft.Column([
             sec_head("A", strings.t("auto_sec_source")),
             ft.Container(height=10),
-            ft.Row([
+            # One under the other: beside the Activity log (or on a phone) three
+            # side by side squeezed the text into one or two words a line.
+            ft.Column([
                 _source_option("backend",
                                backend_setup.label_for(backend_setup.active(app.creds)),
                                (strings.t("auto_source_backend_desc") if tracker_ok
-                                else strings.t("auto_source_needs_connect")),
+                                else strings.t("auto_source_connect_short")),
                                ft.Icons.CLOUD_OUTLINED, enabled=tracker_ok),
                 *([] if remote else [
                     _source_option("ai", strings.t("auto_source_ai"),
                                    (strings.t("auto_source_ai_desc") if tracker_ok
-                                    else strings.t("auto_source_needs_connect")),
+                                    else strings.t("auto_source_connect_short")),
                                    ft.Icons.AUTO_AWESOME, enabled=tracker_ok)]),
                 _source_option("file", strings.t("auto_source_file"),
                                strings.t("auto_source_file_desc"), ft.Icons.UPLOAD_FILE),
-            ], spacing=10),
+            ], spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ft.Container(height=12),
             source_details,
             *only_tagged,
@@ -966,7 +971,8 @@ def screen(app):
                     *([] if platform_caps.is_mobile() else [log_panel.save_btn(app._save_auto_log)]),
                     _log_tool_btn(ft.Icons.DELETE_OUTLINE, strings.t("auto_clear_log"),
                                  app._clear_auto_log, danger=True)],
-                   spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                   spacing=1 if auto_wizard.is_narrow(app) else 4,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.only(bottom=10),
             margin=ft.Margin.only(bottom=10),
             border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER)))
@@ -1036,7 +1042,8 @@ def screen(app):
         else:
             form = auto_wizard.build(app, panels, app._auto_buttons_ctr, tips)
             body = ft.Row([ft.Container(form, expand=True),
-                           ft.Container(right, width=384)], spacing=22,
+                           ft.Container(right, width=300 if auto_wizard.is_narrow(app) else 384)],
+                          spacing=22,
                           vertical_alignment=ft.CrossAxisAlignment.STRETCH, expand=True)
         if file_source and remote:
             _up = (getattr(app, "_auto_upload", None) or {}).get("name")

@@ -9796,6 +9796,8 @@ class QAStudio:
         # that handle can be kept, same as the previous chip() closure did.
         c = self._auto_count()
         self._auto_count_ctl = {}
+        # A small window narrows the rail: drop the dot so the labels still fit.
+        narrow = auto_wizard.is_narrow(self)
         def tile(key, label, dot_color, tip=None):
             num = ft.Text(str(c[key]), size=20, weight=ft.FontWeight.BOLD, color="#FFFFFF",
                           no_wrap=True)
@@ -9814,14 +9816,16 @@ class QAStudio:
                     # One line, never wrapped mid-word ("Skippe / d" at 4-up):
                     # smaller dot + tight gap, ellipsis for long translations
                     # (the tooltip carries the full meaning).
-                    ft.Row([ft.Text(label, size=10.5, color=T.INK_2, weight=ft.FontWeight.BOLD,
+                    ft.Row([ft.Text(label, size=9.5 if narrow else 10.5, color=T.INK_2,
+                                    weight=ft.FontWeight.BOLD,
                                     expand=True, max_lines=1, no_wrap=True,
                                     overflow=ft.TextOverflow.ELLIPSIS),
-                            ft.Container(width=6, height=6, bgcolor=dot_color, border_radius=4)],
+                            *([] if narrow else
+                              [ft.Container(width=6, height=6, bgcolor=dot_color, border_radius=4)])],
                            spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     num_display,
                 ], spacing=3),
-                padding=ft.Padding.symmetric(vertical=12, horizontal=10),
+                padding=ft.Padding.symmetric(vertical=12, horizontal=5 if narrow else 10),
                 bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER),
                 border_radius=T.R, expand=True, tooltip=tip)
         # Pipeline cards: proof -> replay -> what still needs review -> dupes.
