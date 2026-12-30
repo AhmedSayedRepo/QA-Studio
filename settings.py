@@ -367,7 +367,36 @@ def screen(app):
                             on_click=lambda e: app._reset_prefs())),
         ], spacing=0))
 
-        cards = ([profile, appearance, data, remote] + ([security] if security else [])
+        import claude_link
+        link = []
+        if claude_link.available():
+            def _connect(e):
+                import store
+                import step_review_ui
+                try:
+                    path = claude_link.build(store.CRED_DIR)
+                except OSError as ex:
+                    app._err(strings.t("set_claude_failed", err=str(ex)[:120]))
+                    return
+                if step_review_ui.open_file(path):
+                    app._toast(strings.t("set_claude_opened"))
+                else:
+                    platform_caps.open_folder(store.CRED_DIR)
+                    app._toast(strings.t("set_claude_by_hand"))
+
+            link = [card(ft.Column([
+                ft.Text(strings.t("set_claude"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3),
+                ft.Container(height=4),
+                srow(strings.t("set_claude_title"), strings.t("set_claude_desc"),
+                     ghost_btn(strings.t("set_claude_connect"), icon=_ic("CABLE", "LINK"), ignore_ro=True, on_click=_connect)),
+                divider(),
+                srow(strings.t("set_claude_other"), strings.t("set_claude_other_desc"),
+                     ghost_btn(strings.t("set_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED, ignore_ro=True,
+                               on_click=lambda e: app._copy_text_to_clipboard(
+                                   claude_link.config(), strings.t("set_claude_copied")))),
+            ], spacing=0))]
+
+        cards = ([profile, appearance, data, remote] + link + ([security] if security else [])
                  + ([device_security] if device_security else []) + [reset])
         body = ft.Column(cards, spacing=16, scroll=ft.ScrollMode.AUTO, expand=True)
         return app.shell(strings.t("settings"), strings.t("set_subtitle"), body)

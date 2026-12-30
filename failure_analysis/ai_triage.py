@@ -106,10 +106,15 @@ def facts_of(analysis):
     def lines(name):
         return [_mask(x) for x in runtime_value(c, name).split("\n") if x]
 
+    return clean(c.test_name, lines("steps"), c.action, c.error_message, lines("page"))
+
+
+def clean(test, steps, failed_step, error, page):
+    """What may leave the PC about a failure, for an AI provider or over MCP."""
     # " · x" ends a data-driven test's name: x is the row's value.
-    return {"test": _mask(c.test_name.split(" · ")[0]), "steps": [_step(s) for s in lines("steps")],
-            "failed_step": _step(_mask(c.action)), "error": _mask(_error(c.error_message))[:MAX_ERROR],
-            "page": lines("page")}
+    return {"test": _mask(test.split(" · ")[0]), "steps": [_step(_mask(s)) for s in steps],
+            "failed_step": _step(_mask(failed_step)), "error": _mask(_error(error))[:MAX_ERROR],
+            "page": [_mask(x) for x in page]}
 
 
 def _step(label):
