@@ -2896,6 +2896,7 @@ const TD = 'style="padding:9px 6px;font-size:13px;color:' + C.ink + ';border-bot
 // mode 'email': images by cid:; mode 'file': images inlined (self-contained page).
 function buildHtml(run, mode, detailName) {
   const t = totals(run);
+  const [width, shotWidth] = mode === 'file' ? [1040, 760] : [680, 560];  // the page is as wide as the detailed report
   // A run where every test was skipped did NOT pass.
   const ok = !t.failed && !(t.total && t.skipped === t.total);
   const rate = t.total ? Math.round(((t.passed) / t.total) * 100) : 0;
@@ -2943,7 +2944,7 @@ function buildHtml(run, mode, detailName) {
     let img = '';
     if (x.screenshot && exists(x.screenshot) && shots < MAX_SHOTS) {
       const src = mode === 'email' ? 'cid:shot' + i : dataUri(x.screenshot);
-      if (src) { img = '<img src="' + src + '" alt="Screenshot" style="display:block;width:100%;max-width:560px;margin-top:10px;border:1px solid ' + C.line + ';border-radius:10px">'; shots++; x._cid = 'shot' + i; }
+      if (src) { img = '<img src="' + src + '" alt="Screenshot" style="display:block;width:100%;max-width:' + shotWidth + 'px;margin-top:10px;border:1px solid ' + C.line + ';border-radius:10px">'; shots++; x._cid = 'shot' + i; }
     }
     return '<div style="' + PANEL + ';padding:14px 16px;margin-bottom:12px">'
       + '<div style="font-size:15px;font-weight:700;color:' + C.ink + '">' + esc(x.title) + '</div>'
@@ -2982,8 +2983,8 @@ function buildHtml(run, mode, detailName) {
 
   const back = ok ? BACK.ok : BACK.bad;
   const body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="' + (mode === 'file' ? '' : back + ';') + 'padding:28px 10px">'
-    + '<tr><td align="center"><table class="glass" role="presentation" width="680" cellpadding="0" cellspacing="0" '
-    + 'style="max-width:680px;width:100%;' + OUTER + ';font-family:' + FONT + '">'
+    + '<tr><td align="center"><table class="glass" role="presentation" width="' + width + '" cellpadding="0" cellspacing="0" '
+    + 'style="max-width:' + width + 'px;width:100%;' + OUTER + ';font-family:' + FONT + '">'
     + head + banner + kpis + failures + stories + allTests + env + foot + '</table></td></tr></table>';
   if (mode !== 'file') return body;
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'

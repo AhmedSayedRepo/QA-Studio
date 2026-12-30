@@ -193,6 +193,13 @@ class JavaScriptReport(TempProject):
             self.assertNotIn("healer.js:260", html, page)
             self.assertNotIn("<b>button</b>", html, page)
 
+    def test_the_page_is_wider_than_the_email(self):
+        page, mail = (self.node(self.RUN + "console.log(m.buildHtml(run, '%s'))" % mode) for mode in ("file", "email"))
+        self.assertIn('width="1040"', page)
+        self.assertIn("max-width:1040px", page)
+        self.assertNotIn("1040", mail)
+        self.assertIn("max-width:680px", mail)
+
     def test_the_summary_leaves_the_raw_error_to_the_detailed_report(self):
         out = self.node(self.RUN + "console.log(m.buildHtml(run, 'email'))")
         self.assertNotIn("Could not resolve step", out)

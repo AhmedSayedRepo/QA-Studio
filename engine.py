@@ -21865,6 +21865,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
     private String html(String mode, String detailRel) {
         boolean email = "email".equals(mode);
+        int width = email ? 680 : 1040, shotWidth = email ? 560 : 760;   // the page is as wide as the detailed report
         int total = passed + failed + skipped;
         long dur = System.currentTimeMillis() - start;
         String logo = LOGO.isFile() ? (email ? "cid:qa-logo" : dataUri(LOGO)) : "";
@@ -21909,7 +21910,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 if (shot != null && shot.isFile() && shots < MAX_SHOTS) {
                     t.cid = "shot" + i;
                     String src = email ? "cid:" + t.cid : dataUri(shot);
-                    img = "<img src=\\"" + src + "\\" alt=\\"Screenshot\\" style=\\"display:block;width:100%;max-width:560px;margin-top:10px;border:1px solid " + LINE + ";border-radius:10px\\">";
+                    img = "<img src=\\"" + src + "\\" alt=\\"Screenshot\\" style=\\"display:block;width:100%;max-width:" + shotWidth + "px;margin-top:10px;border:1px solid " + LINE + ";border-radius:10px\\">";
                     shots++;
                 }
                 fails.append("<div style=\\"").append(PANEL).append(";padding:14px 16px;margin-bottom:12px\\">")
@@ -21980,8 +21981,8 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
         String back = bad() ? BACK_BAD : BACK_OK;
         String body = "<table role=\\"presentation\\" width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"" + (email ? back + ";" : "")
-            + "padding:28px 10px\\"><tr><td align=\\"center\\"><table class=\\"glass\\" role=\\"presentation\\" width=\\"680\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
-            + "style=\\"max-width:680px;width:100%;" + OUTER + ";font-family:" + FONT + "\\">"
+            + "padding:28px 10px\\"><tr><td align=\\"center\\"><table class=\\"glass\\" role=\\"presentation\\" width=\\"" + width + "\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
+            + "style=\\"max-width:" + width + "px;width:100%;" + OUTER + ";font-family:" + FONT + "\\">"
             + h + "</table></td></tr></table>";
         if (email) return body;
         return "<!doctype html><html lang=\\"en\\"><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
