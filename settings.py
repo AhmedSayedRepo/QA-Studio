@@ -370,25 +370,13 @@ def screen(app):
         import claude_link
         link = []
         if claude_link.available():
-            def _connect(e):
-                import store
-                import step_review_ui
-                try:
-                    path = claude_link.build(store.CRED_DIR)
-                except OSError as ex:
-                    app._err(strings.t("set_claude_failed", err=str(ex)[:120]))
-                    return
-                if step_review_ui.open_file(path):
-                    app._toast(strings.t("set_claude_opened"))
-                else:
-                    platform_caps.open_folder(store.CRED_DIR)
-                    app._toast(strings.t("set_claude_by_hand"))
-
+            import claude_link_ui
             link = [card(ft.Column([
                 ft.Text(strings.t("set_claude"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3),
                 ft.Container(height=4),
                 srow(strings.t("set_claude_title"), strings.t("set_claude_desc"),
-                     ghost_btn(strings.t("set_claude_connect"), icon=_ic("CABLE", "LINK"), ignore_ro=True, on_click=_connect)),
+                     ghost_btn(strings.t("set_claude_connect"), icon=_ic("CABLE", "LINK"), ignore_ro=True,
+                               on_click=lambda e: claude_link_ui.connect(app))),
                 divider(),
                 srow(strings.t("set_claude_other"), strings.t("set_claude_other_desc"),
                      ghost_btn(strings.t("set_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED, ignore_ro=True,

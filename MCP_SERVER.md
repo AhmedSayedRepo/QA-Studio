@@ -4,6 +4,10 @@ Settings > Connect to Claude builds `qa-studio.mcpb` and opens it. Claude's
 desktop app shows what it can do and asks before installing. "Copy settings"
 gives the `mcpServers` entry for other MCP apps.
 
+On some PCs Windows has no app for `.mcpb`. Then the file isn't opened, and the
+dialog (`claude_link_ui.py`) gives the steps by hand: Settings > Desktop app >
+Extensions > Manage > Advanced settings > Install Extension…
+
 | Tool | Gives |
 | --- | --- |
 | `list_projects` | The tracker's projects and the one used last |

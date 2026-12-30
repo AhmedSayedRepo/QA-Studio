@@ -125,6 +125,20 @@ def open_folder(path):
     return False
 
 
+def opens_with_an_app(extension):
+    """Whether an app is registered for a file type. Opening a file without one
+    makes Windows ask "Pick an app". Always True where that can't be asked."""
+    if not is_windows():
+        return True
+    try:
+        import ctypes
+        name, size = ctypes.create_unicode_buffer(512), ctypes.c_ulong(512)
+        # ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID: also answers for Store apps.
+        return ctypes.windll.shlwapi.AssocQueryStringW(0x400, 20, extension, None, name, ctypes.byref(size)) == 0
+    except Exception:
+        return True
+
+
 def reveal_export(page, path):
     """MOBILE_PLAN.md Phase 0: every export writer (Regression/Sprint Plan/
     AI Usage/Task Manager) hands back a path under a local app-data folder.
