@@ -12,6 +12,7 @@ import backend_setup
 import platform_caps
 import auto_wizard
 import failures_ui
+import site_explorer_ui
 from ui import card, empty_state, sec_head, _btn_shadow, primary_btn, green_btn, ghost_btn
 
 
@@ -458,7 +459,10 @@ def screen(app):
                                      on_click=lambda e: app._browse_auto_upload(e, data=True))]
                           if remote else []),
                         ghost_btn(strings.t("auto_copy_prompt"), icon=ft.Icons.CONTENT_COPY,
-                                  on_click=app._copy_external_case_prompt)],
+                                  on_click=app._copy_external_case_prompt),
+                        *([] if remote else [
+                            ghost_btn(strings.t("sx_open"), icon=ft.Icons.TRAVEL_EXPLORE,
+                                      on_click=lambda e: site_explorer_ui.open_explorer(app))])],
                        spacing=8, wrap=True),
                 *([ft.Container(height=5),
                    ft.Text(strings.t("auto_data_file", name=(getattr(app, "_auto_upload", None) or {}).get("data_name")),
