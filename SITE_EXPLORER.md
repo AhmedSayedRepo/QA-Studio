@@ -1,12 +1,14 @@
 # Explore the site
 
-Automation > Source > Test-case file > **Explore the site** (desktop only).
+Automation > Source > **Explore the site**, under every source (desktop only).
 Give it a site and, if it needs one, a test account. It reads the pages, the AI
-writes test cases, and you choose which to keep.
+writes test cases, and you choose which to keep. With a user story or a BRD the
+cases check its business rules.
 
 | File | Job |
 |---|---|
 | `site_explorer.py` | the crawl, the AI question, the checks on its answer, saving |
+| `business_rules.py` | reading stories and documents, and finding their rules |
 | `site_explorer_ui.py` | the dialog |
 
 ## What it does on the site
@@ -16,16 +18,26 @@ writes test cases, and you choose which to keep.
 - Skips links that sign out, delete, cancel, approve or download, in the seven UI languages, by their text and address. A site where an innocent-looking link changes data can still be changed, so use a test account.
 - Sign-in with a two-factor code isn't supported yet.
 
+## Business rules
+
+- **Stories**: the ones picked in the Source step (`app._auto_selected`), from any tracker. Title, description and acceptance criteria are read. Nothing in the tracker changes.
+- **Documents**: `.docx`, `.pdf`, `.txt` and `.md`, up to 25 MB. Not read: the old `.doc`, a scanned PDF (it has no text), a file with a password. `pypdf` is installed on the first PDF when it's missing.
+- The AI lists the rules that can be checked on the pages and the words to look for. Pages whose links match those words are opened first.
+- Each case says which rule it checks (also in the file, column "Business Rule"). Rules without a case are listed under the cases. A rule about sending a form needs the option for forms.
+- At most 60 rules and 120,000 characters. The dialog says when text was cut.
+- **Missing steps** aren't handled here: when Generate can't do a step on the live page, `step_review.py` suggests the steps that come first and you choose. What you choose is used for the scripts, never written to the tracker.
+
 ## What the AI gets
 
-Page addresses, titles, headings, and the names of links, fields and buttons. Never field values, tables, page text or
+The text of the stories and documents, without emails, tokens and the test account. Pictures are never sent. Of the site:
+page addresses, titles, headings, and the names of links, fields and buttons. Never field values, tables, page text or
 screenshots. Emails, long numbers, tokens and the test user's name are masked. A name shown as a heading or a link is sent.
 
 ## What is kept of its answer
 
 A case is dropped when it opens a page or uses a control that wasn't seen, or repeats one from the selected file or the
-same run. Without "Also write cases that fill in and send forms", a case may only open pages and click links. When an
-expected text wasn't seen on the site, the case is marked and not ticked.
+same run or in the picked stories. Without "Also write cases that fill in and send forms", a case may only open pages and click links. When an
+expected text wasn't seen on the site and isn't quoted in the rule, the case is marked and not ticked.
 
 ## Saving
 

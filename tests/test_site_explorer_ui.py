@@ -11,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend_setup as B  # noqa: E402
+import business_rules as R  # noqa: E402
 import site_explorer as X  # noqa: E402
 import strings  # noqa: E402
 from test_failures_ui import walk  # noqa: E402
@@ -30,12 +31,12 @@ class Dialog(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.explored, self.wrote = [], []
+        self.explored, self.wrote, self.look, self.asked, self.uncovered = [], [], [], [], []
         cases = [dict(case("One", HOME), check=False), dict(case("Two", HOME), check=True)]
         site = {"pages": [PAGE], "broken": [], "timed_out": False}
         for where, name, fn in (
-                (X, "explore", lambda *a, **k: self.explored.append(a) or site),
-                (X, "write_cases", lambda *a, **k: {"cases": cases, "repeated": 0, "dropped": 0, "error": ""}),
+                (X, "explore", lambda *a, **k: self.explored.append(a) or self.look.append(k["look_for"]) or site),
+                (X, "write_cases", lambda *a, **k: self.asked.append(k) or {"cases": cases, "repeated": 0, "dropped": 0, "error": "", "uncovered": self.uncovered}),
                 (X, "save_to_tracker", lambda ops, p, plan, story, c: self.wrote.append((plan, story, [x["title"] for x in c]))
                  or {"created": ["T-1"], "existed": 0, "failed": []}),
                 (B, "generation_ops", lambda app: None), (B, "fetch_plans", lambda app, p: [{"id": 7, "name": "P"}]),
@@ -107,6 +108,66 @@ class Dialog(unittest.TestCase):
         self.app._site_explorer._work()
         self.assertNotIn(strings.t("sx_to_tracker", where=B.case_store_label(self.app)), self.texts() + str(
             [getattr(c, "content", "") for c in self.controls()]))
+
+    # ── with a story or a BRD ──
+    def rules(self, *rules, cut=False):
+        """The picked story read, and the AI's rules, without a tracker or an AI."""
+        self.read, self.asked_for = [], []
+        for name, fn in (("read_stories", lambda app, st: self.read.append([s["id"] for s in st]) or [(s["id"], "text") for s in st]),
+                         ("existing_titles", lambda app, st: ["Already there"]),
+                         ("find_rules", lambda docs, ask, **k: self.asked_for.append((docs, k["hide"]))
+                          or {"rules": list(rules), "look_for": ["orders"], "cut": cut})):
+            p = mock.patch.object(R, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_story_picked_in_the_source_step_is_used(self):
+        rule = {"rule": "Orders are listed", "from": "12"}
+        self.rules(rule)
+        self.uncovered.append(rule)
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.open()
+        self.assertIn("[12] Orders", self.texts())
+        self.press("sx_start")
+        self.assertEqual((self.read, self.look), ([[12]], [["orders"]]))
+        self.assertEqual(self.asked_for[0], ([(12, "text")], ("demo", "pw")))
+        self.assertEqual((self.asked[0]["rules"], self.asked[0]["existing"]), ([rule], ["Already there"]))
+        self.assertIn("12: Orders are listed", self.texts())
+        self.press("sx_to_tracker", where=B.case_store_label(self.app))         # its plan and story are filled in, not written
+        plan, story = [c for c in self.controls() if isinstance(c, ft.Dropdown)]
+        self.assertEqual((plan.value, story.value, self.wrote), ("7", "12", []))
+
+    def test_a_story_can_be_left_out(self):
+        self.rules()
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.open()
+        [c for c in self.controls() if getattr(c, "tooltip", None) == strings.t("sx_leave_out")][0].on_click(None)
+        self.press("sx_start")
+        self.assertEqual((self.read, self.asked_for), ([], []))
+
+    def test_a_brd_is_attached_and_one_that_cannot_be_read_is_said(self):
+        self.rules()
+        brd, old = (os.path.join(self.dir.name, n) for n in ("brd.txt", "old.doc"))
+        for path in (brd, old):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("An order needs an address.")
+        self.open()
+        for path in (old, brd):
+            with mock.patch.object(U.image_assets, "choose_file", lambda app, title, kinds, ready, on_error=None: ready(path)):
+                self.press("sx_attach")
+            if path == old:
+                self.assertIn(strings.t("sx_doc_type", name="old.doc"), self.texts())
+        self.assertNotIn(strings.t("sx_doc_type", name="old.doc"), self.texts())
+        self.press("sx_start")
+        self.assertEqual(self.asked_for[0][0], [("brd.txt", "An order needs an address.")])
+        self.assertIn(strings.t("sx_no_rules"), self.texts())
+
+    def test_the_saved_file_becomes_the_source(self):
+        self.app.auto_source_mode = "backend"
+        self.open()
+        self.press("sx_start")
+        self.press("sx_to_file")
+        self.assertEqual(self.app.auto_source_mode, "file")
 
     def test_a_failure_is_said_in_words(self):
         self.open()

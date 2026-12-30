@@ -5,7 +5,9 @@ import os
 import flet as ft
 
 import backend_setup
+import business_rules
 import engine as E
+import image_assets
 import site_explorer as X
 import strings
 import theme as T
@@ -20,6 +22,7 @@ def open_explorer(app):
     seen = app.__dict__.get("_site_explorer") or _Explorer(app)
     app._site_explorer = seen
     if not seen.running and not seen.found:
+        seen.without = set()
         seen._setup()           # with what the Automation screen says now
     seen.show()
 
@@ -37,11 +40,13 @@ class _Explorer:
         self.running = self.stopping = False
         self.limit, self.forms = 25, False
         self.found = None
+        self.documents = []             # [(file name, text)]
+        self.without = set()            # ids of picked stories to leave out
         self._setup()
 
     def show(self):
         self.app._show_dialog(ft.AlertDialog(
-            modal=True, content=self.body,
+            modal=True, scrollable=True, content=self.body,
             title=ft.Row([ft.Icon(ft.Icons.TRAVEL_EXPLORE, size=20, color=T.VIOLET), self.title,
                           ft.IconButton(ft.Icons.CLOSE, icon_size=18, icon_color=T.INK_3, tooltip=strings.t("ft_close"),
                                         on_click=lambda e: self.app._close_dialog())], spacing=10)))
@@ -51,6 +56,60 @@ class _Explorer:
         self.body.content = ft.Column(list(controls), spacing=12, tight=True,
                                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         _refresh(self.title, self.body)
+
+    # ── what it should do ─────────────────────────────────────────────────
+    def _stories(self):
+        """The stories picked in the first Automation step."""
+        app = self.app
+        if not backend_setup.tracker_available(app):
+            return []
+        return [s for s in getattr(app, "_auto_selected", None) or [] if s["id"] not in self.without]
+
+    def _rules_box(self):
+        said, chips = _text("", 12, T.RED, visible=False), ft.Row([], spacing=8, run_spacing=8, wrap=True)
+
+        def chip(icon, text, drop):
+            def gone(e):
+                drop()
+                draw()
+            return ft.Container(ft.Row([ft.Icon(icon, size=15, color=T.VIOLET), _text(text, 12, T.INK),
+                                        ft.IconButton(ft.Icons.CLOSE, icon_size=14, icon_color=T.INK_3, width=26, height=26, padding=0,
+                                                      tooltip=strings.t("sx_leave_out"), on_click=gone)], spacing=6, tight=True),
+                                bgcolor=T.VIOLET_SOFT, border_radius=T.R, padding=ft.Padding.only(left=10, right=4, top=2, bottom=2))
+
+        def draw():
+            chips.controls = [chip(ft.Icons.BOOKMARK_OUTLINE, "[%s] %s" % (s["id"], (s.get("title") or "")[:60]),
+                                   lambda s=s: self.without.add(s["id"])) for s in self._stories()]
+            chips.controls += [chip(ft.Icons.DESCRIPTION_OUTLINED, d[0], lambda d=d: self.documents.remove(d)) for d in self.documents]
+            if not chips.controls and backend_setup.tracker_available(self.app) and not getattr(self.app, "_auto_selected", None):
+                chips.controls = [_text(strings.t("sx_pick_story"), 12)]
+            self.app.ui_safe(lambda: _refresh(chips, said))
+
+        def add(path):
+            def work():
+                said.visible, said.value, said.color = True, strings.t("sx_loading"), T.INK_2
+                self.app.ui_safe(lambda: _refresh(said))
+                try:
+                    text = business_rules.read_file(path)
+                    self.documents = [d for d in self.documents if d[0] != os.path.basename(path)] + [(os.path.basename(path), text)]
+                    said.visible = False
+                except business_rules.CannotRead as exc:
+                    said.value, said.color = self._cannot_read(exc), T.RED
+                draw()
+            self.app._bg(work)
+
+        def browse(e):
+            image_assets.choose_file(self.app, strings.t("sx_attach"), list(business_rules.EXTENSIONS), add,
+                                     on_error=lambda: self.app._toast(strings.t("file_picker_unavailable")))
+        draw()
+        return _box(ft.Column([
+            _text(strings.t("sx_rules"), color=T.INK, bold=True), _text(strings.t("sx_rules_note"), 11.5), chips,
+            ft.Row([ghost_btn(strings.t("sx_attach"), icon=ft.Icons.ATTACH_FILE, on_click=browse),
+                    _text(strings.t("sx_attach_kinds"), 11.5)], spacing=8), said], spacing=8, tight=True))
+
+    @staticmethod
+    def _cannot_read(exc):
+        return strings.t("sx_doc_" + exc.why, name=exc.name)
 
     # ── where to look ─────────────────────────────────────────────────────
     def _setup(self, e=None, problem=""):
@@ -85,6 +144,7 @@ class _Explorer:
                 self._setup(problem=strings.t("sx_need_ai"))
                 return
             app._save_git_creds()
+            self.picked_stories, self.read_docs = self._stories(), list(self.documents)
             self.running, self.stopping = True, False
             self._progress()
             app._bg(self._work)
@@ -93,6 +153,7 @@ class _Explorer:
                   *([_box(_text(problem, color=T.INK), T.RED_SOFT, T.RED)] if problem else []),
                   ft.Container(site, padding=ft.Padding.only(top=4)), login, ft.Row([user, password], spacing=12),
                   _text(strings.t("sx_login_note"), 11.5),
+                  self._rules_box(),
                   ft.Row([pages], spacing=12), forms,
                   ft.Row([primary_btn(strings.t("sx_start"), icon=ft.Icons.TRAVEL_EXPLORE, on_click=start)],
                          alignment=ft.MainAxisAlignment.END))
@@ -125,14 +186,27 @@ class _Explorer:
             return E.ai_complete(prompt, max_tokens=8000, want_json=True, usage_tag="site_explore", on_retry=lambda m: self._say(str(m)))
         try:
             login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass}
+            stopped = lambda: self.stopping     # noqa: E731
+            rules, existing = {"rules": [], "look_for": [], "cut": False}, []
+            if backend_setup.automation_uses_file_source(app):
+                existing = X.titles_of(app.auto_test_case_file)
+            if self.picked_stories or self.read_docs:
+                self._say(strings.t("sx_reading"))
+                texts = business_rules.read_stories(app, self.picked_stories) if self.picked_stories else []
+                existing += business_rules.existing_titles(app, self.picked_stories) if self.picked_stories else []
+                rules = business_rules.find_rules(texts + self.read_docs, ask, hide=(app.auto_login_user, app.auto_login_pass),
+                                                  should_stop=stopped)
             site = X.explore(app.auto_site_url, login, self.limit, cb=lambda *a, **k: step(*a) if len(a) == 3 else None,
-                             should_stop=lambda: self.stopping)
+                             should_stop=stopped, look_for=rules["look_for"])
             if not site["pages"]:
                 raise X.CannotExplore(strings.t("sx_no_pages"))
-            cases = X.write_cases(site["pages"], ask, existing=X.titles_of(app.auto_test_case_file), forms=self.forms,
-                                  language=E.out_lang_name(), should_stop=lambda: self.stopping, cb=step)
-            self.found = dict(site, **cases)
+            cases = X.write_cases(site["pages"], ask, existing=existing, forms=self.forms,
+                                  language=E.out_lang_name(), should_stop=stopped, cb=step, rules=rules["rules"])
+            self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"], with_forms=self.forms,
+                              asked=bool(self.picked_stories or self.read_docs), **cases)
             self.picked = [not c["check"] for c in cases["cases"]]
+        except business_rules.CannotRead as exc:
+            problem = self._cannot_read(exc)
         except Exception as exc:
             problem = strings.t("sx_failed", err=str(exc)[:300] or type(exc).__name__)
         self.running = False
@@ -142,6 +216,8 @@ class _Explorer:
     def _results(self, e=None):
         found, cases = self.found, self.found["cases"]
         notes = [strings.t("sx_found", pages=len(found["pages"]), cases=len(cases))]
+        if found["rules"]:
+            notes.append(strings.t("sx_covered", n=found["rules"] - len(found["uncovered"]), total=found["rules"]))
         if found["repeated"]:
             notes.append(strings.t("sx_repeated", n=found["repeated"]))
         if found["dropped"]:
@@ -150,6 +226,16 @@ class _Explorer:
             notes.append(strings.t("sx_time"))
         warn = [strings.t("sx_failed", err=found["error"][:300])] if found["error"] else []
         warn += [strings.t("sx_broken", url=b["url"], status=b["status"], page=b["from"]) for b in found["broken"][:5]]
+        if found["asked"] and not found["rules"]:
+            warn.append(strings.t("sx_no_rules"))
+        if found["cut"]:
+            warn.append(strings.t("sx_rules_cut"))
+        rows = [self._row(i, c) for i, c in enumerate(cases)]
+        if found["uncovered"]:
+            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": "), 12) for r in found["uncovered"]]
+            rows.append(_box(ft.Column([
+                _text(strings.t("sx_uncovered", n=len(left)), 12.5, T.INK, True),
+                *([] if found["with_forms"] else [_text(strings.t("sx_uncovered_forms"), 11.5)]), *left], spacing=4, tight=True)))
         self.keep = _text("", 12)
         self._count()
         app = self.app
@@ -161,7 +247,7 @@ class _Explorer:
             actions.append(primary_btn(strings.t("sx_to_file"), icon=ft.Icons.SAVE_ALT, on_click=self._to_file))
         self._put(strings.t("sx_results"), _text(" ".join(notes), color=T.INK),
                   *([_box(ft.Column([_text(w, color=T.INK) for w in warn], spacing=4, tight=True), T.AMBER_SOFT, T.AMBER)] if warn else []),
-                  ft.Column([self._row(i, c) for i, c in enumerate(cases)], spacing=8, height=360 if len(cases) > 3 else None,
+                  ft.Column(rows, spacing=8, height=360 if len(rows) > 3 or len(found["uncovered"]) > 5 else None,
                             scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                   self.keep, ft.Row(actions, spacing=8))
 
@@ -178,6 +264,7 @@ class _Explorer:
         return _box(ft.Column([
             ft.Row([ft.Checkbox(value=self.picked[i], active_color=T.VIOLET, on_change=tick),
                     _text(case["title"], 13, T.INK, True, expand=True)], spacing=4),
+            *([_text(strings.t("sx_rule", rule=case["rule"]), 11.5, T.VIOLET_INK)] if case.get("rule") else []),
             *([_text(strings.t("sx_check"), 11.5, T.AMBER)] if case["check"] else []), *steps], spacing=4, tight=True))
 
     def _chosen(self):
@@ -197,6 +284,7 @@ class _Explorer:
             app._toast(strings.t("sx_failed", err=exc))
             return
         app._close_dialog()
+        app.auto_source_mode = "file"           # also when it was started from the tracker's stories
         app._set_auto_test_case_file(path)
         app._toast(strings.t("sx_saved", n=len(chosen), file=path))
 
@@ -230,12 +318,19 @@ class _Explorer:
 
         def load_plans():
             try:
-                fill(plans, app._plans or backend_setup.fetch_plans(app, app.project))
-                draw()
+                rows = app._plans or backend_setup.fetch_plans(app, app.project)
+                fill(plans, rows)
+                # One story explored: that is where its cases belong. Shown, and the user still presses.
+                one = self.picked_stories[0] if len(self.picked_stories) == 1 else {}
+                if one.get("plan_id") and any(str(r["id"]) == str(one["plan_id"]) for r in rows):
+                    plans.value = str(one["plan_id"])
+                    pick_plan(plans.value, str(one["id"]))
+                else:
+                    draw()
             except Exception as exc:
                 draw(bad(exc))
 
-        def pick_plan(value):
+        def pick_plan(value, wanted=None):
             at.update(plan=value, story=None)
             stories.value, stories.options = None, []
             draw(_text(strings.t("sx_loading")))
@@ -247,6 +342,8 @@ class _Explorer:
                     rows, problem = [], bad(exc)
                 if at["plan"] == value:                 # another plan was picked meanwhile
                     fill(stories, rows)
+                    if any(str(r["id"]) == wanted for r in rows):
+                        stories.value = at["story"] = wanted
                     draw(*([problem] if problem else [] if rows else [_text(strings.t("sx_no_stories"))]))
             app._bg(work)
 

@@ -483,6 +483,13 @@ def screen(app):
                             weight=ft.FontWeight.W_500),
                     ft.Container(height=8),
                     source_details], spacing=0)
+            if not remote:
+                source_details = ft.Column([
+                    source_details, ft.Container(height=10),
+                    ft.Row([ghost_btn(strings.t("sx_open"), icon=ft.Icons.TRAVEL_EXPLORE,
+                                      on_click=lambda e: site_explorer_ui.open_explorer(app)),
+                            ft.Text(strings.t("sx_open_hint"), size=10.5, color=T.INK_3, expand=True,
+                                    weight=ft.FontWeight.W_500)], spacing=10)], spacing=0)
 
         def _flip_only_automation(e):
             # Saved immediately; read by the worker when loading cases (no render).
