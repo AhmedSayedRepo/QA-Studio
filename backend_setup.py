@@ -989,6 +989,47 @@ def create_child_tasks(app, items, project=None):
     return {"ok": len(made), "created": made, "errors": errors}
 
 
+def can_file_bugs(app):
+    """Whether a bug can be filed in the connected tracker (else: copy only)."""
+    if getattr(app, "readonly", False) or not tracker_available(app):
+        return False
+    try:
+        return get_backend(app).supports("create_bug")
+    except Exception:
+        return False
+
+
+def find_similar_bugs(app, summary):
+    """Open bugs that look like this one, the closest first."""
+    import bug_report
+    backend = get_backend(app)
+    return bug_report.similar(summary, backend.find_bugs(_as_project(backend, app.project), summary))
+
+
+def file_bug(app, bug, screenshot=None):
+    """File `bug` (bug_report.draft) where the stories live, link it to its story
+    and attach `screenshot` (name, bytes). Returns {"ok", "key", "url", "error",
+    "notes"}; notes say what failed AFTER the bug existed."""
+    def words(exc):
+        full = getattr(exc, "full_message", None)
+        return full() if callable(full) else str(exc) or type(exc).__name__
+    try:
+        backend = get_backend(app)
+        project = _as_project(backend, app.project)
+        ref = backend.create_bug(project, bug)
+    except Exception as exc:                      # noqa: BLE001 - surfaced to UI
+        return {"ok": False, "key": "", "url": "", "error": words(exc), "notes": []}
+    notes = []
+    for wanted, step, args in ((bug.get("story_id"), "link_bug", (bug.get("story_id"),)),
+                               (screenshot, "attach_to_bug", screenshot or ())):
+        if wanted:
+            try:
+                getattr(backend, step)(project, ref, *args)
+            except Exception as exc:              # noqa: BLE001 - the bug itself is filed
+                notes.append(words(exc))
+    return {"ok": True, "key": ref.key, "url": item_url(app, ref.key), "error": "", "notes": notes}
+
+
 def fetch_task_stats(app, iteration_path=None, assignee=None,
                      start_date=None, end_date=None, project=None):
     """Task Manager stats in engine's dict shape.

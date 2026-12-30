@@ -125,7 +125,7 @@ class XrayBackend(JiraZephyrBackend):
         # survives a round-trip — unlike Azure.
         Capability.STEP_TEST_DATA,
         # Sub-task listing/editing is pure Jira (inherited), so Xray has it too.
-        Capability.EDIT_SUBTASKS,
+        Capability.EDIT_SUBTASKS, Capability.CREATE_BUG,
     })
 
     def __init__(self, site="", email="", api_token="",

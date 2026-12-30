@@ -11,6 +11,7 @@ import strings
 import backend_setup
 import platform_caps
 import auto_wizard
+import failures_ui
 from ui import card, empty_state, sec_head, _btn_shadow, primary_btn, green_btn, ghost_btn
 
 
@@ -253,6 +254,14 @@ def refresh_run_ui(app, starting=False):
             rctr.content = body
             rctr.visible = body is not None
             rctr.update()
+        except Exception:
+            pass
+    fctr = getattr(app, "_auto_failed_ctr", None)
+    if fctr is not None:
+        try:
+            fctr.content = failures_ui.button_content(app)
+            fctr.visible = fctr.content is not None
+            fctr.update()
         except Exception:
             pass
     col = getattr(app, "_auto_log_col", None)
@@ -1022,12 +1031,16 @@ def screen(app):
         _banner_body = _result_banner_content(app)
         app._auto_result_ctr = ft.Container(_banner_body, height=48, margin=ft.Margin.only(bottom=10),
                                             visible=_banner_body is not None)
+        # "Review failed tests (3)": only when the last run in this folder had some.
+        _failed_btn = failures_ui.button_content(app)
+        app._auto_failed_ctr = ft.Container(_failed_btn, margin=ft.Margin.only(bottom=10), visible=_failed_btn is not None)
 
         right = card(ft.Column([
             ft.Container(app._auto_counts_header(), height=76),
             ft.Container(height=12),
             ft.Container(log_toolbar, height=50),
             app._auto_result_ctr,
+            app._auto_failed_ctr,
             # NOT wrapped in its own ft.SelectionArea — shell() already wraps
             # the entire screen body in one outer SelectionArea, so this text
             # is already selectable (drag-select + Ctrl+C), same as run.py/

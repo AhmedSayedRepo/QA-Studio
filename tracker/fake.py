@@ -58,6 +58,7 @@ class FakeBackend(Backend):
         #: Every mutating call is appended here — lets a test assert on the
         #: SEQUENCE of backend calls (e.g. "dedupe deleted before it created").
         self.calls: List[str] = []
+        self.bugs: List[Dict[str, Any]] = []
         if seed:
             self._seed()
 
@@ -238,6 +239,22 @@ class FakeBackend(Backend):
             made.append(Ref(id=tid, key=tkey))
         self._record(f"create_child_tasks({len(items)})")
         return made
+
+    def find_bugs(self, project, summary):
+        return [dict(b) for b in self.bugs]
+
+    def create_bug(self, project, bug):
+        self.require(Capability.CREATE_BUG, "filing bugs")
+        bid, key = self._next("BUG")
+        self.bugs.append({"id": bid, "key": key, "title": bug["summary"], "state": "New", "url": "",
+                          "links": [], "files": []})
+        return Ref(id=bid, key=key)
+
+    def link_bug(self, project, ref, story_id):
+        next(b for b in self.bugs if b["id"] == ref.id)["links"].append(story_id)
+
+    def attach_to_bug(self, project, ref, name, data):
+        next(b for b in self.bugs if b["id"] == ref.id)["files"].append(name)
 
     def fetch_task_stats(self, project, sprint_path="", assignee=""):
         self.require(Capability.TASK_STATS, "task statistics")

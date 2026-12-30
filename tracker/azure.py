@@ -32,12 +32,14 @@ interpreters, taking the FakeBackend and its tests down with it.
 from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import quote
 
 from .base import Backend, Capability
 from .errors import (
     AuthFailed, NotConfigured, NotFound, PermissionDenied, TrackerError,
     Unavailable,
 )
+from .http import TrackerSession
 from .models import (
     Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
     TestCase, User,
@@ -82,16 +84,18 @@ class AzureBackend(Backend):
         Capability.TESTER_FIELD, Capability.TASK_STATS,
         Capability.EXECUTION_STATUS, Capability.SPRINT_REPORTS,
         Capability.ATTACHMENTS, Capability.DELETE_TEST_CASE,
+        Capability.CREATE_BUG,
         # NOT STEP_TEST_DATA: Azure's steps XML has no testData field, so
         # Step.data cannot survive a round-trip here. Declared rather than
         # silently dropped — the contract suite checks this claim.
     })
 
-    def __init__(self, engine=None):
+    def __init__(self, engine=None, session=None):
         if engine is None:
             import engine as engine_module   # lazy — see module docstring
             engine = engine_module
         self._e = engine
+        self._session = session         # injectable for tests (bugs only)
 
     # ── helpers ───────────────────────────────────────────────────────────
     def _org(self):
@@ -357,6 +361,84 @@ class AzureBackend(Backend):
         made = self._call(self._e.create_child_tasks,
                           self._project_name(project), items) or []
         return [Ref(id=str(m.get("id") if isinstance(m, dict) else m)) for m in made]
+
+    # ── bugs from failed tests (CREATE_BUG) ───────────────────────────────
+    # Plain REST, so engine.py doesn't grow and a new bug is never sent twice.
+    _PATCH = {"Content-Type": "application/json-patch+json"}
+    _API = "api-version=7.0"
+
+    def _rest(self, method, path, project=None, **kw):
+        org = self._org()
+        if not org:
+            raise NotConfigured("No Azure DevOps organization is configured.",
+                                remedy="Open Setup and fill in 'Azure Organization'.", backend=self.name)
+        session = self._session or TrackerSession(
+            base_url=f"https://dev.azure.com/{quote(org, safe='')}", backend=self.name,
+            auth=("", getattr(self._e, "AZURE_PAT", "") or ""))
+        where = quote(self._project_name(project), safe="") + "/" if project is not None else ""
+        got = session.request(method, f"{where}_apis/wit/{path}", **kw)
+        if not isinstance(got, dict):          # a bad PAT gets a sign-in page, not an error
+            raise AuthFailed("Azure DevOps answered with a sign-in page.",
+                             remedy="Check your PAT and its scopes (Work Items: Read & write).", backend=self.name)
+        return got
+
+    @staticmethod
+    def _adds(fields):
+        return [{"op": "add", "path": "/fields/" + k, "value": v} for k, v in fields.items() if v]
+
+    def find_bugs(self, project, summary):
+        from bug_report import search_words
+        words = search_words(summary)           # letters and digits only: nothing to escape
+        if not words:
+            return []
+        match = " OR ".join(f"[System.Title] CONTAINS '{w}'" for w in words)
+        found = self._rest("POST", f"wiql?$top=100&{self._API}", project, json={"query": (
+            "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
+            "AND [System.WorkItemType] IN ('Bug', 'Issue') AND [System.State] NOT IN ('Closed', 'Done', 'Removed') "
+            f"AND ({match}) ORDER BY [System.CreatedDate] DESC")})
+        ids = ",".join(str(w["id"]) for w in found.get("workItems") or [])
+        if not ids:
+            return []
+        rows = self._rest("GET", f"workitems?ids={ids}&fields=System.Title,System.State&{self._API}", project)
+        return [{"id": str(w["id"]), "key": str(w["id"]), "title": (w.get("fields") or {}).get("System.Title") or "",
+                 "state": (w.get("fields") or {}).get("System.State") or "",
+                 "url": self.item_url(Ref(id=str(w["id"])), project)} for w in rows.get("value") or []]
+
+    def create_bug(self, project, bug):
+        from bug_report import SEVERITIES, to_html
+        kind = "Bug"
+        try:
+            made = self._rest("GET", f"workitemtypes/Bug?{self._API}", project)
+        except NotFound:                        # the Basic process has no bugs
+            kind, made = "Issue", self._rest("GET", f"workitemtypes/Issue?{self._API}", project)
+        has = {f.get("referenceName") for f in made.get("fields") or []}
+        steps, severity = "Microsoft.VSTS.TCM.ReproSteps", "Microsoft.VSTS.Common.Severity"
+        fields = {"System.Title": " ".join(bug["summary"].split())[:255],
+                  steps if steps in has else "System.Description": to_html(bug)}
+        if severity in has and bug["severity"] in SEVERITIES:
+            fields[severity] = "%d - %s" % (SEVERITIES.index(bug["severity"]) + 1, bug["severity"])
+        if bug.get("story_id"):
+            try:                                # same team and sprint as its story
+                story = self._rest("GET", f"workitems/{int(bug['story_id'])}?{self._API}", project)["fields"]
+                fields.update({k: story.get(k) for k in ("System.AreaPath", "System.IterationPath")})
+            except (TrackerError, KeyError, ValueError):
+                pass
+        row = self._rest("POST", f"workitems/${kind}?{self._API}", project, json=self._adds(fields),
+                         headers=self._PATCH, once=True)
+        return Ref(id=str(row["id"]))
+
+    def _relate(self, project, ref, relation):
+        self._rest("PATCH", f"workitems/{ref.id}?{self._API}", project, headers=self._PATCH,
+                   json=[{"op": "add", "path": "/relations/-", "value": relation}])
+
+    def link_bug(self, project, ref, story_id):
+        self._relate(project, ref, {"rel": "System.LinkTypes.Related", "url":
+                                    f"https://dev.azure.com/{quote(self._org(), safe='')}/_apis/wit/workItems/{int(story_id)}"})
+
+    def attach_to_bug(self, project, ref, name, data):
+        made = self._rest("POST", f"attachments?fileName={quote(name, safe='')}&{self._API}", project, data=data,
+                          headers={"Content-Type": "application/octet-stream"}, once=True)
+        self._relate(project, ref, {"rel": "AttachedFile", "url": made["url"]})
 
     def fetch_task_stats(self, project, sprint_path="", assignee=""):
         raw = self._call(self._e.fetch_user_task_stats, self._project_name(project),

@@ -184,12 +184,17 @@ class TrackerSession:
 
     # ── core request ──────────────────────────────────────────────────────
     def request(self, method, path, params=None, json=None, timeout=None,
-                parse=True):
+                parse=True, once=False, **send):
         """Perform a request with throttling, retries and typed errors.
 
         Retries ONLY `retryable` failures (429/5xx/transport). A 401 or 404 is
         deterministic — retrying it just multiplies the latency of a failure
         the user is already waiting on.
+
+        once=True (creating something): retried only when the server said it
+        refused (429). After a lost answer the item may already exist, and a
+        second try would create it twice. `send` goes to requests (headers,
+        files, data).
         """
         url = path if str(path).startswith("http") else f"{self.base_url}/{str(path).lstrip('/')}"
         attempts = self.max_attempts
@@ -200,7 +205,7 @@ class TrackerSession:
             try:
                 resp = self._session.request(
                     method, url, params=params, json=json,
-                    timeout=timeout or self.timeout)
+                    timeout=timeout or self.timeout, **send)
                 self._raise_for_status(resp, url)
                 if not parse:
                     return resp
@@ -213,7 +218,7 @@ class TrackerSession:
 
             except TrackerError as exc:
                 last = exc
-                if not exc.retryable or attempt >= attempts:
+                if not exc.retryable or attempt >= attempts or (once and not isinstance(exc, RateLimited)):
                     raise
                 delay = getattr(exc, "retry_after", None)
                 if delay is None:
@@ -227,7 +232,7 @@ class TrackerSession:
                                    f"{type(exc).__name__}",
                                    remedy="Check your network, VPN or firewall.",
                                    backend=self.backend)
-                if attempt >= attempts:
+                if attempt >= attempts or once:
                     raise last from exc
                 time.sleep(min(_MAX_BACKOFF, 2 ** (attempt - 1)) + random.uniform(0, 0.4))
 

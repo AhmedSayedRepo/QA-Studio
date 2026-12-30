@@ -207,3 +207,20 @@ questions per run, identical failures once, tagged `failure_triage` in AI usage.
 - On the corpus, answered blind by a Claude model (not through the app's
   provider): 40 right, 6 "needs a look", 4 wrong, against 32 / 11 / 7 for rules
   alone. No app bug was called anything else. One run on staged failures.
+
+### Reviewing failures and filing a bug
+
+"Review failed tests" under Activity (`failures_ui.py`) lists the failures of the
+last run (`failed_tests.py`) with their verdict. The user can set their own; it is
+kept on the PC (`verdict_corrections.json`) and shows how often the analysis was
+right. It changes no rule by itself.
+
+`bug_report.py` writes the draft with rules only, no AI. Filing goes to the
+tracker the stories come from (`create_bug`: Azure DevOps and Jira; elsewhere the
+draft can only be copied) and happens only on a press:
+
+- A search for similar open bugs comes first. If it finds some, or fails, the
+  user has to press again.
+- The bug is linked to its story and gets the screenshot (pictures up to 10 MB).
+  If either fails, the bug stays and the dialog says what is missing.
+- Creating is never repeated after a timeout, because the bug may exist already.

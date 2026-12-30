@@ -52,10 +52,12 @@ class Capability:
     STEP_TEST_DATA = "step_test_data"           # Step.data survives a round-trip
     EDIT_SUBTASKS = "edit_subtasks"             # read a story's sub-tasks + edit their fields
 
+    CREATE_BUG = "create_bug"                   # file a bug from a failed test
+
     ALL = frozenset({
         REQUIREMENT_SUITES, NESTED_SUITES, STORY_LINKS, CHILD_TASKS,
         TESTER_FIELD, TASK_STATS, EXECUTION_STATUS, SPRINT_REPORTS,
-        ATTACHMENTS, DELETE_TEST_CASE, STEP_TEST_DATA, EDIT_SUBTASKS,
+        ATTACHMENTS, DELETE_TEST_CASE, STEP_TEST_DATA, EDIT_SUBTASKS, CREATE_BUG,
     })
 
 
@@ -258,6 +260,23 @@ class Backend(ABC):
         """Create one sub-task under `parent` as work type `type_id` with the
         chosen `fields`. Default refuses."""
         self._unsupported("creating sub-tasks")
+
+    # ── bugs from failed tests (CREATE_BUG) ───────────────────────────────
+    # `bug` is a bug_report.draft() dict. Linking and attaching are separate, so
+    # a bug that was filed is never reported as lost because one of them failed.
+    def find_bugs(self, project: Project, summary: str) -> List[Dict[str, Any]]:
+        """Open bugs whose title shares words with `summary`, as
+        `[{id,key,title,state,url}]`."""
+        return []
+
+    def create_bug(self, project: Project, bug: Dict[str, Any]) -> Ref:
+        self._unsupported("filing bugs")
+
+    def link_bug(self, project: Project, ref: Ref, story_id: str) -> None:
+        self._unsupported("linking bugs")
+
+    def attach_to_bug(self, project: Project, ref: Ref, name: str, data: bytes) -> None:
+        self._unsupported("attaching files to bugs")
 
     def fetch_task_stats(self, project: Project, sprint_path: str = "",
                          assignee: str = "") -> List[TaskStats]:

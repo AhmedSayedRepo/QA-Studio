@@ -241,6 +241,18 @@ class CompositeBackend(Backend):
     def create_subtask(self, project, parent, type_id, summary, fields=None):
         return self._src.create_subtask(project, parent, type_id, summary, fields)
 
+    def find_bugs(self, project, summary):
+        return self._src.find_bugs(project, summary)
+
+    def create_bug(self, project, bug):
+        return self._src.create_bug(project, bug)
+
+    def link_bug(self, project, ref, story_id):
+        return self._src.link_bug(project, ref, story_id)
+
+    def attach_to_bug(self, project, ref, name, data):
+        return self._src.attach_to_bug(project, ref, name, data)
+
     def fetch_task_stats(self, project, sprint_path="", assignee=""):
         return self._src.fetch_task_stats(project, sprint_path=sprint_path,
                                           assignee=assignee)

@@ -203,6 +203,7 @@ class JiraZephyrBackend(Backend):
         Capability.STEP_TEST_DATA,
         # List a story's sub-tasks and edit their fields (Task Manager).
         Capability.EDIT_SUBTASKS,
+        Capability.CREATE_BUG,
     })
 
     def __init__(self, site="", email="", api_token="", zephyr_token="",
@@ -1488,6 +1489,58 @@ class JiraZephyrBackend(Backend):
                 body[fid] = shaped
         row = sess.post("api/3/issue", json={"fields": body}) or {}
         return Ref(id=str(row.get("id") or ""), key=row.get("key") or "")
+
+    # ── bugs from failed tests (CREATE_BUG) ─────────────────────────────────
+    def _bug_type_id(self, project_key):
+        """This project's bug type. `untranslatedName` is the English name on a
+        site in another language."""
+        payload = self._need_jira().get(f"api/3/issue/createmeta/{project_key}/issuetypes") or {}
+        types = [t for t in payload.get("issueTypes") or payload.get("values") or [] if not t.get("subtask")]
+        for wanted in ("bug", "defect"):
+            for t in types:
+                if wanted in ((t.get("name") or "").strip().lower(), (t.get("untranslatedName") or "").strip().lower()):
+                    return str(t.get("id") or "")
+        names = ", ".join(t.get("name") or "" for t in types) or "none"
+        raise TrackerError(f"Jira project '{project_key}' has no Bug issue type.",
+                           remedy=f"Add it in Jira: Project settings, Issue types. Types there now: {names}.",
+                           backend=self.name)
+
+    def find_bugs(self, project, summary):
+        from bug_report import search_words
+        words = search_words(summary)
+        if not words:
+            return []
+        key = self._project_key(project)
+        match = " OR ".join(f'summary ~ "{jql_escape(w)}"' for w in words)
+        jql = (f'project = "{jql_escape(key)}" AND issuetype = {self._bug_type_id(key)} AND statusCategory != Done '
+               f'AND ({match}) ORDER BY created DESC')
+        return [{"id": str(i.get("id") or ""), "key": i.get("key") or "",
+                 "title": (i.get("fields") or {}).get("summary") or "",
+                 "state": (((i.get("fields") or {}).get("status") or {}).get("name") or ""),
+                 "url": f"{self.site}/browse/{i.get('key')}" if self.site and i.get("key") else ""}
+                for i in self._search(jql, fields=["summary", "status"], limit=100)]
+
+    def create_bug(self, project, bug):
+        from bug_report import to_adf
+        key = self._project_key(project)
+        type_id = self._bug_type_id(key)
+        fields = {"project": {"key": key}, "issuetype": {"id": type_id},
+                  "summary": " ".join(bug["summary"].split())[:255], "description": to_adf(bug)}
+        priority = next((s for s in self.subtask_create_field_schema(project, type_id) if s["id"] == "priority"), None)
+        wanted = {"Critical": ("Highest", "Critical"), "Low": ("Low", "Minor")}.get(bug["severity"], (bug["severity"],))
+        level = next((a["id"] for a in (priority or {}).get("allowed", []) if a["label"] in wanted), "")
+        if level:
+            fields["priority"] = {"id": level}
+        row = self._need_jira().post("api/3/issue", json={"fields": fields}, once=True) or {}
+        return Ref(id=str(row.get("id") or ""), key=row.get("key") or "")
+
+    def link_bug(self, project, ref, story_id):
+        self._need_jira().post("api/3/issueLink", json={
+            "type": {"name": "Relates"}, "inwardIssue": {"key": ref.key}, "outwardIssue": {"key": str(story_id)}})
+
+    def attach_to_bug(self, project, ref, name, data):
+        self._need_jira().post(f"api/3/issue/{ref.key}/attachments", files={"file": (name, data)},
+                               headers={"X-Atlassian-Token": "no-check"}, once=True)
 
     def fetch_task_stats(self, project, sprint_path="", assignee=""):
         key = jql_escape(self._project_key(project))
