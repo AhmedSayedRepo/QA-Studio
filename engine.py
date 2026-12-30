@@ -22387,7 +22387,7 @@ def _prune_generated_orphans(out_dir, pkg, m, cb=None):
     core_dir = os.path.join(out_dir, "src", "main", "java", pkg_path, "core")
     tests_dir = os.path.join(out_dir, "src", "test", "java", pkg_path, "tests")
     core_owned = {"DriverFactory", "Config", "LocatorStore", "AiClient", "Healer", "VideoRecorder",
-                  "ProgressWindow"}
+                  "Devices", "ProgressWindow"}
     # ReportMailer is framework-owned too (testng.xml lists it as a listener);
     # leaving it out made this prune delete it, and every run then failed with
     # "Listener …ReportMailer was not found in project's classpath".

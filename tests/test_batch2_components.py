@@ -180,6 +180,15 @@ class PruneKeepsReportMailerTests(unittest.TestCase):
         E._prune_generated_orphans(d, "com.qastudio", {"stories": {}})
         self.assertEqual(sorted(os.listdir(t)), ["BaseTest.java", "ReportMailer.java", "RunResults.java"])
 
+    def test_every_framework_class_survives_cleanup(self):
+        # Devices.java was written, then pruned: no Selenium project compiled.
+        d = tempfile.mkdtemp()
+        E.build_selfhealing_project(d, [], "http://127.0.0.1/")
+        core = os.path.join(d, "src", "main", "java", "com", "qastudio", "core")
+        kept = set(os.listdir(core))
+        self.assertIn("DriverFactory.java", kept)
+        self.assertIn("Devices.java", kept)
+
 
 class CypressFrameBodyTests(unittest.TestCase):
     def test_body_target_and_multi_site(self):
