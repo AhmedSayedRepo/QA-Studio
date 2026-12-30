@@ -150,7 +150,7 @@ class BrandedRunReportTests(unittest.TestCase):
         import automation_targets as A
         js = A._REPORT_MAILER_JS
         for s in ("function buildHtml(run, mode, detailName)", "qa-studio-report.html",
-                  "cid: x._cid", "Results by story", "Environment"):
+                  "cid: x._cid", "Results by ", "Environment"):
             self.assertIn(s, js)
         self.assertIn("writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html')", A._PW_AFTER_RUN_JS)
         self.assertIn("writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html')", A._CY_CONFIG)

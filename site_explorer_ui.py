@@ -32,6 +32,12 @@ def _field(label, value, **kw):
                         border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R, **kw)
 
 
+def _why(item):
+    """Why a rule has no test case, or why a case was dropped."""
+    why = item["why"] if item["what"] or item["why"] in ("form", "page") else "none"
+    return strings.t("sx_why_" + why, what=item["what"])
+
+
 class _Explorer:
     def __init__(self, app):
         self.app = app
@@ -232,12 +238,15 @@ class _Explorer:
             warn.append(strings.t("sx_rules_cut"))
         rows = [self._row(i, c) for i, c in enumerate(cases)]
         if found["uncovered"]:
-            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": ") + "\n" + strings.t("sx_why_" + (r["why"] or "none")), 12)
+            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": ") + "\n" + _why(r), 12)
                     for r in found["uncovered"]]
             if any(r["why"] == "form" for r in found["uncovered"]):
                 left.append(ft.Row([ghost_btn(strings.t("sx_with_forms"), icon=ft.Icons.REFRESH, on_click=self._with_forms)]))
             rows.append(_box(ft.Column([
                 _text(strings.t("sx_uncovered", n=len(found["uncovered"])), 12.5, T.INK, True), *left], spacing=4, tight=True)))
+        if found["misfits"]:
+            rows.append(_box(ft.Column([_text(strings.t("sx_misfits"), 12.5, T.INK, True)] + [
+                _text("• %s\n%s" % (m["title"], _why(m)), 12) for m in found["misfits"][:5]], spacing=4, tight=True)))
         self.keep = _text("", 12)
         self._count()
         app = self.app

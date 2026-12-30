@@ -39,6 +39,13 @@ A case is dropped when it opens a page or uses a control that wasn't seen, or re
 same run or in the picked stories. Two cases with the same steps are kept when they expect something else. Without "Also write cases that press buttons and send forms", a case may only open pages and click links. When an
 expected text wasn't seen on the site and isn't quoted in the rule, the case is marked and not ticked.
 
+A step that only looks ("Check that "Saved" is not visible", "Observe the page") doesn't cost the case: what it checks
+becomes an expected result. A dropped case names the page, control or step that didn't fit, and the AI is told the same
+when it is asked again. "Without signing in" makes a case run signed out.
+
+In the run's reports, cases from a file go by the file's name, or by the name of the BRD they were written from (column
+"Rule Source").
+
 ## Saving
 
 - **File**: a new CSV in the project folder (Downloads when none is set), selected as the Automation source.

@@ -7044,9 +7044,10 @@ def build_automation_report_email(target, summary, stats, project_dir=None, git_
         except Exception:
             return 0
 
-    n = _intval(stats.get("Stories", 0))
-    headline = f"{n} stor{'y' if n == 1 else 'ies'} automated" if n else "No stories automated"
-    good, care = ("Stories", "Test cases", "Proven locators", "Replay passed"), ("Self-healed", "Needs review", "Skipped")
+    n, files = _intval(stats.get("Stories", 0)), _intval(stats.get("Files", 0))
+    headline = (f"{files} file{'' if files == 1 else 's'} automated" if files
+                else f"{n} stor{'y' if n == 1 else 'ies'} automated" if n else "No stories automated")
+    good, care = ("Stories", "Files", "Test cases", "Proven locators", "Replay passed"), ("Self-healed", "Needs review", "Skipped")
     numbers = S.metrics([(k, v, S.GREEN if k in good and _intval(v) > 0 else S.AMBER if k in care and _intval(v) > 0
                           else S.INK, "") for k, v in stats.items()])
 
@@ -7470,6 +7471,23 @@ def build_ai_usage_email(report):
 #   4. push_to_git()                — commits + pushes the project to a Git repo.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def story_name(story, sep=" \u2014 "):
+    """A story's name in logs, reports and emails. A test-case file is no story:
+    it goes by its own name, without the id the app gave it."""
+    sid, title = str(story.get("id") or ""), str(story.get("title") or "")
+    if sid.startswith("file-"):
+        return title or "Test-case file"
+    return "Story %s%s%s" % (sid, sep, title)
+
+
+def story_count(stories_payload):
+    """("Stories", 2, "2 stories") or, for cases from a file, ("Files", 1, "1 file")."""
+    n = len(stories_payload or [])
+    if n and all(str((p.get("story") or {}).get("id") or "").startswith("file-") for p in stories_payload):
+        return "Files", n, "%d file%s" % (n, "" if n == 1 else "s")
+    return "Stories", n, "%d stor%s" % (n, "y" if n == 1 else "ies")
+
+
 def _safe_class_name(text, fallback="Story"):
     """Turn an arbitrary string into a valid Java class identifier."""
     # transliterate-ish: keep ascii letters/digits, capitalize words
@@ -7554,7 +7572,10 @@ function anameOf(el){
   }
   if(!n){ var pl=el.closest('label'); if(pl) n=(pl.innerText||'').trim(); }
   if(!n) n = el.getAttribute('title') || el.getAttribute('alt') || '';
-  if(!n) n = adjacentText(el);
+  // The text next to a button, link or message belongs to its neighbour ("Add
+  // note" followed by "Help"); only an element without own text borrows it.
+  if(!n && (/^(select|textarea)$/i.test(el.tagName) || !(el.innerText||'').trim()) &&
+     !el.matches('input[type=submit],input[type=button],input[type=reset]')) n = adjacentText(el);
   return (n||'').trim().slice(0,80);
 }
 // Open shadow roots (web components): their controls are harvested too, with
@@ -7783,12 +7804,36 @@ def _tc_blob(tc):
     return blob.lower()
 
 
+# "Help is offered without signing in" is about a visitor, not about a login
+# that fails: it runs logged out, and types nothing.
+_AS_VISITOR_RE = re.compile(
+    r"\bwithout\s+(?:(?:signing|logging)\s+in|being\s+(?:signed|logged)\s+in|(?:a\s+|any\s+)?(?:login|log\s?in|sign[\s-]?in))\b|"
+    r"(?:بدون|دون|من غير)\s+(?:الحاج[ةه]\s+[إا]ل[ىي]\s+)?تسجيل\s+(?:ال)?دخول", re.I)
+
+
 def _is_negative_login_tc(tc):
     """A negative/validation LOGIN case — must run on a fresh login page so the
     bad submit surfaces real error-state locators."""
-    low = _tc_blob(tc)
+    low = _AS_VISITOR_RE.sub(" ", _tc_blob(tc))
     return (any(k in low for k in _LOGIN_CTX_KWS) and
             any(k.lower() in low for k in _NEG_LOGIN_KWS))
+
+
+# A step the user performs on the page (not opening it, and not checking it).
+_USER_ACTION_RE = re.compile(
+    r"^(?:the\s+)?(?:user\s+)?(?:double[\s-]|right[\s-])?(?:click|press|tap|type|enter|fill|select|choose|pick|upload|drag|hover|submit|"
+    r"toggle|tick|untick|uncheck|clear)(?:s|es)?\b|^check (?!that|if|whether)(?!.*\b(?:is|are)\b).*\bcheck ?box\b|"
+    r"^(?:و|ثم\s+)?(?:يقوم المستخدم ب|قم ب)?(?:ال)?(?:اضغط|يضغط|ضغط|انقر|ينقر|نقر|اكتب|يكتب|ادخل|يدخل|ادخال|اختر|يختار|اختيار|حدد|املا|"
+    r"ارفع|اسحب|مرر)(?![^\W_])", re.I)
+
+
+def _has_user_action(tc):
+    for step in tc.get("steps") or []:
+        for part in re.split(r"\b(?:and|then)\b|[.;،,\n]|(?<!\w)ثم(?!\w)", _norm(re.sub(r'"[^"]*"', '""', step.get("action") or ""))):
+            part = re.sub(r"^(?:الاجراء|الإجراء|action|step)?\s*[\d:.)\-\s]*", "", part.strip())
+            if _USER_ACTION_RE.match(part):
+                return True
+    return False
 
 
 def _classify_case(tc):
@@ -7798,7 +7843,9 @@ def _classify_case(tc):
     # presence is a property of the case's INTENT (its title), not of an "appears"
     # word that may show up in any interaction case's expected result.
     title = _norm(tc.get("title", ""))
-    if any(_norm(k) in title for k in _PRESENCE_KWS):
+    # "The saved message appears after adding a note" still presses a button: a
+    # look-only plan would leave that press out.
+    if any(_norm(k) in title for k in _PRESENCE_KWS) and not _has_user_action(tc):
         return "presence"
     return "interaction"
 
@@ -7826,7 +7873,7 @@ def _infer_page_context(tc, case_type="interaction"):
     # real intent). Otherwise every app case with a login precondition would be
     # dragged onto the login page (→ everything "logged-out", 0 app cases).
     title = _norm(tc.get("title", ""))
-    if any(_norm(k) in title for k in _LOGIN_PAGE_KWS):
+    if any(_norm(k) in title for k in _LOGIN_PAGE_KWS) or _AS_VISITOR_RE.search(_tc_blob(tc)):
         return "login"
     if _opens_login_url(tc):
         return "login"
@@ -8496,13 +8543,70 @@ def _is_negative_assertion(intent):
     """Whether an assertion verifies that a previously visible element vanished."""
     if intent.get("role") != "assertion":
         return False
+    if str(intent.get("check") or "").strip().lower() in ("hidden", "not_visible"):
+        return True
+    expected = _own_clause(intent)
     text = _norm(" ".join([
-        str(intent.get("check") or ""), str(intent.get("target") or ""),
-        str(intent.get("expected") or ""),
+        str(intent.get("check") or ""), str(intent.get("target") or ""), expected,
     ]))
     return ("not_visible" in text or "not visible" in text or
             any(phrase in text for phrase in ("disappears", "disappear", "removed",
-                                               "no longer displayed", "no longer visible")))
+                                               "no longer displayed", "no longer visible")) or
+            bool(re.search(r"\b(?:not|no longer) (?:shown|displayed)\b", _norm(_QUOTED_RE.sub(" ", expected)))))
+
+
+def _own_clause(intent):
+    """The part of the expected result that speaks of this intent's target:
+    '"Help text" is shown and "Saved" is not visible' says two opposite things.
+    The whole text when that can't be told."""
+    expected = str(intent.get("expected") or "")
+    found = [(m, _norm(next(g for g in m.groups() if g))) for m in _QUOTED_RE.finditer(expected)]
+    if len(found) < 2:
+        return expected
+    target, words = _norm(intent.get("target") or ""), {_norm(k) for k in intent.get("keywords") or []}
+    mine = [i for i, (_, phrase) in enumerate(found) if phrase in target] or \
+           [i for i, (_, phrase) in enumerate(found) if phrase in words]
+    if len(mine) != 1:
+        return expected
+    end = found[mine[0] + 1][0].start() if mine[0] + 1 < len(found) else len(expected)
+    clause = expected[found[mine[0]][0].end():end]
+    return clause if re.search(r"\b(?:is|are|shows?|shown|visible|appears?|disappears?|displayed|removed)\b", clause, re.I) else expected
+
+
+def _absent_phrase(intent, steps=None):
+    """The exact text a '"Saved" is not visible' check is about: a quoted phrase
+    of its source step. None when the step names no text, or several and the
+    intent doesn't say which."""
+    if not _is_negative_assertion(intent):
+        return None
+    authored = []
+    for n in intent.get("from_steps") or []:
+        if isinstance(n, int) and steps and 1 <= n <= len(steps):
+            step = steps[n - 1] or {}
+            for p in _quoted_phrases(step.get("expected")) or _quoted_phrases(step.get("action")):
+                if p not in authored:
+                    authored.append(p)
+    if len(authored) > 1:
+        target, words = _norm(intent.get("target") or ""), {_norm(k) for k in intent.get("keywords") or []}
+        authored = ([p for p in authored if _norm(p) in target] or [p for p in authored if _norm(p) in words])
+    return authored[0] if len(authored) == 1 and len(authored[0]) >= 2 else None
+
+
+def _absence_needs_page_text(el, phrase, still_shown):
+    """Whether '"Saved" is not visible' must be checked on the page's text
+    instead of on `el`, the element found for it (None: none was found).
+
+    An element that vanished, or that IS the named thing and is still there, is
+    the better proof. But a message area that now shows another text, or an
+    unrelated element that only shares a word, stays visible for good reason."""
+    if el is None:
+        return True
+    if not still_shown:
+        return False
+    if _norm(phrase) in _norm("%s %s" % (el.get("text") or "", el.get("value") or "")):
+        return True
+    hay = _el_haystack(el)
+    return not all(word in hay for word in _norm(phrase).split())
 
 
 def _split_composite_negative_assertion(intent):
@@ -10725,7 +10829,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
             if should_stop() or abort_credit:
                 break
             story = sp.get("story", {})
-            cb(f"\u25b8 Story {story.get('id')} \u2014 {story.get('title','')}", "story")
+            cb(f"\u25b8 {story_name(story)}", "story")
             for tc in sp.get("test_cases", []):
                 if should_stop() or abort_credit:
                     break
@@ -10987,6 +11091,34 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                                     it["inspection_source"] = "context"
                                     assign(fs, None, "context", intent=it)
                                     cb(f'      \u2713 page text shows "{_pt}"', "ok")
+                                    continue
+                        _gone = _absent_phrase(it, tc.get("steps") or []) if is_negative else None
+                        if _gone:
+                            # "Not visible" for a text that no element held before
+                            # (a page that was only opened), or whose element now
+                            # shows something else: the page must not show it.
+                            def _still_shown():
+                                try:
+                                    _live = find_live(el)
+                                    return bool(_live is not None and _live.is_displayed())
+                                except Exception:
+                                    return False
+                            _bound = el if src == "live" else None
+                            _shown = _bound is not None and _still_shown()
+                            _deadline = time.time() + 10
+                            while (_shown and time.time() < _deadline
+                                   and not _page_check_ok(driver, "absent", _gone)):
+                                time.sleep(0.5)      # a removal is often animated
+                                _shown = _still_shown()
+                            if _absence_needs_page_text(_bound, _gone, _shown):
+                                while not (_ok := _page_check_ok(driver, "absent", _gone)) and time.time() < _deadline:
+                                    time.sleep(0.5)
+                                if _ok:
+                                    it.update({"check": "absent", "value": _gone, "kind": "text",
+                                               "target": _page_check_label("absent", _gone)})
+                                    it["inspection_source"] = "context"
+                                    assign(fs, None, "context", intent=it)
+                                    cb(f'      \u2713 {it["target"]}', "ok")
                                     continue
                         # A disappearing target is already gone after the
                         # action, so it can't be proven live here.
@@ -14088,7 +14220,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
         else:
             bucket = 3
         low = _norm(tc.get("title", ""))
-        positive_login = (pctx == "login" and ctype not in ("negative_login", "presence")
+        positive_login = (pctx == "login" and ctype not in ("negative_login", "presence") and not _AS_VISITOR_RE.search(_tc_blob(tc))
                           and any(k in low for k in ("نجاح", "صحيح", "الصحيحة", "valid",
                                                      "success", "successful")))
         if positive_login:
@@ -14165,7 +14297,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
                 bucket = 0 if ctype == "negative_login" else 1
             else:
                 bucket = 3
-            positive_login = (pctx == "login" and ctype not in ("negative_login", "presence")
+            positive_login = (pctx == "login" and ctype not in ("negative_login", "presence") and not _AS_VISITOR_RE.search(_tc_blob(tc))
                               and any(k in low for k in ("نجاح", "صحيح", "الصحيحة", "valid",
                                                          "success", "successful")))
             if positive_login:
@@ -14259,7 +14391,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
         # story k belongs to; this makes the run trackable story-by-story,
         # same "story" tone/symbol as the Run log's per-story lines.
         _n_cases = len(sp.get("test_cases", []) or [])
-        log(f"Story {story.get('id', '')} · {story.get('title', '')} "
+        log(f"{story_name(story, ' · ')} "
             f"({_n_cases} test case" + ("s" if _n_cases != 1 else "") + ")", "story")
         cases_by_no = {}
         has_app = False
@@ -14877,10 +15009,11 @@ def _table_parts(value):
 #           (elements whose own text is exactly that); op eq / gte / lte
 #   sorted  'Last Name|asc' (a table column, by its header text)
 #   pattern a regular expression the page text must match
+#   absent  a text the page must not show (its text, labels or field values)
 #   attr    'Home|href|contains|/' an element named "Home" (its text, label,
 #           alt, title, placeholder, value, id/name, or a CSS selector) whose
 #           attribute contains / is / does not contain a value, or is absent
-_PAGE_CHECKS = ("url", "title", "count", "sorted", "pattern", "attr")
+_PAGE_CHECKS = ("url", "title", "count", "sorted", "pattern", "absent", "attr")
 _TOAST_SEL = ("[role=alert],[role=status],[aria-live=polite],[aria-live=assertive],.toast,.Toastify__toast,"
               ".notyf__toast,.snackbar,.mat-mdc-snack-bar-container,.mat-snack-bar-container,.MuiSnackbar-root,"
               ".MuiAlert-root,.ant-message-notice,.ant-notification-notice,.el-message,.el-notification,.v-snack,"
@@ -14949,6 +15082,20 @@ _PAGE_CHECK_FN = r"""function(check, value, doc, loc) {
   }
   if (check === 'pattern') {
     try { return new RegExp(String(value)).test(doc.body ? doc.body.innerText : ''); } catch (e) { return false; }
+  }
+  if (check === 'absent') {
+    var gone = norm(value), roots = [doc], seen = [];
+    if (!gone || !doc.body) return false;
+    for (var q = 0; q < roots.length && q < 50; q++) {
+      seen.push(q ? [].map.call(roots[q].children, function (c) { return c.innerText || ''; }).join(' ') : doc.body.innerText);
+      [].forEach.call(roots[q].querySelectorAll('*'), function (el) {
+        if (el.shadowRoot) roots.push(el.shadowRoot);
+        if (!el.matches('[aria-label],[alt],[placeholder],input,textarea') || !shown(el)) return;
+        seen.push(el.getAttribute('aria-label'), el.getAttribute('alt'), el.getAttribute('placeholder'));
+        if (el.type !== 'password' && el.type !== 'checkbox' && el.type !== 'radio') seen.push(el.value);
+      });
+    }
+    return !seen.some(function (s) { return norm(s).indexOf(gone) >= 0; });
   }
   if (check === 'attr') {
     var nm = parts[0], attr = parts[1] || '', op = parts[2] || 'contains', wantA = norm(parts.slice(3).join('|'));
@@ -16199,7 +16346,7 @@ def write_api_collection(out_dir, sequenced, base_url="", project_name="", cb=No
             name = ("%s · %s" % (tc.get("id"), c.get("title") or "")) if tc.get("id") else (c.get("title") or "Test case")
             case_items.append({"name": name, "item": items})
         if case_items:
-            sname = ("Story %s · %s" % (story.get("id"), story.get("title") or "")).strip(" ·")
+            sname = story_name(story, " · ").strip(" ·")
             stories.append({"name": sname, "item": case_items})
     _retire_old_postman_files(out_dir, cb)
     if not stories:
@@ -17889,6 +18036,8 @@ def _page_check_label(check, value):
         return '"%s" column sorted %s' % (parts[0], "descending" if (parts + [""])[1] == "desc" else "ascending")
     if check == "pattern":
         return 'page text matches "%s"' % value
+    if check == "absent":
+        return 'the page does not show "%s"' % value
     if check == "page":
         return "page %s is the current page" % value
     if check in ("storage", "cookie"):
@@ -20997,11 +21146,11 @@ def generate_selfhealing_test_class(story, cases, pkg, seed_sink=None):
     L.append("import org.testng.annotations.DataProvider;")
     L.append("import org.testng.annotations.Test;")
     L.append("")
-    L.append("/** Story %s — %s */" % (_java_comment(sid), _java_comment(story.get("title", ""))))
+    L.append("/** %s */" % _java_comment(story_name(story)))
     L.append("public class %s extends BaseTest {" % cls)
     # Read by ReportMailer so the reports show the story title, not the class name.
     L.append('    public static final String QA_STORY = "%s";'
-             % _java_str("Story %s \u2014 %s" % (sid, story.get("title", ""))))
+             % _java_str(story_name(story)))
     for ci, c in enumerate(cases):
         bucket = c["bucket"]; pr = c.get("priority", bucket * 100 + ci)
         explicit_login_flow = bool(c.get("explicit_login_flow"))
@@ -21391,10 +21540,19 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
     /** Headline: a run where every test was skipped did NOT pass. */
     private static String verdict(int total, int failed, int skipped) {
-        if (failed > 0) return failed + " of " + total + " tests failed";
-        if (total > 0 && skipped == total) return "None of the " + total + " tests ran (setup failed)";
+        if (failed > 0) return total == 1 ? "The test failed" : failed + " of " + total + " tests failed";
+        if (total > 0 && skipped == total) return total == 1 ? "The test didn't run (setup failed)" : "None of the " + total + " tests ran (setup failed)";
         if (skipped > 0) return (total - skipped) + " of " + total + " tests passed, " + skipped + " skipped";
-        return "All " + total + " tests passed";
+        return total == 1 ? "The test passed" : "All " + total + " tests passed";
+    }
+    /** "2 stories", "1 file", "1 story, 1 file": cases from a test-case file aren't a story's. */
+    private String groups() {
+        long s = stories.keySet().stream().filter(k -> k.startsWith("Story ")).count(), f = stories.size() - s;
+        return (s > 0 || f == 0 ? s + (s == 1 ? " story" : " stories") : "") + (s > 0 && f > 0 ? ", " : "") + (f > 0 ? f + (f == 1 ? " file" : " files") : "");
+    }
+    private String groupName() {
+        boolean s = stories.keySet().stream().anyMatch(k -> k.startsWith("Story ")), f = stories.keySet().stream().anyMatch(k -> !k.startsWith("Story "));
+        return s && f ? "Story or file" : f ? "File" : "Story";
     }
     private boolean bad() { return failed > 0 || (passed == 0 && skipped > 0); }
 
@@ -21886,7 +22044,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
          .append(setupVerdict == null ? "" : verdictPill(setupVerdict) + "<div style=\\"font-size:13px;color:" + INK + ";margin-top:6px\\">"
              + esc(setupVerdict.why + " " + setupVerdict.next) + "</div>")
          .append("<div style=\\"font-size:13px;color:").append(INK2).append(";margin-top:4px\\">Pass rate ").append(rate)
-         .append("% &middot; ").append(stories.size()).append(stories.size() == 1 ? " story" : " stories")
+         .append("% &middot; ").append(groups())
          .append(" &middot; ").append(secs(dur)).append("</div>")
          .append("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"margin-top:12px\\"><tr>");
         if (passed > 0) h.append("<td height=\\"8\\" width=\\"").append(Math.max(1, passed * 100 / total)).append("%\\" style=\\"background:").append(GREEN).append(";font-size:0;line-height:0\\">&nbsp;</td>");
@@ -21896,7 +22054,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         h.append("<tr><td style=\\"padding:14px 28px 0\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"")
          .append(PANEL).append("\\"><tr>")
          .append(kpi("Passed", passed, GREEN)).append(kpi("Failed", failed, failed > 0 ? RED : INK))
-         .append(kpi("Skipped", skipped, INK)).append(kpi("Stories", stories.size(), INK))
+         .append(kpi("Skipped", skipped, INK)).append(kpi(groupName().equals("File") ? "Files" : "Stories", stories.size(), INK))
          .append(kpi("Duration", secs(dur), INK)).append("</tr></table></td></tr>");
 
         StringBuilder fails = new StringBuilder();
@@ -21939,7 +22097,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(k).append("</td>")
                 .append("<td ").append(TD).append(" align=\\"right\\" nowrap>").append(secs(ms)).append("</td></tr>");
         }
-        h.append(section("Results by story", panel("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\"><tr><th " + TH + ">Story</th><th "
+        h.append(section("Results by " + groupName().toLowerCase(Locale.ROOT), panel("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\"><tr><th " + TH + ">" + groupName() + "</th><th "
             + TH + ">Passed</th><th " + TH + ">Failed</th><th " + TH + ">Skipped</th><th " + TH.replace("text-align:left", "text-align:right") + ">Time</th></tr>"
             + rows + "</table>")));
 
@@ -22068,7 +22226,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
         b.append("<section class='hero ").append(bad() ? "bad" : "ok").append("'><div class='verdict'><h1>")
          .append(verdict(total, failed, skipped))
-         .append("</h1><div class='meta'>").append(stories.size()).append(stories.size() == 1 ? " story" : " stories")
+         .append("</h1><div class='meta'>").append(groups())
          .append(" &middot; ").append(secs(ran)).append(" &middot; ")
          .append(esc(DriverFactory.used().isEmpty() ? String.join(", ", labels()) : DriverFactory.used()))
          .append(setupError.isEmpty() ? "" : "<div class='vnote' style='color:var(--red,#c0392b)'>Setup failed: " + esc(setupError) + "</div>")
@@ -22558,7 +22716,7 @@ def build_selfhealing_project(out_dir, sequenced, base_url, login=None,
         if not entry.get("cases"):
             continue
         sid = str(story.get("id"))
-        cb(f"  generating tests for story {story.get('id')} "
+        cb(f"  generating tests for {story_name(story, ' · ')} "
            f"({len(entry['cases'])} case(s))", "dim")
         java, cls = generate_selfhealing_test_class(story, entry["cases"], pkg,
                                                     seed_sink=seed_sink)

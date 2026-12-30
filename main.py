@@ -11966,8 +11966,9 @@ class QAStudio:
                     return
                 _tgt = getattr(self, "_auto_target", "selenium")
                 _secs = time.time() - getattr(self, "_auto_run_start", time.time())
+                _kind, _count, _ = E.story_count(stories_payload)
                 stats = {
-                    "Stories": len(stories_payload),
+                    _kind: _count,
                     "Test cases": total_tc,
                     "Skipped": getattr(self, "_auto_skipped", 0),
                     # was mislabelled "Self-healed"; it counts TODO steps
@@ -11985,8 +11986,7 @@ class QAStudio:
                 elif stopped:
                     summary = "Stopped early"
                 elif walk_payload:
-                    _n = len(walk_payload)
-                    summary = f"{_n} stor{'y' if _n == 1 else 'ies'} generated"
+                    summary = E.story_count(walk_payload)[2] + " generated"
                 else:
                     summary = "Nothing new — existing tests kept as-is"
                 email_log = [{"msg": ln.get("msg", ""), "tone": ln.get("tone", "dim")}

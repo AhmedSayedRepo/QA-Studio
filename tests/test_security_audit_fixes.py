@@ -89,9 +89,12 @@ class JavaCommentInjection(unittest.TestCase):
             self.assertNotIn("\n", out, title)
 
     def test_story_header_uses_comment_cleaner(self):
-        src = _read("engine.py")
-        self.assertIn('"/** Story %s — %s */" % (_java_comment(sid), _java_comment(story.get("title", "")))', src)
-        self.assertEqual(len(re.findall(r'"/\*\* Story %s', src)), 1)
+        import engine as E
+        self.assertEqual(_read("engine.py").count('L.append("/** %s */" % _java_comment(story_name(story)))'), 1)
+        for sid in ("12", "file-1"):            # a tracker story, and a file (its name can come from the sheet)
+            java = E.generate_selfhealing_test_class({"id": sid, "title": "a */ class P{} /*"}, [], "p")[0]
+            header = next(line for line in java.splitlines() if line.startswith("/**"))
+            self.assertEqual((header.count("*/"), header.endswith(" */")), (1, True), header)
 
 
 class JMeterFunctionInjection(unittest.TestCase):

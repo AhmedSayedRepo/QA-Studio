@@ -165,7 +165,8 @@ class Steering(unittest.TestCase):
         orders = dict(case("Own orders", HOME, ('Click the "Orders" link', '"Your orders" is shown')), rule=1)
         out = self.write(orders, dict(case("Home", HOME), rule=7), dict(case("Invented", HOME, ('Click the "Approve" link', "")), rule=2))
         self.assertEqual([c["rule"] for c in out["cases"]], ["SHOP-1: " + RULES[0]["rule"], ""])
-        self.assertEqual(out["uncovered"], [dict(RULES[1], why="unknown")])     # its only case used a link nobody saw
+        self.assertEqual(out["uncovered"], [dict(RULES[1], why="unknown", what='"Approve"')])     # its only case used a link nobody saw
+        self.assertIn('rule 2 was dropped because of this: "\\"Approve\\""', self.prompts[1])
         self.assertIn("1. " + RULES[0]["rule"], self.prompts[0])
 
     SEND = dict(case("Approval", ("Open %s/contact" % S, ""), ('Click the "Send" button', '"Needs approval" is shown')), rule=2)
@@ -216,6 +217,43 @@ class Steering(unittest.TestCase):
         self.assertEqual([c["check"] for c in out["cases"]], [False] * 3)
         self.assertIn("at least one case for every rule", prompts[0])
         self.assertIn('Click the "Name" button', prompts[0])
+
+    NOTES = {"url": S + "/", "title": "Notes", "headings": ["My notes"], "menu": [], "links": [], "forms": [], "buttons": ["Add note", "Help"]}
+    OPENED, ADD, HELP = "Open %s/" % S, 'Click the "Add note" button', 'Click the "Help" button'
+
+    def notes(self, *steps, forms=True):
+        return X.write_cases([self.NOTES], lambda p: json.dumps({"cases": [dict(case("A", *steps), rule=1)]}), rules=[{"rule": "r", "from": "BRD.pdf"}], forms=forms)
+
+    def test_a_step_that_only_looks_does_not_cost_the_case(self):
+        """The PDF of the trial: two of its three rules lost their case to such a step."""
+        gone, shown = '"Note saved" is not visible', '"How can we help?" is shown'
+        for steps, kept in (
+                (((self.OPENED, ""), ("Observe the page without signing in", '"Help" is shown')), [(self.OPENED, '"Help" is shown')]),
+                (((self.OPENED, '"My notes" is shown'), ("Observe the page without signing in", '"Help" is shown')), None),
+                (((self.OPENED, '"Help" is shown'), ("Look at the page", "")), [(self.OPENED, '"Help" is shown')]),
+                (((self.OPENED + " without signing in", '"Help" is shown'),), None),
+                (((self.OPENED, ""), (self.ADD, ""), (self.HELP, shown), ("Check that " + gone, gone)), None),
+                (((self.OPENED, ""), (self.HELP, ""), ("Verify that " + gone, "")), [(self.OPENED, ""), (self.HELP, gone)]),
+                (((self.OPENED, ""), (self.HELP, shown), ("Check if " + gone, "")), [(self.OPENED, ""), (self.HELP, shown), ("Check if " + gone, gone)])):
+            out = self.notes(*steps)
+            self.assertEqual((len(out["cases"]), out["uncovered"]), (1, []), steps)
+            self.assertEqual([(s["action"], s["expected"]) for s in out["cases"][0]["steps"]], list(kept or steps))
+
+    def test_what_made_a_case_unusable_is_named(self):
+        for step, why, what in (('Click the "Export" button', "unknown", '"Export"'), ("Wait an hour", "step", "Wait an hour"),
+                                ("Open %s/export" % S, "unknown", S + "/export"), (self.OPENED + " and press Help", "step", self.OPENED + " and press Help"),
+                                ("Check the page and click Delete", "step", "Check the page and click Delete"), ('Click Help', "step", "Click Help")):
+            out = self.notes((self.OPENED, ""), (step, ""))
+            self.assertEqual([(r["why"], r["what"]) for r in out["uncovered"]], [(why, what)], step)
+            self.assertEqual((out["cases"], out["misfits"]), ([], []))         # said once, under its rule
+
+    def test_a_check_box_is_still_ticked_and_a_look_is_no_way_around_the_option(self):
+        page = dict(self.NOTES, forms=[{"fields": [{"label": "I agree", "type": "checkbox"}], "buttons": ["Send"]}])
+        tick = case("A", (self.OPENED, ""), ('Check the "I agree" checkbox', '"I agree" is ticked'))
+        ask = lambda p: json.dumps({"cases": [tick]})
+        self.assertEqual(X.write_cases([page], ask, forms=True)["cases"][0]["steps"], tick["steps"])
+        out = X.write_cases([page], ask)
+        self.assertEqual((out["cases"], [m["why"] for m in out["misfits"]]), ([], ["form"]))
 
     def test_a_message_the_rule_gives_needs_no_check(self):
         out = self.write(dict(case("A", ("Open %s/orders" % S, '"Needs approval" is shown')), rule=2),

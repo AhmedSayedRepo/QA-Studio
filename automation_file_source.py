@@ -212,6 +212,9 @@ def load_test_cases(path):
         step = {"index": len(case["steps"]) + 1,
                 "action": action, "expected": expected}
         step.update({key: value for key, value in metadata.items() if value})
+        source = _field(row, "rule source")
+        if source:
+            step["rule_source"] = source
         case["steps"].append(step)
     if not grouped:
         raise ValueError("No test-case steps were found in the selected file.")
@@ -225,18 +228,28 @@ def load_test_cases(path):
     return cases
 
 
+def _document_names(cases):
+    """"BRD.docx" for cases an exploration wrote from that file; "" when any
+    rule came from somewhere else (a tracker story)."""
+    names = list(OrderedDict.fromkeys(st.pop("rule_source") for c in cases for st in c["steps"] if "rule_source" in st))
+    if not names or len(names) > 3 or not all(re.search(r"\.\w{2,5}$", n) for n in names):
+        return ""
+    return ", ".join(names)
+
+
 def load_stories_payload(path):
     """Create one stable local source story containing all imported cases."""
     cases = load_test_cases(path)
     path = os.path.abspath(path)
     fingerprint = hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
-    name = os.path.basename(path)
+    # Cases written from requirements documents go by the documents' names.
+    name = _document_names(cases) or os.path.basename(path)
     for seq, case in enumerate(cases, start=1):
         # Avoid collisions with Azure work-item IDs while remaining stable across
         # repeated runs of the same file.
         case["id"] = f"file-{fingerprint}-{case['id']}-{seq}"
     return [{
-        "story": {"id": f"file-{fingerprint}", "title": f"Imported file: {name}",
+        "story": {"id": f"file-{fingerprint}", "title": name,
                   "criteria": "Test cases imported from a local file."},
         "test_cases": cases,
         # Shown in the run log: which data file/sheet the data rows came from.

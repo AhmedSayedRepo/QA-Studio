@@ -412,6 +412,7 @@ function expect(browser, count) { if (browser) event({ op: 'expect', browser, co
 function verdict() {
   const t = state.done;
   if (!t) return 'No tests ran';
+  if (t === 1) return state.failed ? 'The test failed' : 'The test passed';
   return state.failed ? state.failed + ' of ' + t + ' tests failed' : 'All ' + t + ' tests passed';
 }
 
@@ -2168,7 +2169,14 @@ function _withLocale(url) {
 }
 
 async function openLoginPage(page) {
-  await page.goto(_withLocale(process.env.APP_LOGIN_URL || process.env.APP_BASE_URL || '/'));
+  const plain = process.env.APP_LOGIN_URL || process.env.APP_BASE_URL || '/', url = _withLocale(plain);
+  let ok = false;
+  try { const r = await page.goto(url); ok = !r || r.status() < 400; } catch (e) { if (url === plain) throw e; }
+  // A site that knows no ui_locales may answer "not found": open it as it was given.
+  // (Chrome's own error page can still be loading then and cut the next visit short.)
+  for (let left = 3; !ok && url !== plain; left--) {
+    try { await page.goto(plain); ok = true; } catch (e) { if (!left) throw e; await page.waitForTimeout(300); }
+  }
 }
 
 async function performLogin(page) {
@@ -2520,6 +2528,11 @@ def _emit_pw_intent(lines, key, intent, seed_fn, seeds, app_page=False):
 _JS_STR_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
 
+def _story_name(story):
+    import engine as _E
+    return _E.story_name(story)
+
+
 def _page_label(intent):
     import engine as _E
     return "expected " + _E._page_check_label(intent.get("check"), intent.get("value"))
@@ -2656,7 +2669,7 @@ def _pw_spec(story, cases, seed_fn, seeds):
     L.append("const { openLoginPage, performLogin, openAppHome } = require('../support/auth');")
     L.append("")
     L.append("test.describe(%s, () => {"
-             % json.dumps("Story %s — %s" % (sid, story.get("title", ""))))
+             % json.dumps(_story_name(story)))
     login_cases = [(ci, c) for ci, c in enumerate(cases)
                    if c.get("bucket", 3) <= 2 or c.get("explicit_login_flow")]
     app_cases = [(ci, c) for ci, c in enumerate(cases)
@@ -2785,10 +2798,22 @@ function siteOf(specFile) { return sitesOf(specFile).join(', '); }
 
 // Headline shared by the summary and detailed reports.
 function verdict(total, failed, skipped) {
+  if (total === 1) return failed ? 'The test failed' : skipped ? "The test didn't run (skipped)" : 'The test passed';
   if (failed) return failed + ' of ' + total + ' tests failed';
   if (total && skipped === total) return 'None of the ' + total + ' tests ran (all skipped)';
   if (skipped) return (total - skipped) + ' of ' + total + ' tests passed, ' + skipped + ' skipped';
   return 'All ' + total + ' tests passed';
+}
+
+// Cases from a test-case file aren't a story's: "1 file", "2 stories" or both.
+const isStory = (s) => /^Story /.test(s.name);
+function groups(run) {
+  const n = run.stories.filter(isStory).length, f = run.stories.length - n;
+  return [n || !f ? n + (n === 1 ? ' story' : ' stories') : '', f ? f + (f === 1 ? ' file' : ' files') : ''].filter(Boolean).join(', ');
+}
+function groupName(run) {
+  const n = run.stories.filter(isStory).length;
+  return n && n < run.stories.length ? 'Story or file' : n || !run.stories.length ? 'Story' : 'File';
 }
 
 function totals(run) {
@@ -2915,7 +2940,7 @@ function buildHtml(run, mode, detailName) {
     + '<div style="font-size:24px;font-weight:800;color:' + (ok ? C.green : C.red) + '">'
     + verdict(t.total, t.failed, t.skipped) + '</div>'
     + '<div style="font-size:13px;color:' + C.ink2 + ';margin-top:4px">Pass rate ' + rate + '% · '
-    + run.stories.length + ' stor' + (run.stories.length === 1 ? 'y' : 'ies') + ' · ' + secs(run.duration) + '</div>'
+    + groups(run) + ' · ' + secs(run.duration) + '</div>'
     + '<table width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;border-radius:5px;overflow:hidden"><tr>'
     + (t.passed ? '<td height="8" width="' + Math.max(1, Math.round(t.passed / t.total * 100)) + '%" style="background:' + C.green + ';font-size:0;line-height:0">&nbsp;</td>' : '')
     + (t.failed ? '<td height="8" width="' + Math.max(1, Math.round(t.failed / t.total * 100)) + '%" style="background:' + C.red + ';font-size:0;line-height:0">&nbsp;</td>' : '')
@@ -2933,8 +2958,8 @@ function buildHtml(run, mode, detailName) {
     + '<td ' + TD + ' align="center">' + (s.counts.failed ? '<b style="color:' + C.red + '">' + s.counts.failed + '</b>' : '0') + '</td>'
     + '<td ' + TD + ' align="center">' + s.counts.skipped + '</td>'
     + '<td ' + TD + ' align="right" nowrap>' + secs(s.counts.duration) + '</td></tr>').join('');
-  const stories = section('Results by story', panel('<table width="100%" cellpadding="0" cellspacing="0">'
-    + '<tr><th ' + TH + '>Story</th><th ' + TH + '>Passed</th><th ' + TH + '>Failed</th><th ' + TH + '>Skipped</th>'
+  const stories = section('Results by ' + groupName(run).toLowerCase(), panel('<table width="100%" cellpadding="0" cellspacing="0">'
+    + '<tr><th ' + TH + '>' + groupName(run) + '</th><th ' + TH + '>Passed</th><th ' + TH + '>Failed</th><th ' + TH + '>Skipped</th>'
     + '<th ' + TH.replace('text-align:left', 'text-align:right') + '>Time</th></tr>' + storyRows + '</table>'));
 
   let shots = 0;
@@ -3267,7 +3292,7 @@ function detailedHtml(run, frameworkReport, dir) {
   const allSkipped = total > 0 && skipped === total;
   out.push("<section class='hero " + (failed || allSkipped ? 'bad' : 'ok') + "'><div class='verdict'><h1>"
     + verdict(total, failed, skipped) + "</h1><div class='meta'>"
-    + run.stories.length + (run.stories.length === 1 ? ' story' : ' stories') + ' &middot; ' + secs(run.duration || 0)
+    + groups(run) + ' &middot; ' + secs(run.duration || 0)
     + (e.browser ? ' &middot; ' + esc(e.browser) : '') + "</div></div><div class='bar'>"
     + seg('pass', passed) + seg('fail', failed) + seg('skip', skipped) + "</div><div class='kpis'>"
     + kpiCard('Pass rate', rate + '%', failed ? '' : 'pass') + kpiCard('Passed', passed, 'pass')
@@ -3646,8 +3671,8 @@ def build_playwright_project(out_dir, sequenced, cfg, seed_fn, harvest_js,
         if not entry.get("cases"):
             continue
         sid = str(story.get("id"))
-        cb("  generating spec for story %s (%d case(s))"
-           % (story.get("id"), len(entry["cases"])), "dim")
+        cb("  generating spec for %s (%d case(s))"
+           % (_story_name(story), len(entry["cases"])), "dim")
         js, spec = _pw_spec(story, entry["cases"], seed_fn, seeds)
         _todo_total += js.count(", null,")   # null seed = resolved at runtime (TODO)
         specs_owned.add(spec)
@@ -4583,7 +4608,14 @@ function _withLocale(url) {
 }
 
 Cypress.Commands.add('openLoginPage', () => {
-  cy.visit(_withLocale(Cypress.env('APP_LOGIN_URL') || Cypress.env('APP_BASE_URL') || '/'));
+  const plain = Cypress.env('APP_LOGIN_URL') || Cypress.env('APP_BASE_URL') || '/', url = _withLocale(plain);
+  if (url === plain) { cy.visit(plain); return; }
+  // A site that knows no ui_locales may answer "not found": open it as it was given.
+  cy.visit(url, { failOnStatusCode: false });
+  cy.window({ log: false }).then((w) => {
+    const nav = w.performance.getEntriesByType('navigation')[0];
+    if (nav && nav.responseStatus >= 400) cy.visit(plain);
+  });
 });
 Cypress.Commands.add('performLogin', () => {
   cy.openLoginPage();
@@ -5547,7 +5579,7 @@ def _cy_spec(story, cases, seed_fn, seeds):
     sid = str(story.get("id", "0"))
     L = []
     L.append("describe(%s, () => {"
-             % json.dumps("Story %s — %s" % (sid, story.get("title", ""))))
+             % json.dumps(_story_name(story)))
     for ci, c in enumerate(cases):
         bucket = c.get("bucket", 3)
         explicit_login_flow = bool(c.get("explicit_login_flow"))
@@ -5682,8 +5714,8 @@ def build_cypress_project(out_dir, sequenced, cfg, seed_fn, harvest_js,
         if not entry.get("cases"):
             continue
         sid = str(story.get("id"))
-        cb("  generating spec for story %s (%d case(s))"
-           % (story.get("id"), len(entry["cases"])), "dim")
+        cb("  generating spec for %s (%d case(s))"
+           % (_story_name(story), len(entry["cases"])), "dim")
         js, spec = _cy_spec(story, entry["cases"], seed_fn, seeds)
         _todo_total += js.count(", null,")   # null seed = resolved at runtime (TODO)
         specs_owned.add(spec)

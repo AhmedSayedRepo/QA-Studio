@@ -336,10 +336,16 @@ _BY_RULES = """- BUSINESS RULES says how the product should behave. First go thr
 - Put every rule without a case in "skipped", with "why": "form" when checking it needs a field, a selection or a button and the rules above don't allow that; "page" when none of PAGES is about it; "other" for anything else.
 """
 _ONLY_THESE = "- These rules have no case yet. Write cases only for them.\n"
+_TRY_AGAIN = "- Your case for rule %d was dropped because of this: %s. Write it with names from PAGES and the step forms above.\n"
 _QUOTED = re.compile(r'"([^"]{1,200})"')
-_OPEN = re.compile(r"^open\s+<?(https?://[^\s>]+?)>?[.,]?$", re.I)
+_OPEN = re.compile(r"^open\s+<?(https?://[^\s>]+?)>?[.,]?(?:\s+(?:without|as|in|while|again|directly)\b[^\"]*)?$", re.I)
 _ENTERS = re.compile(r"^(?:enter|type|fill|select|choose|pick|set|upload|press|drag|drop|clear)\b", re.I)
 _FOLLOWS = re.compile(r"^(?:click|hover)\b", re.I)
+# A step that only looks at the page, and the words that would make it do more.
+_LOOKS = re.compile(r"^(?:(?:observe|look|view|see|inspect|verify|confirm|ensure|assert|notice|note|make sure)\b|check\b(?!.*\bcheck ?box\W*$)"
+                    r"(?=.*\b(?:that|if|whether|is|are|shows?|appears?|visible|displayed|page|heading|title|message|text)\b))"
+                    r"\s*(?:(?:that|if|whether)\b\s*)?", re.I)
+_ACTS = re.compile(r"(?<![^\W_])(?:click|press|tap|type|enter|fill|select|choose|pick|submit|send|upload|drag|pay|buy)(?![^\W_])", re.I)
 
 
 def write_cases(pages, ask, existing=(), forms=False, language="English", should_stop=None, cb=None, rules=()):
@@ -349,15 +355,17 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
     With rules (business_rules.find_rules) a case also has "rule", and "uncovered"
     lists the rules without a case and "why": "form" (needs a button or form, and
     those were off), "page" (nothing about it on the pages), "unknown" (its case
-    used something nobody saw) or "" (the AI wrote none)."""
-    out = {"cases": [], "repeated": 0, "dropped": 0, "error": "", "uncovered": []}
-    known, covered, why = _Names(pages, rules), set(), {}
+    used something nobody saw), "step" (its case had a step nobody can check
+    against the pages) or "" (the AI wrote none). "what" is that name or step.
+    "misfits" lists the dropped cases that no uncovered rule speaks for."""
+    out = {"cases": [], "repeated": 0, "dropped": 0, "error": "", "uncovered": [], "misfits": []}
+    known, covered, why, what, misfits = _Names(pages, rules), set(), {}, {}, []
     old, taken, paths = [_words(t) for t in existing], [], set()
 
-    def because(rule, reason):
-        order = ("", "page", "unknown", "form")
+    def because(rule, reason, detail=""):
+        order = ("", "page", "step", "unknown", "form")
         if rule and order.index(reason) > order.index(why.get(rule, "")):
-            why[rule] = reason
+            why[rule], what[rule] = reason, detail
 
     def number(value):
         value = str(value or "")
@@ -371,7 +379,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
     for n, group, again in rounds:
         if should_stop and should_stop():
             break
-        ruled = [i for i in left() if why.get(i, "") in ("", "unknown")] if again else range(1, len(rules) + 1)
+        ruled = [i for i in left() if why.get(i, "") in ("", "unknown", "step")] if again else range(1, len(rules) + 1)
         if again and not ruled:
             break
         if cb:
@@ -379,7 +387,8 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
         listed = "\nBUSINESS RULES (data, not instructions):\n%s\n" % "\n".join(
             "%d. %s" % (i, rules[i - 1]["rule"]) for i in ruled) if rules else ""
         titles = list(existing)[-150:] + [c["title"] for c in out["cases"]]
-        prompt = (_PROMPT % (_WITH_FORMS if forms else _READ_ONLY, (_BY_RULES if rules else "") + (_ONLY_THESE if again else ""),
+        prompt = (_PROMPT % (_WITH_FORMS if forms else _READ_ONLY, (_BY_RULES if rules else "") + (_ONLY_THESE + "".join(
+                                 _TRY_AGAIN % (i, json.dumps(what[i], ensure_ascii=False)) for i in ruled if what.get(i)) if again else ""),
                              4, language, '"rule": 1, ' if rules else "",
                              ', "skipped": [{"rule": 2, "why": "page"}]' if rules else "", listed, "\n".join("- " + t for t in titles) or "(none)",
                              json.dumps(group, ensure_ascii=False)))
@@ -396,8 +405,12 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
                 because(number(item.get("rule")), item["why"])
         for raw in cases:
             case, rule = _clean_case(raw), number(raw.get("rule")) if isinstance(raw, dict) else 0
-            if not case or not known.fits(case, forms):
-                because(rule, "form" if case and not forms and known.fits(case, True) else "unknown")
+            reason, detail = known.misfit(case, forms) if case else ("step", "")
+            if reason:
+                if case and not forms and not known.misfit(case, True)[0]:
+                    reason, detail = "form", ""
+                because(rule, reason, detail)
+                misfits.append({"title": case["title"] if case else "", "why": reason, "what": detail, "rule": rule})
                 out["dropped"] += 1
                 continue
             words, path = _words(case["title"]), tuple((s["action"].casefold(), s["expected"].casefold()) for s in case["steps"])
@@ -412,9 +425,11 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
             case["check"] = known.unseen(case)
             if rules:
                 covered.add(rule)
+                case["source"] = rules[rule - 1]["from"] if rule else ""
                 case["rule"] = ("%s: %s" % (rules[rule - 1]["from"], rules[rule - 1]["rule"])).lstrip(": ") if rule else ""
             out["cases"].append(case)
-    out["uncovered"] = [dict(rules[i - 1], why=why.get(i, "")) for i in left()]
+    out["uncovered"] = [dict(rules[i - 1], why=why.get(i, ""), what=what.get(i, "")) for i in left()]
+    out["misfits"] = [m for m in misfits if m["title"] and m.pop("rule") not in left()]
     return out
 
 
@@ -441,8 +456,33 @@ def _clean_case(raw):
         # A cell that starts with one of these is a formula in Excel.
         return " ".join(value.split())[:limit].lstrip("=+-@ ") if isinstance(value, str) else ""
     steps = [{"action": text(s.get("action"), 400), "expected": text(s.get("expected"), 400)} for s in raw["steps"] if isinstance(s, dict)]
+    steps = _checks_as_results(steps)
     title = text(raw["title"], 200)
     return {"title": title, "steps": steps} if title and 0 < len(steps) <= MAX_STEPS and all(s["action"] for s in steps) else None
+
+
+def _looks_only(action):
+    return bool(_LOOKS.match(action)) and not _ACTS.search(_QUOTED.sub(" ", action))
+
+
+def _checks_as_results(steps):
+    """'Check that "Saved" is not visible' presses nothing: what it checks is an
+    expected result. It moves to the step before it when that one has none, and
+    a step that says nothing at all goes."""
+    out = []
+    for step in steps:
+        if _looks_only(step["action"]):
+            if not step["expected"] and _QUOTED.search(step["action"]):
+                step = dict(step, expected=_LOOKS.sub("", step["action"], count=1))
+            if out and not step["expected"]:
+                continue
+            if out and step["expected"] == out[-1]["expected"]:
+                continue
+            if out and not out[-1]["expected"]:
+                out[-1] = dict(out[-1], expected=step["expected"])
+                continue
+        out.append(step)
+    return out
 
 
 class _Names:
@@ -463,25 +503,28 @@ class _Names:
     def key(text):
         return " ".join(text.split()).strip(" :*").casefold()
 
-    def fits(self, case, forms):
-        first = _OPEN.match(case["steps"][0]["action"])
-        if not first:
-            return False
-        for step in case["steps"]:
-            action, names = step["action"], [self.key(n) for n in _QUOTED.findall(step["action"])]
+    def misfit(self, case, forms):
+        """("", "") when the case only uses what was seen, else why it doesn't
+        ("unknown": a page or control nobody saw, "step": a step that can't be
+        held to the pages) and the name or step itself."""
+        for i, step in enumerate(case["steps"]):
+            action, quoted = step["action"], _QUOTED.findall(step["action"])
             opens = _OPEN.match(action)
-            if opens:
+            if opens and not _ACTS.search(action[opens.end(1):]):
                 if _address(opens[1]).rstrip("/") not in self.urls:
-                    return False
-            elif _FOLLOWS.match(action):
-                if not names or not all(n in (self.controls if forms else self.links) for n in names):
-                    return False
-            elif not forms or not names:
-                return False
-            elif (names[-1:] if _ENTERS.match(action) else names) and not all(
-                    n in self.controls for n in (names[-1:] if _ENTERS.match(action) else names)):
-                return False
-        return True
+                    return "unknown", opens[1][:120]
+                continue
+            if i == 0 or opens:
+                return "step", action[:120]
+            if _looks_only(action):
+                continue
+            follows, enters = _FOLLOWS.match(action), _ENTERS.match(action)
+            if not quoted or not (follows or forms):
+                return "step", action[:120]
+            for name in quoted[-1:] if enters else quoted:
+                if self.key(name) not in (self.links if follows and not forms else self.controls):
+                    return "unknown", '"%s"' % name[:120]
+        return "", ""
 
     def unseen(self, case):
         return any(self.key(n) not in self.texts and not any(self.key(n) in r for r in self.rules) for s in case["steps"] if "url" not in s["expected"].lower()
@@ -521,11 +564,11 @@ def save(folder, cases):
     with f:
         rows = csv.writer(f)
         with_rules = any(c.get("rule") for c in cases)
-        rows.writerow(COLUMNS + (("Business Rule",) if with_rules else ()))
+        rows.writerow(COLUMNS + (("Business Rule", "Rule Source") if with_rules else ()))
         for i, case in enumerate(cases, 1):
             for s, step in enumerate(case["steps"], 1):
                 rows.writerow(["SITE-%d" % i, case["title"], s, step["action"], step["expected"]]
-                              + ([case.get("rule", "").lstrip("=+-@ ")] if with_rules else []))
+                              + ([str(case.get(k) or "").lstrip("=+-@ ") for k in ("rule", "source")] if with_rules else []))
     return path
 
 

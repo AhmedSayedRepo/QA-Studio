@@ -31,12 +31,12 @@ class Dialog(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.explored, self.wrote, self.look, self.asked, self.uncovered = [], [], [], [], []
+        self.explored, self.wrote, self.look, self.asked, self.uncovered, self.misfits = [], [], [], [], [], []
         cases = [dict(case("One", HOME), check=False), dict(case("Two", HOME), check=True)]
         site = {"pages": [PAGE], "broken": [], "timed_out": False}
         for where, name, fn in (
                 (X, "explore", lambda *a, **k: self.explored.append(a) or self.look.append(k["look_for"]) or site),
-                (X, "write_cases", lambda *a, **k: self.asked.append(k) or {"cases": cases, "repeated": 0, "dropped": 0, "error": "", "uncovered": self.uncovered}),
+                (X, "write_cases", lambda *a, **k: self.asked.append(k) or {"cases": cases, "repeated": 0, "dropped": 0, "error": "", "uncovered": self.uncovered, "misfits": self.misfits}),
                 (X, "save_to_tracker", lambda ops, p, plan, story, c: self.wrote.append((plan, story, [x["title"] for x in c]))
                  or {"created": ["T-1"], "existed": 0, "failed": []}),
                 (B, "generation_ops", lambda app: None), (B, "fetch_plans", lambda app, p: [{"id": 7, "name": "P"}]),
@@ -122,7 +122,7 @@ class Dialog(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_the_story_picked_in_the_source_step_is_used(self):
-        rule = {"rule": "Orders are listed", "from": "12", "why": ""}
+        rule = {"rule": "Orders are listed", "from": "12", "why": "", "what": ""}
         self.rules(rule)
         self.uncovered.append(rule)
         self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
@@ -139,7 +139,7 @@ class Dialog(unittest.TestCase):
 
     def test_a_rule_without_a_case_says_why_and_offers_the_option_it_needs(self):
         self.rules({"rule": "r", "from": "12"})
-        self.uncovered += [{"rule": "Saving says so", "from": "BRD", "why": "form"}, {"rule": "Refunds", "from": "BRD", "why": "page"}]
+        self.uncovered += [{"rule": "Saving says so", "from": "BRD", "why": "form", "what": ""}, {"rule": "Refunds", "from": "BRD", "why": "page", "what": ""}]
         self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
         self.open()
         self.press("sx_start")
@@ -149,6 +149,18 @@ class Dialog(unittest.TestCase):
         self.assertEqual(len(self.explored), 1)             # nothing starts by itself
         self.press("sx_start")
         self.assertEqual([k["forms"] for k in self.asked], [False, True])
+
+    def test_a_dropped_case_names_what_was_wrong(self):
+        self.rules({"rule": "r", "from": "12"})
+        self.uncovered += [{"rule": "Refunds", "from": "BRD", "why": "unknown", "what": '"Refund"'}, {"rule": "Speed", "from": "BRD", "why": "step", "what": "Wait an hour"},
+                           {"rule": "Odd", "from": "BRD", "why": "step", "what": ""}]
+        self.misfits += [{"title": "Export", "why": "unknown", "what": S + "/export"}]
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.open()
+        self.press("sx_start")
+        for text in (strings.t("sx_why_unknown", what='"Refund"'), strings.t("sx_why_step", what="Wait an hour"), strings.t("sx_why_none"),
+                     "Export\n" + strings.t("sx_why_unknown", what=S + "/export")):
+            self.assertIn(text, self.texts())
 
     def test_a_story_can_be_left_out(self):
         self.rules()
