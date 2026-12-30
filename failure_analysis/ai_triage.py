@@ -35,7 +35,7 @@ _QUOTED = (  # an assertion's first line that quotes what the page showed
     (re.compile(r"\b(but (?:the \w{1,20} was|it was|was|got|found)):? (?!\[(?:true|false)\]).*"), r"\1 [page text]"),
     (re.compile(r"(?i)\b(alert text ?:).*"), r"\1 [page text]"),
 )
-_LABEL = re.compile(r"^((?:Step \d+ · )?)(.*)$", re.S)
+_LABEL = re.compile(r"^((?:Step \d+ [·-] )?)(.*)$", re.S)       # Selenium writes "Step 2 - ..."
 _VALUE_LABELS = (  # engine._intent_step_label: the ones that hold a typed value
     (re.compile(r'^Type ".*" in (".*") and pick ".*"$'), r'Type "[value]" in \1 and pick "[value]"'),
     (re.compile(r'^Type ".*" into (".*")$'), r'Type "[value]" into \1'),

@@ -1158,7 +1158,7 @@ async function pickLocator(intent, dom) {
   // "fetch failed" network errors and provider 429/529s — confirmed live: the
   // key was set and healing worked for other steps in the SAME run, while
   // these one-shot failures took their tests down with a misleading
-  // "Set QA_AI_API_KEY" message (see healer.js).
+  // error in the report (see healer.js).
   let lastErr = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -1220,6 +1220,12 @@ _PW_HEALER_JS = """// Self-healing locator resolver. Order per step key:
 //      back into locators.json so every later run reuses it.
 const { load, save, toSelector } = require('./locators');
 const { pickLocator, HEAL, PROVIDER } = require('./aiClient');
+// ' ("Add note button")' for error messages; '' when the step names nothing.
+function named(intent) {
+  let t = '';
+  try { t = (typeof intent === 'string' ? JSON.parse(intent) : intent || {}).target || ''; } catch (e) { /* unnamed */ }
+  return t ? ' ("' + String(t).replace(/\\s+/g, ' ').trim().slice(0, 80) + '")' : '';
+}
 const { HARVEST_EXPR } = require('./harvest');
 
 // Arabic-aware text normalization for assertText: the app's on-screen copy and
@@ -1469,15 +1475,14 @@ class Healer {
         return this._loc(picked);
       }
     }
-    // Honest failure message: "Set QA_AI_API_KEY" is only the cure when
-    // healing was actually DISABLED — with a key set, this line used to blame
-    // the key for what was really a transient AI/network failure or an
-    // element that genuinely isn't on this page (confirmed live).
-    throw new Error('Could not resolve step ' + key + (HEAL
+    // The message says what is wrong (the element isn't there) and never blames
+    // the key: people read it in the report. The key is only a hint in the log.
+    if (!HEAL) console.log('[heal] AI healing is off: with QA_AI_API_KEY set, the test looks for a replacement');
+    throw new Error('Could not resolve step ' + key + named(intent) + (HEAL
       ? ' — cached/seed locators matched nothing and the AI heal attempt '
         + 'failed or found no match (see [heal] lines above; the element may '
         + 'not exist on this page at all).'
-      : '. Set QA_AI_API_KEY to enable AI healing.'));
+      : ': nothing on the page matches it.'));
   }
 
   async _scrollStep(reset) {
@@ -2720,8 +2725,14 @@ const { spawn } = require('child_process');
 
 const QA_VERSION = '__QA_VERSION__';
 const LOGO = path.join(__dirname, 'qa-logo.png');
-const C = { paper: '#EEF0F4', card: '#FFFFFF', tint: '#F7F8FA', ink: '#1B1A22', ink2: '#5F5D6B',
-  ink3: '#9C9AA6', line: '#E6E7EC', brand: '#0E9CC0', brandInk: '#0B6E86', brandSoft: '#D6F4FB',
+// Frosted glass panels over a soft gradient. A page blurs what is behind them
+// (GLASS_CSS); mail clients can't, so there the panels are only see-through, and
+// a client without transparency shows the solid colour that comes first.
+const PANEL = '__GLASS_PANEL__', OUTER = '__GLASS_OUTER__';
+const BACK = { ok: '__GLASS_BACK_OK__', bad: '__GLASS_BACK_BAD__' };
+const GLASS_CSS = '__GLASS_CSS__';
+const C = { ink: '#181A24', ink2: '#4E5265',
+  ink3: '#676B80', line: '#D5DCEC', brand: '#0B7E9B', brandInk: '#0B6E86', brandSoft: '#D6F4FB',
   green: '#1F8A52', greenSoft: '#E7F4ED', red: '#D6414A', redSoft: '#FBEAEC',
   amber: '#AB780C', amberSoft: '#F7EFD8', grey: '#6B6975', greySoft: '#EFEFF3' };
 const FONT = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -2797,6 +2808,69 @@ function totals(run) {
   return t;
 }
 
+// ---- why a test failed, in plain words ----
+// The step it failed at ("Step 2 · Click ..."), never a line of code.
+function failedStep(x) {
+  const steps = x.steps || [];
+  if (x.status !== 'failed') return '';
+  if (!steps.length) return /\\.[cm]?js:\\d+$/.test(x.step || '') ? '' : x.step || '';
+  return steps[x.failIdx >= 0 && x.failIdx < steps.length ? x.failIdx : steps.length - 1];
+}
+// Keep in step with RunResults.plainError in the Selenium project.
+function plainError(raw) {
+  let s = (stripAnsi(raw).split('\\n').map((l) => l.trim()).filter(Boolean)[0] || '')
+    .replace(/^(?:\\w*(?:Error|Exception): )+/, '').replace(/^Timed out retrying after \\d+ms: /, '');
+  if (!s) return '';
+  let m = /^Could not resolve step \\S+ \\("(.+?)"\\)/.exec(s);
+  if (m) return '"' + m[1] + '" was not found on the page.';
+  if (/^(?:Could not resolve step |no such element|Expected to find element: )/.test(s)) return 'The element this step needs was not found on the page.';
+  m = /net::(ERR_[A-Z_]+)/.exec(s);
+  if (m) return 'The browser could not open the site (' + m[1] + ').';
+  m = /Timeout (\\d+)ms exceeded/.exec(s);
+  if (m) return 'This step took longer than ' + Math.round(m[1] / 1000) + ' seconds.';
+  s = s.replace(/:? ?expected (?:false to equal true|\\[true\\] but found \\[false\\]|\\[false\\] but found \\[true\\])$/, '').trim();
+  if (!s || /^expect\\(\\w*\\)\\./.test(s)) return 'The check in this step did not pass.';
+  m = /^(?:expected text|page contains one of): (.+)$/.exec(s);
+  return m ? 'The page did not show "' + m[1] + '".' : s.slice(0, 300);
+}
+
+// QA Studio ran these tests: it reads the results just written and answers with
+// a verdict for each failure (qa-studio-verdicts.json), so the report and the
+// email can show it. Run from anywhere else, nothing waits.
+async function awaitVerdicts(run, dir) {
+  const token = process.env.QA_VERDICT_TOKEN || '';
+  if (!token) return;
+  const file = path.join(dir, 'qa-studio-verdicts.json');
+  console.log('[report] results ready: ' + token);
+  const end = Date.now() + (Number(process.env.QA_VERDICT_WAIT) || 60) * 1000;
+  while (Date.now() < end) {
+    try {
+      const got = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (got.token === token) {
+        let i = 0;      // a test's place in the results, as writeResults lists them
+        for (const s of run.stories) for (const x of s.tests) x.verdict = (got.verdicts || {})[i++];
+        return;
+      }
+    } catch (e) { /* not there yet */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  console.log('[report] no verdicts from QA Studio: the report is written without them');
+}
+
+const TONE = { app_bug: [C.red, C.redSoft], test_problem: [C.amber, C.amberSoft], environment: [C.brandInk, C.brandSoft] };
+function verdictPill(v) {
+  const t = TONE[v.verdict] || [C.grey, C.greySoft];
+  return '<div style="margin-top:8px"><span style="display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;'
+    + 'font-weight:700;color:' + t[0] + ';background:' + t[1] + '">' + esc(v.label) + '</span>'
+    + (v.ai ? '<span style="font-size:12px;color:' + C.ink2 + '">&nbsp; AI opinion</span>' : '') + '</div>';
+}
+// [label, text] rows shared by the summary, the email and the detailed report.
+function whyRows(x) {
+  const v = x.verdict || {};
+  return [['Step', failedStep(x).replace(/^Step (\\d+) · /, '$1. ')], ['What happened', plainError(x.fullError || x.error)],
+    ['Why', v.why], ['What to do', v.next]].filter((r) => r[1]);
+}
+
 // ---- HTML (table + inline styles: renders the same in Gmail/Outlook/browser) ----
 function pill(status) {
   const m = { passed: [C.green, C.greenSoft, 'Passed'], failed: [C.red, C.redSoft, 'Failed'],
@@ -2808,17 +2882,16 @@ function pill(status) {
 function kpi(label, value, color) {
   return '<td width="20%" style="padding:12px 6px;text-align:center;border-right:1px solid ' + C.line + '">'
     + '<div style="font-size:22px;font-weight:800;color:' + (color || C.ink) + '">' + esc(value) + '</div>'
-    + '<div style="font-size:11px;color:' + C.ink3 + ';text-transform:uppercase;letter-spacing:.4px">'
-    + label + '</div></td>';
+    + '<div style="font-size:12px;color:' + C.ink3 + '">' + label + '</div></td>';
 }
 function section(title, inner) {
   return '<tr><td style="padding:22px 28px 0">'
-    + '<div style="font-size:13px;font-weight:800;color:' + C.brandInk + ';text-transform:uppercase;'
-    + 'letter-spacing:.6px;margin-bottom:10px">' + title + '</div>' + inner + '</td></tr>';
+    + '<div style="font-size:15px;font-weight:700;color:' + C.ink + ';margin-bottom:8px">' + title + '</div>' + inner + '</td></tr>';
 }
-const TH = 'style="padding:8px 10px;text-align:left;font-size:11px;color:' + C.ink3
-  + ';text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid ' + C.line + '"';
-const TD = 'style="padding:9px 10px;font-size:13px;color:' + C.ink + ';border-bottom:1px solid ' + C.line + ';vertical-align:top"';
+function panel(inner) { return '<div style="' + PANEL + ';padding:4px 8px">' + inner + '</div>'; }
+const TH = 'style="padding:8px 6px;text-align:left;font-size:12px;font-weight:600;color:' + C.ink3
+  + ';border-bottom:1px solid ' + C.line + '"';
+const TD = 'style="padding:9px 6px;font-size:13px;color:' + C.ink + ';border-bottom:1px solid ' + C.line + ';vertical-align:top;word-break:break-word"';
 
 // mode 'email': images by cid:; mode 'file': images inlined (self-contained page).
 function buildHtml(run, mode, detailName) {
@@ -2848,7 +2921,7 @@ function buildHtml(run, mode, detailName) {
     + (t.skipped ? '<td height="8" width="' + Math.max(1, Math.round(t.skipped / t.total * 100)) + '%" style="background:' + C.ink3 + ';font-size:0;line-height:0">&nbsp;</td>' : '')
     + '</tr></table></td></tr>';
   const kpis = '<tr><td style="padding:14px 28px 0"><table width="100%" cellpadding="0" cellspacing="0" '
-    + 'style="border:1px solid ' + C.line + ';border-radius:8px;background:' + C.tint + '"><tr>'
+    + 'style="' + PANEL + '"><tr>'
     + kpi('Passed', t.passed, C.green) + kpi('Failed', t.failed, t.failed ? C.red : C.ink)
     + kpi('Skipped', t.skipped) + kpi('Flaky', t.flaky, t.flaky ? C.amber : C.ink)
     + kpi('Duration', secs(run.duration)) + '</tr></table></td></tr>';
@@ -2859,9 +2932,9 @@ function buildHtml(run, mode, detailName) {
     + '<td ' + TD + ' align="center">' + (s.counts.failed ? '<b style="color:' + C.red + '">' + s.counts.failed + '</b>' : '0') + '</td>'
     + '<td ' + TD + ' align="center">' + s.counts.skipped + '</td>'
     + '<td ' + TD + ' align="right" nowrap>' + secs(s.counts.duration) + '</td></tr>').join('');
-  const stories = section('Results by story', '<table width="100%" cellpadding="0" cellspacing="0">'
+  const stories = section('Results by story', panel('<table width="100%" cellpadding="0" cellspacing="0">'
     + '<tr><th ' + TH + '>Story</th><th ' + TH + '>Passed</th><th ' + TH + '>Failed</th><th ' + TH + '>Skipped</th>'
-    + '<th ' + TH + ' style="text-align:right">Time</th></tr>' + storyRows + '</table>');
+    + '<th ' + TH.replace('text-align:left', 'text-align:right') + '>Time</th></tr>' + storyRows + '</table>'));
 
   let shots = 0;
   const failedTests = [];
@@ -2870,22 +2943,24 @@ function buildHtml(run, mode, detailName) {
     let img = '';
     if (x.screenshot && exists(x.screenshot) && shots < MAX_SHOTS) {
       const src = mode === 'email' ? 'cid:shot' + i : dataUri(x.screenshot);
-      if (src) { img = '<img src="' + src + '" alt="Screenshot" style="display:block;max-width:100%;width:560px;margin-top:10px;border:1px solid ' + C.line + ';border-radius:6px">'; shots++; x._cid = 'shot' + i; }
+      if (src) { img = '<img src="' + src + '" alt="Screenshot" style="display:block;width:100%;max-width:560px;margin-top:10px;border:1px solid ' + C.line + ';border-radius:10px">'; shots++; x._cid = 'shot' + i; }
     }
-    return '<div style="border:1px solid ' + C.line + ';border-left:4px solid ' + C.red + ';border-radius:6px;padding:12px 14px;margin-bottom:12px;background:' + C.card + '">'
-      + '<div style="font-size:14px;font-weight:700;color:' + C.ink + '">' + esc(x.title) + '</div>'
-      + '<div style="font-size:11px;color:' + C.ink3 + ';margin-top:2px">' + esc(s.name) + '</div>'
-      + (x.site ? '<div style="font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:5px;padding:6px 9px;margin-top:8px">Site unavailable \u2014 ' + esc(x.site) + '</div>' : '')
-      + (x.step ? '<div style="font-size:12px;color:' + C.ink2 + ';margin-top:8px"><b>Failing step:</b> ' + esc(x.step) + '</div>' : '')
-      + (x.error ? '<pre style="white-space:pre-wrap;word-break:break-word;font-family:' + MONO + ';font-size:12px;color:' + C.red + ';background:' + C.redSoft + ';padding:8px 10px;border-radius:5px;margin:8px 0 0">' + esc(x.error) + '</pre>' : '')
+    return '<div style="' + PANEL + ';padding:14px 16px;margin-bottom:12px">'
+      + '<div style="font-size:15px;font-weight:700;color:' + C.ink + '">' + esc(x.title) + '</div>'
+      + '<div style="font-size:12px;color:' + C.ink3 + ';margin-top:2px">' + esc(s.name) + '</div>'
+      + (x.verdict ? verdictPill(x.verdict) : '')
+      + (x.site ? '<div style="font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:8px;padding:6px 9px;margin-top:8px">Site unavailable \u2014 ' + esc(x.site) + '</div>' : '')
+      + '<table width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px">' + whyRows(x).map((r) =>
+        '<tr><td width="112" style="padding:4px 10px 4px 0;font-size:13px;color:' + C.ink3 + ';vertical-align:top">' + r[0]
+        + '</td><td style="padding:4px 0;font-size:13px;color:' + C.ink + ';vertical-align:top;word-break:break-word">' + esc(r[1]) + '</td></tr>').join('') + '</table>'
       + img + '</div>';
   }).join('')) : '';
 
   const allTests = mode === 'file' ? section('All tests', run.stories.map((s) =>
     '<div style="font-size:13px;font-weight:700;color:' + C.ink + ';margin:8px 0 4px">' + esc(s.name) + '</div>'
-    + '<table width="100%" cellpadding="0" cellspacing="0">' + s.tests.map((x) =>
+    + '<div style="' + PANEL + ';padding:4px 8px"><table width="100%" cellpadding="0" cellspacing="0">' + s.tests.map((x) =>
       '<tr><td ' + TD + '>' + esc(x.title) + '</td><td ' + TD + ' width="80">' + pill(x.status) + '</td>'
-      + '<td ' + TD + ' width="60" align="right" nowrap>' + secs(x.duration) + '</td></tr>').join('') + '</table>').join('')) : '';
+      + '<td ' + TD + ' width="60" align="right" nowrap>' + secs(x.duration) + '</td></tr>').join('') + '</table></div>').join('')) : '';
 
   const e = run.env || {};
   const sites = Array.from(new Set([].concat(...run.stories.map((s) => String(s.site || '').split(', ')))
@@ -2896,7 +2971,7 @@ function buildHtml(run, mode, detailName) {
     ['Sites', sites.join(', ')], ['OS', e.os], ['Machine', e.host], ['Runtime', e.runtime]]
     .filter((r) => r[1]).map((r) => '<tr><td ' + TD + ' width="110" style="color:' + C.ink2 + '">' + r[0]
       + '</td><td ' + TD + '>' + esc(r[1]) + '</td></tr>').join('');
-  const env = section('Environment', '<table width="100%" cellpadding="0" cellspacing="0">' + envRows + '</table>');
+  const env = section('Environment', panel('<table width="100%" cellpadding="0" cellspacing="0">' + envRows + '</table>'));
 
   const detail = mode === 'file' && detailName
     ? '<a href="' + esc(detailName) + '" style="color:' + C.brand + ';font-weight:700">Open the detailed report</a> (every test with its steps and screenshot).'
@@ -2905,14 +2980,15 @@ function buildHtml(run, mode, detailName) {
     + '<div style="font-size:11.5px;font-weight:600;color:' + C.ink3 + ';border-top:1px solid ' + C.line + ';padding-top:12px">'
     + 'Generated by QA Studio' + (QA_VERSION.indexOf('__') === -1 ? ' v' + QA_VERSION : '') + ' · ' + esc(run.framework) + '</div></td></tr>';
 
-  const body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.paper + ';padding:24px 0">'
-    + '<tr><td align="center"><table role="presentation" width="680" cellpadding="0" cellspacing="0" '
-    + 'style="max-width:680px;width:100%;background:' + C.card + ';border-radius:12px;font-family:' + FONT + ';border:1px solid ' + C.line + '">'
+  const back = ok ? BACK.ok : BACK.bad;
+  const body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="' + (mode === 'file' ? '' : back + ';') + 'padding:28px 10px">'
+    + '<tr><td align="center"><table class="glass" role="presentation" width="680" cellpadding="0" cellspacing="0" '
+    + 'style="max-width:680px;width:100%;' + OUTER + ';font-family:' + FONT + '">'
     + head + banner + kpis + failures + stories + allTests + env + foot + '</table></td></tr></table>';
   if (mode !== 'file') return body;
-  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<title>QA Studio — ' + esc(run.framework) + ' report</title></head><body style="margin:0;background:' + C.paper + '">'
-    + body + '</body></html>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>QA Studio — ' + esc(run.framework) + ' report</title><style>' + GLASS_CSS + '</style></head>'
+    + '<body class="' + (ok ? 'ok' : 'bad') + '" style="margin:0;' + back + '">' + body + '</body></html>';
 }
 
 // Writes the self-contained summary next to the framework report; returns its path.
@@ -2976,7 +3052,7 @@ async function mailReport(run, summaryFile, detailFile) {
   const html = buildHtml(run, 'email');
   const ide = (run.env || {}).ide;
   const subject = (t.failed ? '✗ ' : '✓ ') + 'QA Studio — ' + run.framework + ' run'
-    + (ide ? ' from ' + ide : '') + ': ' + t.passed + '/' + t.total
+    + (ide && ide !== 'QA Studio' ? ' from ' + ide : '') + ': ' + t.passed + '/' + t.total
     + ' passed' + (t.failed ? ', ' + t.failed + ' failed' : '') + (t.skipped ? ', ' + t.skipped + ' skipped' : '');
   const attachments = [];
   if (exists(LOGO)) attachments.push({ filename: 'qa-logo.png', path: LOGO, cid: 'qa-logo' });
@@ -3051,7 +3127,7 @@ function detectIde() {
   return 'Terminal';
 }
 
-module.exports = { openFile, mailReport, writeReport, writeResults, buildHtml, siteOf, stripAnsi, detectIde };
+module.exports = { openFile, mailReport, writeReport, writeResults, awaitVerdicts, plainError, buildHtml, siteOf, stripAnsi, detectIde };
 
 // `node report-mailer.js --open <file>` opens a report on demand (npm run report).
 if (require.main === module) {
@@ -3069,7 +3145,7 @@ _PW_AFTER_RUN_JS = """// Playwright reporter that runs AFTER the HTML report is 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { openFile, mailReport, writeReport, writeResults, writeDetailed, siteOf, stripAnsi, detectIde } = require('./report-mailer');
+const { openFile, mailReport, writeReport, writeResults, awaitVerdicts, writeDetailed, siteOf, stripAnsi, detectIde } = require('./report-mailer');
 
 function storyOf(test) {
   let s = test.parent;
@@ -3087,9 +3163,7 @@ function stepOf(err) {
   const line = (stripAnsi(err && err.snippet).split('\\n').find((l) => /^\\s*>/.test(l)) || '')
     .replace(/^\\s*>\\s*\\d*\\s*\\|?\\s*/, '');
   const m = line.match(/heal\\.(\\w+)\\([\\s\\S]*?"target":\\s*"([^"]+)"/);
-  if (m) return m[1] + ' · ' + m[2];
-  const loc = err && err.location;
-  return loc ? path.basename(loc.file) + ':' + loc.line : '';
+  return m ? m[1] + ' · ' + m[2] : '';
 }
 
 class AfterRun {
@@ -3145,6 +3219,7 @@ class AfterRun {
         runtime: 'Node ' + process.version, ide: detectIde() } };
     const dir = path.resolve('playwright-report');
     writeResults(run, dir);
+    await awaitVerdicts(run, dir);
     const detailed = writeDetailed(run, dir, 'index.html');
     const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
     openFile(summary || path.join(dir, 'index.html'));
@@ -3184,7 +3259,7 @@ function detailedHtml(run, frameworkReport, dir) {
   let budget = 8 * 1024 * 1024;   // screenshots are embedded up to this size, then linked
   const out = [];
   out.push("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
-    '<title>QA Studio - ' + esc(run.framework) + ' detailed report</title><style>' + DETAIL_CSS + '</style></head><body>',
+    '<title>QA Studio - ' + esc(run.framework) + ' detailed report</title><style>' + DETAIL_CSS + "</style></head><body class='" + (failed || (total && skipped === total) ? 'bad' : 'ok') + "'>",
     "<header class='top'><div class='brand'>" + (exists(LOGO) ? "<img src='" + dataUri(LOGO) + "' alt=''>" : ''),
     "<div><div class='name'>QA Studio</div><div class='sub'>" + esc(run.framework) + ' detailed report' + (e.ide ? ' &middot; run from <b>' + esc(e.ide) + '</b>' : '') + '</div></div></div>',
     "<div class='when'>" + esc(started.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</div></header><main>');
@@ -3223,6 +3298,12 @@ function detailedHtml(run, frameworkReport, dir) {
         + "<span class='st " + status + "'>" + status.charAt(0).toUpperCase() + status.slice(1) + '</span>'
         + "<span class='ms'>" + dur(x.duration) + "</span></summary><div class='body'>");
       if (x.site) out.push("<div class='down'><b>Site unavailable</b> &mdash; " + esc(x.site) + '</div>');
+      if (status === 'failed') {
+        const v = x.verdict;
+        out.push("<div class='why" + (v ? ' ' + esc(v.verdict) : '') + "'>"
+          + (v ? "<div class='vh'><span class='vp'>" + esc(v.label) + '</span>' + (v.ai ? " <span class='vai'>AI opinion</span>" : '') + '</div>' : '')
+          + '<dl>' + whyRows(x).map((r) => '<dt>' + r[0] + '</dt><dd>' + esc(r[1]) + '</dd>').join('') + '</dl></div>');
+      }
       if (steps.length) {
         const bad = status === 'failed' ? (x.failIdx != null && x.failIdx >= 0 ? x.failIdx : steps.length - 1) : -1;
         out.push("<div class='lbl'>Steps</div><ol class='steps'>");
@@ -3236,7 +3317,7 @@ function detailedHtml(run, frameworkReport, dir) {
       }
       const err = x.fullError || x.error;
       if (err) {
-        out.push("<div class='lbl'>Error</div><pre class='err'>" + esc(err) + '</pre>');
+        out.push("<div class='lbl'>Technical error</div><pre class='err'>" + esc(err) + '</pre>');
         if (x.stack) out.push("<details class='stack'><summary>Stack trace</summary><pre>" + esc(x.stack) + '</pre></details>');
       }
       if (x.screenshot && exists(x.screenshot)) {
@@ -3293,6 +3374,8 @@ def _report_mailer_js():
     import engine as _E
     ver = _qa_version()
     js = _REPORT_MAILER_JS.replace("__QA_VERSION__", ver) if ver else _REPORT_MAILER_JS
+    for name, css in _E._SH_GLASS.items():
+        js = js.replace("'__GLASS_%s__'" % name, json.dumps(css))
     writer = (_DETAIL_WRITER_JS.replace("__DETAIL_CSS__", json.dumps(_E._SH_DETAIL_CSS))
               .replace("__DETAIL_JS__", json.dumps(_E._SH_DETAIL_JS)))
     return js.replace("module.exports = { openFile,", writer + "module.exports = { writeDetailed, openFile,", 1)
@@ -3815,7 +3898,7 @@ function runOnGrid(grid, list) {
     catch (e) { console.log('[browser] no results from ' + label(b) + ' (is it installed?)'); }
   }
   if (runs.length) {
-    const { openFile, mailReport, writeReport, writeResults, writeDetailed } = require('./report-mailer');
+    const { openFile, mailReport, writeReport, writeResults, awaitVerdicts, writeDetailed } = require('./report-mailer');
     const stories = [];
     for (const r of runs) for (const s of r.stories || []) stories.push(Object.assign({}, s, { name: s.name + ' · ' + label(r.b), story: s.name, browser: label(r.b) }));
     const env = Object.assign({}, runs[0].env || {}, {
@@ -3825,6 +3908,7 @@ function runOnGrid(grid, list) {
       duration: runs.reduce((a, r) => a + (r.duration || 0), 0), stories, env };
     const dir = path.resolve('cypress', 'reports');
     writeResults(run, dir);
+    await awaitVerdicts(run, dir);
     const detailed = writeDetailed(run, dir, 'index.html');
     const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
     openFile(summary || path.join(dir, 'index.html'));
@@ -3954,7 +4038,7 @@ module.exports = defineConfig({
           } catch (e) { console.log('[report] could not place the video: ' + e.message); }
         }
         const os = require('os');
-        const { openFile, mailReport, writeReport, writeResults, writeDetailed, siteOf, stripAnsi, detectIde } = require('./cypress/report-mailer');
+        const { openFile, mailReport, writeReport, writeResults, awaitVerdicts, writeDetailed, siteOf, stripAnsi, detectIde } = require('./cypress/report-mailer');
         const stories = new Map();
         for (const r of results.runs) {
           const spec = (r.spec && (r.spec.absolute || r.spec.relative)) || '';
@@ -4018,6 +4102,7 @@ module.exports = defineConfig({
         }
         const dir = path.resolve('cypress/reports');
         writeResults(run, dir);
+        await awaitVerdicts(run, dir);
         const detailed = writeDetailed(run, dir, 'index.html');
         const summary = writeReport(run, dir, detailed ? 'qa-studio-detailed.html' : 'index.html');
         openFile(summary || path.join(dir, 'index.html'));
@@ -4603,6 +4688,12 @@ function _ready(sel, verb) {
   return poll().then(() => sel);
 }
 
+// ' ("Add note button")' for error messages; '' when the step names nothing.
+function named(intent) {
+  let t = '';
+  try { t = (typeof intent === 'string' ? JSON.parse(intent) : intent || {}).target || ''; } catch (e) { /* unnamed */ }
+  return t ? ' ("' + String(t).replace(/\\s+/g, ' ').trim().slice(0, 80) + '")' : '';
+}
 function _healWithAI(key, intent) {
     return _scopeDoc().then((doc) => {
       let dom = '[]';
@@ -4614,8 +4705,7 @@ function _healWithAI(key, intent) {
             return toSelector(picked);
           });
         }
-        throw new Error('Could not resolve step ' + key +
-          '. Set QA_AI_API_KEY to enable AI healing.');
+        throw new Error('Could not resolve step ' + key + named(intent) + ': nothing on the page matches it.');
       });
     });
 }

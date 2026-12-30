@@ -17325,10 +17325,135 @@ def _kill_tree(proc):
         pass
 
 
+# ---- Maven for generated Selenium projects (the twin of npm install) ----
+# When the PC has no Maven, a private copy of this exact release goes to the app's
+# own data folder: no administrator rights, no installer, nothing added to PATH.
+# The checksum is Apache's published one, so any other content is refused.
+MAVEN_VERSION = "3.9.16"
+MAVEN_SHA512 = ("ed41650d42485cfc243fad22158caf9cbb5dc408ce7a09ddb94dd42a019de929"
+                "ca43065bfa450612cf12bf78b5cafa3884b96c090de326ff590448c933454af3")
+MAVEN_URLS = tuple(u % {"v": MAVEN_VERSION} for u in (
+    "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/%(v)s/apache-maven-%(v)s-bin.zip",
+    "https://archive.apache.org/dist/maven/maven-3/%(v)s/binaries/apache-maven-%(v)s-bin.zip"))
+_MAVEN_MAX_BYTES = 40 * 1024 * 1024         # the release is about 9 MB
+
+
+def _maven_root():
+    import platform_caps
+    return os.path.join(platform_caps.app_data_dir(), "maven")
+
+
+def find_maven():
+    """This PC's own Maven, else the copy ensure_maven() downloaded, else None."""
+    import shutil
+    own = os.path.join(_maven_root(), "apache-maven-" + MAVEN_VERSION, "bin",
+                       "mvn.cmd" if os.name == "nt" else "mvn")
+    return shutil.which("mvn") or (own if os.path.isfile(own) else None)
+
+
+def _has_java():
+    import shutil
+    home = os.environ.get("JAVA_HOME") or ""
+    return bool(shutil.which("java") or (home and os.path.isfile(
+        os.path.join(home, "bin", "java.exe" if os.name == "nt" else "java"))))
+
+
+def _download_maven(zpath, should_stop):
+    """The release zip into zpath. "ok", "stopped", "changed" (wrong checksum) or "offline"."""
+    import hashlib
+    outcome = "offline"
+    for url in MAVEN_URLS:
+        digest, size = hashlib.sha512(), 0
+        try:
+            with requests.get(url, stream=True, timeout=(15, 60)) as r:
+                if r.status_code != 200:
+                    continue
+                with open(zpath, "wb") as f:
+                    for chunk in r.iter_content(65536):
+                        if should_stop():
+                            return "stopped"
+                        size += len(chunk)
+                        if size > _MAVEN_MAX_BYTES:
+                            break
+                        digest.update(chunk)
+                        f.write(chunk)
+        except Exception:           # offline, blocked, cut off: try the other address
+            continue
+        if digest.hexdigest() == MAVEN_SHA512:
+            return "ok"
+        outcome = "changed"
+    return outcome
+
+
+def _unpack_maven(zpath, into):
+    """Unpack the release; every file must stay inside its one top folder."""
+    import zipfile
+    top = "apache-maven-" + MAVEN_VERSION
+    with zipfile.ZipFile(zpath) as z:
+        for name in z.namelist():
+            parts = name.replace("\\", "/").split("/")
+            if parts[0] != top or ".." in parts or ":" in name:
+                raise ValueError("unexpected file in the Maven download")
+        z.extractall(into)
+    home = os.path.join(into, top)
+    if os.name != "nt":
+        os.chmod(os.path.join(home, "bin", "mvn"), 0o755)
+    return home
+
+
+def ensure_maven(cb=None, should_stop=None):
+    """The mvn to use, downloading a private copy the first time this PC has
+    none. None (with the reason sent to cb) when it can't be had."""
+    import shutil
+    import tempfile
+    cb = cb or (lambda *a, **k: None)
+    should_stop = should_stop or (lambda: False)
+    if not _has_java():
+        cb("Java (JDK 17 or newer) isn't installed on this PC. Install it from https://adoptium.net and run "
+           "again, or open the folder in IntelliJ, which brings its own, and click 'Run tests'.", "warn")
+        return None
+    mvn = find_maven()
+    if mvn:
+        return mvn
+    cb("Downloading Maven %s (9 MB, only the first time)…" % MAVEN_VERSION, "info")
+    work = None
+    try:
+        root = _maven_root()
+        os.makedirs(root, exist_ok=True)
+        work = tempfile.mkdtemp(prefix="new-", dir=root)
+        zpath = os.path.join(work, "maven.zip")
+        got = _download_maven(zpath, should_stop)
+        if got == "ok":
+            home = _unpack_maven(zpath, work)
+            final = os.path.join(root, os.path.basename(home))
+            for attempt in range(5):        # an antivirus can hold new files for a moment
+                try:
+                    os.replace(home, final)
+                    break
+                except OSError:
+                    if find_maven():        # another run of the app finished first
+                        break
+                    if attempt == 4:
+                        raise
+                    time.sleep(1)
+            cb("Maven is ready.", "ok")
+            return find_maven()
+        cb({"stopped": "Maven download stopped.",
+            "changed": "The Maven download was refused: it doesn't match Apache's published checksum.",
+            }.get(got, "Couldn't download Maven: check the internet connection or the proxy, then run again. "
+                       "IntelliJ can also run this project with its own Maven ('Run tests')."), "warn")
+    except Exception as exc:
+        cb("Couldn't set up Maven: %s" % str(exc)[:160], "warn")
+    finally:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+    return None
+
+
 def _test_command(out_dir, target):
     import shutil
     if target == "selenium":
-        mvn = shutil.which("mvn")
+        mvn = find_maven()
         return [mvn, "-B", "test"] if mvn else None
     npm = shutil.which("npm")
     if not npm:
@@ -17344,15 +17469,18 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     says why each failed test failed (failure_analysis.generated_tests).
     ai_triage also asks the AI about those the rules can't settle; it sends text
     only (failure_analysis.ai_triage)."""
+    import secrets
     import subprocess
     import run_results
     cb = cb or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
     target = _ci_target(out_dir, target)
     cmd = _test_command(out_dir, target)
+    if not cmd and target == "selenium" and ensure_maven(cb, should_stop):
+        cmd = _test_command(out_dir, target)
     if not cmd:
-        need = "Maven (mvn)" if target == "selenium" else "Node.js (npm)"
-        cb("Can't run the tests here: %s isn't installed on this PC." % need, "warn")
+        cb("Can't run the tests here: %s." % ("Maven isn't ready (see above)" if target == "selenium"
+                                              else "Node.js (npm) isn't installed on this PC"), "warn")
         return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
     if target != "selenium" and not os.path.isdir(os.path.join(out_dir, "node_modules")):
         try:
@@ -17360,7 +17488,11 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
             automation_targets.install_dependencies(out_dir, cb=cb, should_stop=should_stop)
         except Exception as exc:
             cb("npm install failed: %s" % exc, "warn")
-    env = dict(os.environ, HEADLESS="true", PROGRESS="off")
+    # The project writes its results, then waits for the verdicts, so its report and
+    # its email can say why each test failed. The token ties the answer to this run.
+    token = secrets.token_hex(16)
+    env = dict(os.environ, HEADLESS="true", PROGRESS="off", QA_IDE="QA Studio", QA_VERDICT_TOKEN=token,
+               QA_VERDICT_WAIT=str(_VERDICT_AI_SECONDS + 60 if ai_triage else 60))
     cb("Running the tests with hidden browsers (%s)…" % " ".join(os.path.basename(c) for c in cmd[:1] + cmd[1:]), "info")
     try:
         proc = subprocess.Popen(cmd, cwd=out_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -17369,13 +17501,34 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     except Exception as exc:
         cb("Couldn't start the tests: %s" % str(exc)[:160], "warn")
         return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
-    start, summary, tail = time.time(), [], []
+    start, summary, tail, analysed = time.time(), [], [], None
+
+    def analyse():
+        # 2 s of slack: some file systems store coarse modification times.
+        hidden = run_results.project_secrets(out_dir)
+        results = run_results.load(out_dir, target, since=start - 2, secrets=hidden)
+        until = time.time() + _VERDICT_AI_SECONDS
+        return results, _explain_failures(results, hidden, cb, (
+            lambda: should_stop() or time.time() > until) if ai_triage else None)
+
     for line in proc.stdout:
         line = line.rstrip()
         if not line:
             continue
+        if line.strip() == _VERDICT_ASK + token:
+            try:
+                analysed = analyse()
+            except Exception as exc:
+                cb("Couldn't analyse the failures: %s" % type(exc).__name__, "dim")
+                analysed = analysed or (run_results.load(out_dir, target, since=start - 2,
+                                                         secrets=run_results.project_secrets(out_dir)), ())
+            _write_verdicts(out_dir, target, token, *analysed)
+            continue
         tail = (tail + [line])[-8:]
-        if any(h in line for h in _RUN_LOG_HINTS):
+        # Cypress's own totals count files, not tests: the results file has the real ones.
+        per_file = target == "cypress" and ("│" in line or "All specs passed" in line
+                                            or re.search(r"\d+ of \d+ failed", line))
+        if not per_file and any(h in line for h in _RUN_LOG_HINTS):
             cb("   " + line.strip()[:220], "dim")
         if re.match(r"^\s*\d+ (passed|failed|flaky|skipped|did not run)\b", line) or \
                 re.search(r"Tests run: \d+, Failures: \d+", line) or "All specs passed" in line or \
@@ -17386,16 +17539,61 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
             cb("Test run stopped.", "warn")
             return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
     proc.wait()
-    text = " · ".join(summary[-4:]) or " | ".join(tail[-3:])
+    # Older projects don't ask for the verdicts: they are worked out now.
+    results, failures = analysed or analyse()
+    text = _totals_text(results) or " · ".join(summary[-4:]) or " | ".join(tail[-3:])
     if proc.returncode == 0:
         cb("Tests finished: %s" % text, "ok")
     else:
         cb("Tests finished with failures (exit %s): %s" % (proc.returncode, text), "warn")
-    # 2 s of slack: some file systems store coarse modification times.
-    secrets = run_results.project_secrets(out_dir)
-    results = run_results.load(out_dir, target, since=start - 2, secrets=secrets)
-    return {"ran": True, "code": proc.returncode, "summary": text, "results": results,
-            "failures": _explain_failures(results, secrets, cb, should_stop if ai_triage else None)}
+    return {"ran": True, "code": proc.returncode, "summary": text, "results": results, "failures": failures}
+
+
+_VERDICT_ASK = "[report] results ready: "    # the line a generated project prints, then its token
+_VERDICT_AI_SECONDS = 240                    # the AI's share of the time a report waits
+
+
+def _totals_text(results):
+    """"1 failed · 1 passed (27s)", counting tests; "" when there are no results."""
+    t = (results or {}).get("totals") or {}
+    if not t.get("total"):
+        return ""
+    counts = dict(t, passed=max(0, t["passed"] - t["flaky"]))      # a flaky test is counted as passed too
+    s = round(results["duration_ms"] / 1000)
+    return "%s (%s)" % (" · ".join("%d %s" % (counts[k], k) for k in ("failed", "passed", "flaky", "skipped") if counts[k]),
+                        "%dm %ds" % divmod(s, 60) if s >= 60 else "%ds" % s)
+
+
+def _write_verdicts(out_dir, target, token, results, failures):
+    """The answer the waiting project reads (awaitVerdicts in its report writer):
+    each failed test's verdict, keyed by the test's place in the results file."""
+    import run_results
+    out = {"schema_version": 1, "token": token, "setup": None, "verdicts": {}}
+    try:
+        from failure_analysis.ai_triage import opinion
+        from failure_analysis.generated_tests import conclude
+        # diagnose_run numbers the failures: the failed setup first, then the failed tests.
+        places = (["setup"] if (results or {}).get("setup_error") else []) + [
+            str(i) for i, t in enumerate((results or {}).get("tests", ())) if t["status"] == "failed"]
+        for a in failures:
+            end = conclude(a)
+            label = _VERDICT_LABELS[end.verdict.value]
+            answer = {"verdict": end.verdict.value, "label": label[:1].upper() + label[1:], "ai": bool(opinion(a)),
+                      "why": end.explanation, "next": end.recommendation}
+            place = places[int(a.context.execution_id.rsplit(":", 1)[1]) - 1]
+            if place == "setup":
+                out["setup"] = answer
+            else:
+                out["verdicts"][place] = answer
+    except Exception:           # the report is still written, without the verdicts
+        pass
+    path = os.path.join(out_dir, *run_results.RESULT_FILES[target].split("/")[:-1], "qa-studio-verdicts.json")
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)     # the project never sees half a file
+    except OSError:
+        pass
 
 
 _VERDICT_LABELS = {"app_bug": "looks like a bug in the app", "test_problem": "problem in the test",
@@ -19819,8 +20017,19 @@ public final class Healer {
                 }
             }
         }
-        throw new NoSuchElementException("Could not resolve step '" + key
-            + "'. Seed=" + seed + ". Set QA_AI_API_KEY (or your provider's key) to enable AI healing.");
+        // The report shows this message: it says what is wrong and never blames the key.
+        if (!Config.HEAL) System.out.println("[heal] AI healing is off: with QA_AI_API_KEY set, the test looks for a replacement");
+        throw new NoSuchElementException("Could not resolve step '" + key + "'" + named(intentJson)
+            + ": nothing on the page matches it. Seed=" + seed);
+    }
+
+    /** ' ("Add note button")' for error messages; "" when the step names nothing. */
+    private static String named(String intentJson) {
+        String t = "";
+        try { t = new com.fasterxml.jackson.databind.ObjectMapper().readTree(intentJson).path("target").asText(""); }
+        catch (Exception ignored) { }
+        t = t.replaceAll("\\\\s+", " ").trim();
+        return t.isEmpty() ? "" : " (\\"" + t.substring(0, Math.min(80, t.length())) + "\\")";
     }
 
     public void act(String key, String verb, By seed, String intentJson, String value) {
@@ -21353,7 +21562,105 @@ def generate_selfhealing_test_class(story, cases, pkg, seed_sink=None):
     return "\n".join(L) + "\n", cls
 
 
-_SH_DETAIL_CSS = ":root{--bg:#F3F5F8;--card:#FFFFFF;--ink:#16151C;--ink2:#5D5B69;--ink3:#9896A3;--line:#E4E6EC;--tint:#F8F9FB;--brand:#0E9CC0;--brand2:#0B6E86;--pass:#1F8A52;--pass-s:#E5F4EC;--fail:#D6414A;--fail-s:#FCEBEC;--skip:#8E8C99;--skip-s:#EFEFF3;--flaky:#B7791F;--flaky-s:#FFF4DB;--shadow:0 1px 2px rgba(20,20,40,.05),0 4px 14px rgba(20,20,40,.05)}\n@media (prefers-color-scheme:dark){:root{--bg:#0F1117;--card:#171A22;--ink:#ECEDF2;--ink2:#A9ABB8;--ink3:#737584;--line:#262A35;--tint:#1C202A;--pass:#3DBB78;--pass-s:#15301F;--fail:#F0656D;--fail-s:#3A1A1D;--skip:#9A99A6;--skip-s:#23262F;--flaky:#E2A845;--flaky-s:#382B12;--shadow:none}}\n*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}\nbody{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 'Segoe UI',system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif}\n.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px max(16px,calc((100% - 1040px)/2));background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}\n.brand{display:flex;align-items:center;gap:12px}.brand img{width:36px;height:36px;border-radius:9px}\n.name{font-weight:800;font-size:16px}.sub{font-size:12px;color:var(--ink2)}.when{font-size:12px;color:var(--ink2);text-align:right}\nmain{max-width:1040px;margin:0 auto;padding:20px 16px 8px}\n.hero{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;box-shadow:var(--shadow);border-top:4px solid var(--pass)}\n.hero.bad{border-top-color:var(--fail)}.hero h1{margin:0;font-size:24px;letter-spacing:-.3px}.hero.ok h1{color:var(--pass)}.hero.bad h1{color:var(--fail)}\n.meta{color:var(--ink2);font-size:13px;margin-top:2px}\n.bar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--skip-s);margin:16px 0}\n.bar span{display:block;height:100%}.bar .pass{background:var(--pass)}.bar .fail{background:var(--fail)}.bar .skip{background:var(--skip)}\n.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}\n.kpi{background:var(--tint);border:1px solid var(--line);border-radius:10px;padding:10px 12px}\n.kv{font-size:21px;font-weight:800}.kl{font-size:11px;color:var(--ink3);text-transform:uppercase;letter-spacing:.5px}\n.kpi.pass .kv{color:var(--pass)}.kpi.fail .kv{color:var(--fail)}.kpi.flaky .kv{color:var(--flaky)}\n.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:18px 0 6px;position:sticky;top:65px;z-index:4;background:var(--bg);padding:8px 0}\n.chips{display:flex;gap:6px;flex-wrap:wrap}\n.chip,.ghost{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--ink2);border-radius:999px;padding:6px 12px;cursor:pointer}\n.chip b{color:var(--ink);margin-left:3px}.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}.chip.on b{color:#fff}\n.ghost{border-radius:8px}.chip:hover,.ghost:hover{border-color:var(--brand)}\n#q{flex:1;min-width:180px;font:inherit;font-size:13px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}\n#q:focus{outline:2px solid var(--brand);outline-offset:-1px}\n.story{margin-top:16px}.sh{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 2px 8px}\n.sh h2{font-size:13px;margin:0;color:var(--brand2);text-transform:uppercase;letter-spacing:.6px}\n@media (prefers-color-scheme:dark){.sh h2{color:var(--brand)}}\n.sc{display:flex;gap:10px;font-size:12px;color:var(--ink3)}.c.pass{color:var(--pass)}.c.fail{color:var(--fail);font-weight:700}\ndetails.t{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--pass);border-radius:10px;margin-bottom:8px;box-shadow:var(--shadow)}\ndetails.t.failed{border-left-color:var(--fail)}details.t.skipped{border-left-color:var(--skip)}\ndetails.t>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer}\ndetails.t>summary::-webkit-details-marker{display:none}\ndetails.t>summary::after{content:'';width:7px;height:7px;border-right:2px solid var(--ink3);border-bottom:2px solid var(--ink3);transform:rotate(-45deg);transition:transform .15s;margin-left:2px}\ndetails.t[open]>summary::after{transform:rotate(45deg)}\n.dot{width:9px;height:9px;border-radius:50%;background:var(--pass);flex:none}.failed .dot{background:var(--fail)}.skipped .dot{background:var(--skip)}\n.tt{flex:1;font-weight:600;min-width:0}\n.badge{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}\n.badge.data{background:var(--tint);color:var(--ink2);border:1px solid var(--line)}\n.badge.flaky,.badge.site{background:var(--flaky-s);color:var(--flaky)}\n.st{font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px}.st.passed{background:var(--pass-s);color:var(--pass)}\n.st.failed{background:var(--fail-s);color:var(--fail)}.st.skipped{background:var(--skip-s);color:var(--skip)}\n.ms{font-size:12px;color:var(--ink3);width:56px;text-align:right;font-variant-numeric:tabular-nums}\n.body{padding:2px 16px 16px 33px;border-top:1px solid var(--line)}\n.lbl{font-size:11px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 6px}\n.steps{list-style:none;margin:0;padding:0;border-left:2px solid var(--line);margin-left:9px}\n.steps li{display:flex;align-items:flex-start;gap:10px;padding:4px 0 4px 0;position:relative;left:-10px}\n.n{flex:none;min-width:20px;height:20px;border-radius:10px;background:var(--tint);border:1px solid var(--line);font-size:11px;font-weight:700;color:var(--ink2);display:flex;align-items:center;justify-content:center;padding:0 5px}\n.x{padding-top:1px}.steps li.bad .n{background:var(--fail);border-color:var(--fail);color:#fff}.steps li.bad .x{color:var(--fail);font-weight:600}\n.here{font-size:11px;font-weight:700;color:var(--fail);background:var(--fail-s);border-radius:999px;padding:1px 8px;margin-top:1px}\npre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,Menlo,monospace}\n.err{color:var(--fail);background:var(--fail-s);padding:10px 12px;border-radius:8px}\n.stack{margin-top:8px}.stack summary{cursor:pointer;font-size:12px;color:var(--ink2)}\n.stack pre{margin-top:6px;color:var(--ink2);background:var(--tint);border:1px solid var(--line);padding:10px 12px;border-radius:8px;max-height:260px;overflow:auto}\n.down{margin-top:12px;background:var(--flaky-s);color:var(--flaky);border-radius:8px;padding:9px 12px;font-size:13px}\n.shot{display:block;max-width:100%;width:560px;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}\n.vid{display:block;max-width:100%;width:720px;border:1px solid var(--line);border-radius:8px;background:#000}\n.vnote{font-size:12px;color:var(--ink3);margin-top:4px}\n.none{margin-top:12px;color:var(--ink3);font-size:13px}.empty{text-align:center;color:var(--ink3);padding:30px}\n.env{margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;box-shadow:var(--shadow)}\n.env h2{font-size:13px;margin:0 0 6px;color:var(--ink2);text-transform:uppercase;letter-spacing:.6px}\n.env table{width:100%;border-collapse:collapse;font-size:13px}.env th{text-align:left;color:var(--ink3);font-weight:600;width:120px;padding:6px 0;vertical-align:top}\n.env td{padding:6px 0;word-break:break-word}.env tr+tr th,.env tr+tr td{border-top:1px solid var(--line)}\nfooter{text-align:center;color:var(--ink3);font-size:12px;padding:18px 16px 28px}\n.zoom{position:fixed;inset:0;background:rgba(8,10,16,.82);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10;cursor:zoom-out}\n.zoom img{max-width:100%;max-height:100%;border-radius:8px}\n[hidden]{display:none!important}\n@media (max-width:760px){.kpis{grid-template-columns:repeat(3,1fr)}.top{position:static}.tools{top:0}.ms{display:none}.body{padding-left:16px}.hero h1{font-size:20px}}\n@media print{.tools,.zoom{display:none!important}details.t{break-inside:avoid}.top{position:static}}\n"
+# Frosted glass for the summary report and the email of every framework. In a page
+# GLASS CSS blurs what is behind the panel; mail clients can't blur, so there the
+# panels are see-through, and one that knows no rgba() keeps the first, solid colour.
+_SH_GLASS = {
+    "OUTER": ("background:#EEF4FC;background:rgba(255,255,255,.46);border:1px solid #FFFFFF;border-radius:22px;"
+              "box-shadow:0 18px 50px rgba(24,40,92,.16)"),
+    "PANEL": ("background:#F8FBFF;background:rgba(255,255,255,.62);border:1px solid #FFFFFF;border-radius:14px;"
+              "box-shadow:0 2px 10px rgba(24,40,92,.07)"),
+    "BACK_OK": "background-color:#DDF1F0;background-image:linear-gradient(135deg,#BFEFF7 0%,#D3F3E1 48%,#D9DEFB 100%)",
+    "BACK_BAD": "background-color:#E6E9F5;background-image:linear-gradient(135deg,#BFEFF7 0%,#DEDDFA 48%,#FBD3DA 100%)",
+    "CSS": (":root{color-scheme:light}body{min-height:100vh;--c3:#A9E8C6}body.bad{--c3:#F9B9C3}"
+            "body::before{content:'';position:fixed;inset:0;z-index:-1;background:"
+            "radial-gradient(520px 420px at 14% 6%,#8BE3F4,transparent 70%),"
+            "radial-gradient(620px 520px at 90% 30%,#C3C6FA,transparent 70%),"
+            "radial-gradient(680px 520px at 30% 102%,var(--c3),transparent 70%)}"
+            ".glass{-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4)}"
+            "a:focus-visible{outline:2px solid #0B7E9B;outline-offset:2px}"
+            "@media (prefers-reduced-transparency:reduce){body::before{display:none}"
+            ".glass{background:#F8FBFF!important;-webkit-backdrop-filter:none;backdrop-filter:none}}"
+            "@media print{body{background:#fff!important}body::before{display:none}}"),
+}
+_SH_DETAIL_CSS = """:root{--bg:#EEF3FB;--card:rgba(255,255,255,.62);--solid:#FFFFFF;--edge:rgba(255,255,255,.9);--ink:#181A24;--ink2:#4E5265;--ink3:#676B80;--line:rgba(94,112,160,.22);--tint:rgba(255,255,255,.5);--brand:#0B7E9B;--brand2:#0B6E86;--pass:#17774A;--pass-s:rgba(31,157,87,.15);--fail:#C22F39;--fail-s:rgba(224,71,77,.13);--skip:#6B6975;--skip-s:rgba(107,105,117,.15);--flaky:#8A5A00;--flaky-s:rgba(226,168,69,.22);--shadow:0 10px 34px rgba(24,40,92,.11);--c1:#8BE3F4;--c2:#C3C6FA;--c3:#A9E8C6}
+body.bad{--c3:#F9B9C3}
+@media (prefers-color-scheme:dark){:root{--bg:#0A1026;--card:rgba(28,40,82,.55);--solid:#121A38;--edge:rgba(160,190,255,.16);--ink:#EAF1FB;--ink2:#B4C1D8;--ink3:#93A2BC;--line:rgba(150,175,235,.18);--tint:rgba(120,150,230,.1);--brand:#0E9CC0;--brand2:#67E8F9;--pass:#4CCB88;--fail:#FF8890;--skip:#A9ABB8;--flaky:#EDB65A;--shadow:0 12px 36px rgba(0,0,0,.35);--c1:#0E7490;--c2:#3B3A94;--c3:#14603F}body.bad{--c3:#7A2338}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 'Segoe UI',system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif}
+body::before{content:'';position:fixed;inset:0;z-index:-1;background:radial-gradient(620px 460px at 8% 4%,var(--c1),transparent 70%),radial-gradient(720px 560px at 94% 22%,var(--c2),transparent 70%),radial-gradient(760px 560px at 34% 104%,var(--c3),transparent 70%)}
+.top,.hero,.tools,.env{-webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px max(16px,calc((100% - 1040px)/2));background:var(--card);border-bottom:1px solid var(--edge);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:12px}.brand img{width:36px;height:36px;border-radius:9px}
+.name{font-weight:800;font-size:16px}.sub{font-size:12px;color:var(--ink2)}.when{font-size:12px;color:var(--ink2);text-align:right}
+main{max-width:1040px;margin:0 auto;padding:20px 16px 8px}
+.hero{background:var(--card);border:1px solid var(--edge);border-radius:20px;padding:22px 24px;box-shadow:var(--shadow)}
+.hero h1{margin:0;font-size:24px;letter-spacing:-.3px}.hero.ok h1{color:var(--pass)}.hero.bad h1{color:var(--fail)}
+.meta{color:var(--ink2);font-size:13px;margin-top:2px}
+.bar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--skip-s);margin:16px 0}
+.bar span{display:block;height:100%}.bar .pass{background:var(--pass)}.bar .fail{background:var(--fail)}.bar .skip{background:var(--skip)}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.kpi{background:var(--tint);border:1px solid var(--edge);border-radius:12px;padding:10px 12px}
+.kv{font-size:21px;font-weight:800}.kl{font-size:12px;color:var(--ink3)}
+.kpi.pass .kv{color:var(--pass)}.kpi.fail .kv{color:var(--fail)}.kpi.flaky .kv{color:var(--flaky)}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:18px 0 6px;position:sticky;top:80px;z-index:4;background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:8px 10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip,.ghost{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--tint);color:var(--ink2);border-radius:999px;padding:6px 12px;cursor:pointer}
+.chip b{color:var(--ink);margin-left:3px}.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}.chip.on b{color:#fff}
+.ghost{border-radius:8px}.chip:hover,.ghost:hover{border-color:var(--brand)}
+#q{flex:1;min-width:180px;font:inherit;font-size:13px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--tint);color:var(--ink)}
+.chip:focus-visible,.ghost:focus-visible,summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#q:focus{outline:2px solid var(--brand);outline-offset:-1px}
+.story{margin-top:16px}.sh{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 2px 8px}
+.sh h2{font-size:15px;margin:0}
+.sc{display:flex;gap:10px;font-size:12px;color:var(--ink3)}.c.pass{color:var(--pass)}.c.fail{color:var(--fail);font-weight:700}
+details.t{background:var(--card);border:1px solid var(--edge);border-radius:14px;margin-bottom:8px;box-shadow:0 2px 10px rgba(24,40,92,.06)}
+details.t>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer}
+details.t>summary::-webkit-details-marker{display:none}
+details.t>summary::after{content:'';width:7px;height:7px;border-right:2px solid var(--ink3);border-bottom:2px solid var(--ink3);transform:rotate(-45deg);transition:transform .15s;margin-left:2px}
+details.t[open]>summary::after{transform:rotate(45deg)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--pass);flex:none}.failed .dot{background:var(--fail)}.skipped .dot{background:var(--skip)}
+.tt{flex:1;font-weight:600;min-width:0}
+.badge{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.badge.data{background:var(--tint);color:var(--ink2);border:1px solid var(--line)}
+.badge.flaky,.badge.site{background:var(--flaky-s);color:var(--flaky)}
+.st{font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px}.st.passed{background:var(--pass-s);color:var(--pass)}
+.st.failed{background:var(--fail-s);color:var(--fail)}.st.skipped{background:var(--skip-s);color:var(--skip)}
+.ms{font-size:12px;color:var(--ink3);width:56px;text-align:right;font-variant-numeric:tabular-nums}
+.body{padding:2px 16px 16px 33px;border-top:1px solid var(--line)}
+.lbl{font-size:12px;font-weight:600;color:var(--ink3);margin:16px 0 6px}
+.why{margin-top:12px;border-radius:12px;padding:12px 14px;background:var(--tint);border:1px solid var(--edge)}
+.why.app_bug{background:var(--fail-s)}.why.test_problem{background:var(--flaky-s)}
+.vh{margin-bottom:8px}.vp{font-weight:700;font-size:14px}.app_bug .vp{color:var(--fail)}.test_problem .vp{color:var(--flaky)}.environment .vp{color:var(--brand2)}
+.vai{font-size:12px;color:var(--ink2);margin-left:6px}
+.why dl{display:grid;grid-template-columns:max-content 1fr;gap:5px 14px;margin:0}.why dt{color:var(--ink2)}.why dd{margin:0;word-break:break-word}
+.steps{list-style:none;margin:0;padding:0;border-left:2px solid var(--line);margin-left:9px}
+.steps li{display:flex;align-items:flex-start;gap:10px;padding:4px 0 4px 0;position:relative;left:-10px}
+.n{flex:none;min-width:20px;height:20px;border-radius:10px;background:var(--tint);border:1px solid var(--line);font-size:11px;font-weight:700;color:var(--ink2);display:flex;align-items:center;justify-content:center;padding:0 5px}
+.x{padding-top:1px}.steps li.bad .n{background:var(--fail);border-color:var(--fail);color:#fff}.steps li.bad .x{color:var(--fail);font-weight:600}
+.here{font-size:11px;font-weight:700;color:var(--fail);background:var(--fail-s);border-radius:999px;padding:1px 8px;margin-top:1px}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 Consolas,Menlo,monospace}
+.err{color:var(--fail);background:var(--fail-s);padding:10px 12px;border-radius:8px}
+.stack{margin-top:8px}.stack summary{cursor:pointer;font-size:12px;color:var(--ink2)}
+.stack pre{margin-top:6px;color:var(--ink2);background:var(--tint);border:1px solid var(--line);padding:10px 12px;border-radius:8px;max-height:260px;overflow:auto}
+.down{margin-top:12px;background:var(--flaky-s);color:var(--flaky);border-radius:8px;padding:9px 12px;font-size:13px}
+.shot{display:block;max-width:100%;width:560px;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
+.vid{display:block;max-width:100%;width:720px;border:1px solid var(--line);border-radius:8px;background:#000}
+.vnote{font-size:12px;color:var(--ink3);margin-top:4px}
+.none{margin-top:12px;color:var(--ink3);font-size:13px}.empty{text-align:center;color:var(--ink3);padding:30px}
+.env{margin-top:22px;background:var(--card);border:1px solid var(--edge);border-radius:20px;padding:14px 18px;box-shadow:var(--shadow)}
+.env h2{font-size:15px;margin:0 0 6px}
+.env table{width:100%;border-collapse:collapse;font-size:13px}.env th{text-align:left;color:var(--ink3);font-weight:600;width:120px;padding:6px 0;vertical-align:top}
+.env td{padding:6px 0;word-break:break-word}.env tr+tr th,.env tr+tr td{border-top:1px solid var(--line)}
+footer{text-align:center;color:var(--ink3);font-size:12px;padding:18px 16px 28px}
+.zoom{position:fixed;inset:0;background:rgba(8,10,16,.82);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10;cursor:zoom-out}
+.zoom img{max-width:100%;max-height:100%;border-radius:8px}
+[hidden]{display:none!important}
+@media (max-width:760px){.why dl{grid-template-columns:1fr;gap:1px}.why dd{margin-bottom:7px}.kpis{grid-template-columns:repeat(3,1fr)}.top{position:static}.tools{top:0}.ms{display:none}.body{padding-left:16px}.hero h1{font-size:20px}}
+@media (prefers-reduced-transparency:reduce){:root{--card:var(--solid);--tint:var(--solid)}body::before{display:none}.top,.hero,.tools,.env{-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media print{body::before{display:none}body{background:#fff}.tools,.zoom{display:none!important}details.t{break-inside:avoid}.top{position:static}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--card:var(--solid)}}
+"""
 _SH_DETAIL_JS = "(function(){\nvar tests=[].slice.call(document.querySelectorAll('details.t'));\nvar chips=[].slice.call(document.querySelectorAll('.chip'));\nvar q=document.getElementById('q'),empty=document.getElementById('empty'),filter='all';\nfunction apply(){var term=(q.value||'').trim().toLowerCase(),shown=0;\ntests.forEach(function(t){var ok=(filter==='all'||t.getAttribute('data-s')===filter)&&(!term||t.getAttribute('data-q').indexOf(term)>=0);t.hidden=!ok;if(ok)shown++;});\n[].forEach.call(document.querySelectorAll('section.story'),function(s){s.hidden=!s.querySelector('details.t:not([hidden])');});\nempty.hidden=shown>0;}\nchips.forEach(function(c){c.addEventListener('click',function(){chips.forEach(function(x){x.classList.remove('on');});c.classList.add('on');filter=c.getAttribute('data-f');apply();});});\nq.addEventListener('input',apply);\nvar xp=document.getElementById('xp'),open=false;\nxp.addEventListener('click',function(){open=!open;tests.forEach(function(t){if(!t.hidden)t.open=open;});xp.textContent=open?'Collapse all':'Expand all';});\nvar zoom=document.getElementById('zoom'),zimg=zoom.querySelector('img');\ndocument.addEventListener('click',function(e){if(e.target.classList&&e.target.classList.contains('shot')){zimg.src=e.target.src;zoom.hidden=false;}});\nzoom.addEventListener('click',function(){zoom.hidden=true;});\ndocument.addEventListener('keydown',function(e){if(e.key==='Escape')zoom.hidden=true;});\n})();"
 
 
@@ -21367,6 +21674,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Writes the run as JSON for QA Studio: the same shape as its Playwright and
  *  Cypress projects. Files are named relative to the project folder. */
@@ -21385,6 +21694,26 @@ final class RunResults {
     /** "org.openqa.selenium.TimeoutException" -> "TimeoutException". */
     static String errorType(String className) {
         return className.substring(className.lastIndexOf('.') + 1);
+    }
+
+    /** What happened, in plain words. Keep in step with plainError in report-mailer.js. */
+    static String plainError(String raw) {
+        String s = "";
+        for (String l : String.valueOf(raw == null ? "" : raw).split("\\r?\\n")) if (!l.isBlank()) { s = l.trim(); break; }
+        s = s.replaceFirst("^(?:\\w*(?:Error|Exception): )+", "").replaceFirst("^Timed out retrying after \\d+ms: ", "");
+        if (s.isEmpty()) return "";
+        Matcher m = Pattern.compile("^Could not resolve step \\S+ \\(\"(.+?)\"\\)").matcher(s);
+        if (m.find()) return "\"" + m.group(1) + "\" was not found on the page.";
+        if (s.startsWith("Could not resolve step ") || s.startsWith("no such element") || s.startsWith("Expected to find element: "))
+            return "The element this step needs was not found on the page.";
+        m = Pattern.compile("net::(ERR_[A-Z_]+)").matcher(s);
+        if (m.find()) return "The browser could not open the site (" + m.group(1) + ").";
+        m = Pattern.compile("Timeout (\\d+)ms exceeded").matcher(s);
+        if (m.find()) return "This step took longer than " + Math.round(Double.parseDouble(m.group(1)) / 1000) + " seconds.";
+        s = s.replaceFirst(":? ?expected (?:false to equal true|\\[true\\] but found \\[false\\]|\\[false\\] but found \\[true\\])$", "").trim();
+        if (s.isEmpty() || Pattern.compile("^expect\\(\\w*\\)\\.").matcher(s).find()) return "The check in this step did not pass.";
+        m = Pattern.compile("^(?:expected text|page contains one of): (.+)$").matcher(s);
+        return m.find() ? "The page did not show \"" + m.group(1) + "\"." : s.substring(0, Math.min(300, s.length()));
     }
 
     /** A file's path from the project folder, or "" when it is outside it. */
@@ -21433,7 +21762,7 @@ def _sh_report_mailer(pkg):
     Settings: env vars or config.properties — REPORT_EMAIL_TO, SMTP_USER,
     SMTP_PASS, SMTP_HOST (smtp.gmail.com), SMTP_PORT (465), OPEN_REPORT (true)."""
     ver = local_version()
-    return ("""package __PKG__.tests;
+    src = ("""package __PKG__.tests;
 
 import jakarta.activation.DataHandler;
 import jakarta.activation.FileDataSource;
@@ -21472,8 +21801,11 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
     private static final String QA_VERSION = "__QA_VERSION__";
     private static final File LOGO = new File("src/test/resources/qa-logo.png");
     private static final int MAX_SHOTS = 6;
-    private static final String INK = "#1B1A22", INK2 = "#5F5D6B", INK3 = "#9C9AA6", LINE = "#E6E7EC",
-        PAPER = "#EEF0F4", TINT = "#F7F8FA", BRAND = "#0E9CC0", BRAND_INK = "#0B6E86",
+    /** Frosted glass, the same as in QA Studio's Playwright and Cypress reports. */
+    private static final String PANEL = __GLASS_PANEL__, OUTER = __GLASS_OUTER__,
+        BACK_OK = __GLASS_BACK_OK__, BACK_BAD = __GLASS_BACK_BAD__, GLASS_CSS = __GLASS_CSS__;
+    private static final String INK = "#181A24", INK2 = "#4E5265", INK3 = "#676B80", LINE = "#D5DCEC",
+        BRAND = "#0B7E9B", BRAND_INK = "#0B6E86", BRAND_SOFT = "#D6F4FB", AMBER = "#AB780C", AMBER_SOFT = "#F7EFD8",
         GREEN = "#1F8A52", GREEN_SOFT = "#E7F4ED", RED = "#D6414A", RED_SOFT = "#FBEAEC",
         GREY_SOFT = "#EFEFF3";
     private static final String FONT = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -21483,8 +21815,71 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             story = "", browser = "", file = "", errorType = "";
         List<String> page = new ArrayList<>();
         List<String> steps = new ArrayList<>();
+        Verdict verdict;
         boolean flaky;
         long ms;
+    }
+
+    /** Whose problem a failure looks like, as QA Studio answered (awaitVerdicts). */
+    private static final class Verdict {
+        final String kind, label, why, next;
+        final boolean ai;
+        Verdict(com.fasterxml.jackson.databind.JsonNode n) {
+            kind = n.path("verdict").asText("");
+            label = n.path("label").asText("");
+            why = n.path("why").asText("");
+            next = n.path("next").asText("");
+            ai = n.path("ai").asBoolean(false);
+        }
+    }
+    private Verdict setupVerdict;
+
+    /** QA Studio ran these tests: it reads the results just written and answers
+     *  with a verdict for each failure (target/qa-studio-verdicts.json), so the
+     *  report and the email can show it. Run from anywhere else, nothing waits. */
+    private void awaitVerdicts() {
+        String token = System.getenv("QA_VERDICT_TOKEN");
+        if (token == null || token.isEmpty()) return;
+        long wait = 60;
+        try { wait = Long.parseLong(System.getenv("QA_VERDICT_WAIT")); } catch (Exception ignored) { }
+        System.out.println("[report] results ready: " + token);
+        File file = new File("target/qa-studio-verdicts.json");
+        for (long end = System.currentTimeMillis() + wait * 1000; System.currentTimeMillis() < end; ) {
+            try {
+                if (file.isFile()) {
+                    com.fasterxml.jackson.databind.JsonNode got = new com.fasterxml.jackson.databind.ObjectMapper().readTree(file);
+                    if (token.equals(got.path("token").asText())) {
+                        if (got.path("setup").isObject()) setupVerdict = new Verdict(got.path("setup"));
+                        int i = 0;      // a test's place in the results, as results() lists them
+                        for (List<T> ts : stories.values()) for (T t : ts) {
+                            com.fasterxml.jackson.databind.JsonNode v = got.path("verdicts").path(String.valueOf(i++));
+                            if (v.isObject()) t.verdict = new Verdict(v);
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception notReady) { /* read it again */ }
+            try { Thread.sleep(250); } catch (InterruptedException e) { return; }
+        }
+        System.out.println("[report] no verdicts from QA Studio: the report is written without them");
+    }
+
+    /** {label, text} rows shared by the summary, the email and the detailed report. */
+    private static List<String[]> whyRows(T t) {
+        List<String[]> out = new ArrayList<>();
+        String step = t.steps.isEmpty() ? "" : t.steps.get(t.steps.size() - 1).replaceFirst("^Step (\\\\d+) [·-] ", "$1. ");
+        for (String[] r : new String[][]{{"Step", step},
+                {"What happened", RunResults.plainError(t.fullError.isEmpty() ? t.error : t.fullError)},
+                {"Why", t.verdict == null ? "" : t.verdict.why}, {"What to do", t.verdict == null ? "" : t.verdict.next}})
+            if (!r[1].isEmpty()) out.add(r);
+        return out;
+    }
+    private static String verdictPill(Verdict v) {
+        String fg = "app_bug".equals(v.kind) ? RED : "test_problem".equals(v.kind) ? AMBER : "environment".equals(v.kind) ? BRAND_INK : INK2;
+        String bg = "app_bug".equals(v.kind) ? RED_SOFT : "test_problem".equals(v.kind) ? AMBER_SOFT : "environment".equals(v.kind) ? BRAND_SOFT : GREY_SOFT;
+        return "<div style=\\"margin-top:8px\\"><span style=\\"display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;font-weight:700;color:"
+            + fg + ";background:" + bg + "\\">" + esc(v.label) + "</span>"
+            + (v.ai ? "<span style=\\"font-size:12px;color:" + INK2 + "\\">&nbsp; AI opinion</span>" : "") + "</div>";
     }
 
     private final long start = System.currentTimeMillis();
@@ -21858,6 +22253,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         ProgressWindow.wrapUp();
         VideoRecorder.awaitAll();
         RunResults.write(new File("target/qa-studio-run.json"), results());
+        awaitVerdicts();
         File detail = writeDetailed();
         if (detail == null) detail = findReport();
         File summary = new File("target/qa-studio-report.html").getAbsoluteFile();
@@ -21948,16 +22344,17 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
     private static String kpi(String label, Object v, String color) {
         return "<td width=\\"20%\\" style=\\"padding:12px 6px;text-align:center;border-right:1px solid " + LINE + "\\">"
             + "<div style=\\"font-size:22px;font-weight:800;color:" + color + "\\">" + esc(String.valueOf(v)) + "</div>"
-            + "<div style=\\"font-size:11px;color:" + INK3 + ";text-transform:uppercase;letter-spacing:.4px\\">" + label + "</div></td>";
+            + "<div style=\\"font-size:12px;color:" + INK3 + "\\">" + label + "</div></td>";
     }
     private static String section(String title, String inner) {
-        return "<tr><td style=\\"padding:22px 28px 0\\"><div style=\\"font-size:13px;font-weight:800;color:" + BRAND_INK
-            + ";text-transform:uppercase;letter-spacing:.6px;margin-bottom:10px\\">" + title + "</div>" + inner + "</td></tr>";
+        return "<tr><td style=\\"padding:22px 28px 0\\"><div style=\\"font-size:15px;font-weight:700;color:" + INK
+            + ";margin-bottom:8px\\">" + title + "</div>" + inner + "</td></tr>";
     }
-    private static final String TH = "style=\\"padding:8px 10px;text-align:left;font-size:11px;color:" + INK3
-        + ";text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid " + LINE + "\\"";
-    private static final String TD = "style=\\"padding:9px 10px;font-size:13px;color:" + INK
-        + ";border-bottom:1px solid " + LINE + ";vertical-align:top\\"";
+    private static String panel(String inner) { return "<div style=\\"" + PANEL + ";padding:4px 8px\\">" + inner + "</div>"; }
+    private static final String TH = "style=\\"padding:8px 6px;text-align:left;font-size:12px;font-weight:600;color:" + INK3
+        + ";border-bottom:1px solid " + LINE + "\\"";
+    private static final String TD = "style=\\"padding:9px 6px;font-size:13px;color:" + INK
+        + ";border-bottom:1px solid " + LINE + ";vertical-align:top;word-break:break-word\\"";
     private static String pill(String s) {
         String fg = "passed".equals(s) ? GREEN : "failed".equals(s) ? RED : INK2;
         String bg = "passed".equals(s) ? GREEN_SOFT : "failed".equals(s) ? RED_SOFT : GREY_SOFT;
@@ -21984,6 +22381,8 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
          .append(bad() ? RED : GREEN).append("\\">")
          .append(verdict(total, failed, skipped)).append("</div>")
          .append(setupError.isEmpty() ? "" : "<div style=\\"font-size:12px;color:" + RED + ";margin-top:6px\\">Setup failed: " + esc(setupError) + "</div>")
+         .append(setupVerdict == null ? "" : verdictPill(setupVerdict) + "<div style=\\"font-size:13px;color:" + INK + ";margin-top:6px\\">"
+             + esc(setupVerdict.why + " " + setupVerdict.next) + "</div>")
          .append("<div style=\\"font-size:13px;color:").append(INK2).append(";margin-top:4px\\">Pass rate ").append(rate)
          .append("% &middot; ").append(stories.size()).append(stories.size() == 1 ? " story" : " stories")
          .append(" &middot; ").append(secs(dur)).append("</div>")
@@ -21992,8 +22391,8 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         if (failed > 0) h.append("<td height=\\"8\\" width=\\"").append(Math.max(1, failed * 100 / total)).append("%\\" style=\\"background:").append(RED).append(";font-size:0;line-height:0\\">&nbsp;</td>");
         if (skipped > 0) h.append("<td height=\\"8\\" width=\\"").append(Math.max(1, skipped * 100 / total)).append("%\\" style=\\"background:").append(INK3).append(";font-size:0;line-height:0\\">&nbsp;</td>");
         h.append("</tr></table></td></tr>");
-        h.append("<tr><td style=\\"padding:14px 28px 0\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"border:1px solid ")
-         .append(LINE).append(";border-radius:8px;background:").append(TINT).append("\\"><tr>")
+        h.append("<tr><td style=\\"padding:14px 28px 0\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"")
+         .append(PANEL).append("\\"><tr>")
          .append(kpi("Passed", passed, GREEN)).append(kpi("Failed", failed, failed > 0 ? RED : INK))
          .append(kpi("Skipped", skipped, INK)).append(kpi("Stories", stories.size(), INK))
          .append(kpi("Duration", secs(dur), INK)).append("</tr></table></td></tr>");
@@ -22009,17 +22408,20 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 if (shot != null && shot.isFile() && shots < MAX_SHOTS) {
                     t.cid = "shot" + i;
                     String src = email ? "cid:" + t.cid : dataUri(shot);
-                    img = "<img src=\\"" + src + "\\" alt=\\"Screenshot\\" style=\\"display:block;max-width:100%;width:560px;margin-top:10px;border:1px solid " + LINE + ";border-radius:6px\\">";
+                    img = "<img src=\\"" + src + "\\" alt=\\"Screenshot\\" style=\\"display:block;width:100%;max-width:560px;margin-top:10px;border:1px solid " + LINE + ";border-radius:10px\\">";
                     shots++;
                 }
-                fails.append("<div style=\\"border:1px solid ").append(LINE).append(";border-left:4px solid ").append(RED)
-                     .append(";border-radius:6px;padding:12px 14px;margin-bottom:12px\\">")
-                     .append("<div style=\\"font-size:14px;font-weight:700;color:").append(INK).append("\\">").append(esc(t.title)).append("</div>")
-                     .append("<div style=\\"font-size:11px;color:").append(INK3).append(";margin-top:2px\\">").append(esc(s.getKey())).append("</div>");
-                if (!t.site.isEmpty()) fails.append("<div style=\\"font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:5px;padding:6px 9px;margin-top:8px\\">Site unavailable \\u2014 ")
+                fails.append("<div style=\\"").append(PANEL).append(";padding:14px 16px;margin-bottom:12px\\">")
+                     .append("<div style=\\"font-size:15px;font-weight:700;color:").append(INK).append("\\">").append(esc(t.title)).append("</div>")
+                     .append("<div style=\\"font-size:12px;color:").append(INK3).append(";margin-top:2px\\">").append(esc(s.getKey())).append("</div>");
+                if (t.verdict != null) fails.append(verdictPill(t.verdict));
+                if (!t.site.isEmpty()) fails.append("<div style=\\"font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:8px;padding:6px 9px;margin-top:8px\\">Site unavailable \\u2014 ")
                      .append(esc(t.site)).append("</div>");
-                if (!t.error.isEmpty()) fails.append("<pre style=\\"white-space:pre-wrap;word-break:break-word;font-family:Consolas,Menlo,monospace;font-size:12px;color:")
-                     .append(RED).append(";background:").append(RED_SOFT).append(";padding:8px 10px;border-radius:5px;margin:8px 0 0\\">").append(esc(t.error)).append("</pre>");
+                fails.append("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"margin-top:8px\\">");
+                for (String[] r : whyRows(t)) fails.append("<tr><td width=\\"112\\" style=\\"padding:4px 10px 4px 0;font-size:13px;color:").append(INK3)
+                     .append(";vertical-align:top\\">").append(r[0]).append("</td><td style=\\"padding:4px 0;font-size:13px;color:").append(INK)
+                     .append(";vertical-align:top;word-break:break-word\\">").append(esc(r[1])).append("</td></tr>");
+                fails.append("</table>");
                 fails.append(img).append("</div>");
             }
         }
@@ -22035,15 +22437,15 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(k).append("</td>")
                 .append("<td ").append(TD).append(" align=\\"right\\" nowrap>").append(secs(ms)).append("</td></tr>");
         }
-        h.append(section("Results by story", "<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\"><tr><th " + TH + ">Story</th><th "
-            + TH + ">Passed</th><th " + TH + ">Failed</th><th " + TH + ">Skipped</th><th " + TH + " style=\\"text-align:right\\">Time</th></tr>"
-            + rows + "</table>"));
+        h.append(section("Results by story", panel("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\"><tr><th " + TH + ">Story</th><th "
+            + TH + ">Passed</th><th " + TH + ">Failed</th><th " + TH + ">Skipped</th><th " + TH.replace("text-align:left", "text-align:right") + ">Time</th></tr>"
+            + rows + "</table>")));
 
         if (!email) {
             StringBuilder list = new StringBuilder();
             for (Map.Entry<String, List<T>> s : stories.entrySet()) {
                 list.append("<div style=\\"font-size:13px;font-weight:700;color:").append(INK).append(";margin:8px 0 4px\\">")
-                    .append(esc(s.getKey())).append("</div><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">");
+                    .append(esc(s.getKey())).append("</div><div style=\\"").append(PANEL).append(";padding:4px 8px\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">");
                 for (T t : s.getValue()) {
                     // Passed tests: a small screenshot linked to the full one (failures show theirs above).
                     String thumb = "";
@@ -22056,7 +22458,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                     .append(TD).append(" width=\\"80\\">").append(pill(t.status)).append("</td><td ").append(TD)
                     .append(" width=\\"60\\" align=\\"right\\" nowrap>").append(secs(t.ms)).append("</td></tr>");
                 }
-                list.append("</table>");
+                list.append("</table></div>");
             }
             h.append(section("All tests", list.toString()));
         }
@@ -22065,7 +22467,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         StringBuilder er = new StringBuilder();
         for (String[] r : env) if (r[1] != null && !r[1].isBlank()) er.append("<tr><td ").append(TD).append(" width=\\"110\\">")
             .append(r[0]).append("</td><td ").append(TD).append(">").append(esc(r[1])).append("</td></tr>");
-        h.append(section("Environment", "<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">" + er + "</table>"));
+        h.append(section("Environment", panel("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">" + er + "</table>")));
 
         String detail = !email && detailRel != null && !detailRel.isEmpty()
             ? "<a href=\\"" + esc(detailRel) + "\\" style=\\"color:" + BRAND + ";font-weight:700\\">Open the detailed report</a> (every test with its steps and screenshot)."
@@ -22075,13 +22477,15 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
          .append(INK3).append(";border-top:1px solid ").append(LINE).append(";padding-top:12px\\">Generated by QA Studio")
          .append(QA_VERSION.startsWith("__") ? "" : " v" + QA_VERSION).append(" &middot; Selenium</div></td></tr>");
 
-        String body = "<table role=\\"presentation\\" width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"background:" + PAPER
-            + ";padding:24px 0\\"><tr><td align=\\"center\\"><table role=\\"presentation\\" width=\\"680\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
-            + "style=\\"max-width:680px;width:100%;background:#FFFFFF;border-radius:12px;font-family:" + FONT + ";border:1px solid " + LINE + "\\">"
+        String back = bad() ? BACK_BAD : BACK_OK;
+        String body = "<table role=\\"presentation\\" width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"" + (email ? back + ";" : "")
+            + "padding:28px 10px\\"><tr><td align=\\"center\\"><table class=\\"glass\\" role=\\"presentation\\" width=\\"680\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
+            + "style=\\"max-width:680px;width:100%;" + OUTER + ";font-family:" + FONT + "\\">"
             + h + "</table></td></tr></table>";
         if (email) return body;
-        return "<!doctype html><html><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
-            + "<title>QA Studio — Selenium report</title></head><body style=\\"margin:0;background:" + PAPER + "\\">" + body + "</body></html>";
+        return "<!doctype html><html lang=\\"en\\"><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
+            + "<title>QA Studio — Selenium report</title><style>" + GLASS_CSS + "</style></head><body class=\\"" + (bad() ? "bad" : "ok")
+            + "\\" style=\\"margin:0;" + back + "\\">" + body + "</body></html>";
     }
 
     private String[][] envInfo() {
@@ -22153,7 +22557,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         StringBuilder b = new StringBuilder(64 * 1024);
         b.append("<!doctype html><html lang='en'><head><meta charset='utf-8'>")
          .append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
-         .append("<title>QA Studio - Selenium detailed report</title><style>").append(DETAIL_CSS).append("</style></head><body>");
+         .append("<title>QA Studio - Selenium detailed report</title><style>").append(DETAIL_CSS).append("</style></head><body class='").append(bad() ? "bad" : "ok").append("'>");
         b.append("<header class='top'><div class='brand'>");
         if (LOGO.isFile()) b.append("<img src='").append(dataUri(LOGO)).append("' alt=''>");
         b.append("<div><div class='name'>QA Studio</div><div class='sub'>Selenium detailed report &middot; run from <b>")
@@ -22204,6 +22608,14 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                  .append("<span class='ms'>").append(dur(t.ms)).append("</span></summary><div class='body'>");
                 if (!t.site.isEmpty()) b.append("<div class='down'><b>Site unavailable</b> &mdash; ").append(esc(t.site))
                     .append(". The site was down or erroring, not a test problem &mdash; run it again later.</div>");
+                if ("failed".equals(t.status)) {
+                    b.append("<div class='why").append(t.verdict == null ? "" : " " + esc(t.verdict.kind)).append("'>");
+                    if (t.verdict != null) b.append("<div class='vh'><span class='vp'>").append(esc(t.verdict.label)).append("</span>")
+                        .append(t.verdict.ai ? " <span class='vai'>AI opinion</span>" : "").append("</div>");
+                    b.append("<dl>");
+                    for (String[] r : whyRows(t)) b.append("<dt>").append(r[0]).append("</dt><dd>").append(esc(r[1])).append("</dd>");
+                    b.append("</dl></div>");
+                }
                 if (!t.steps.isEmpty()) {
                     b.append("<div class='lbl'>Steps</div><ol class='steps'>");
                     for (int i = 0; i < t.steps.size(); i++) {
@@ -22220,7 +22632,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                     b.append("</ol>");
                 }
                 if (!t.fullError.isEmpty()) {
-                    b.append("<div class='lbl'>Error</div><pre class='err'>").append(esc(t.fullError)).append("</pre>");
+                    b.append("<div class='lbl'>Technical error</div><pre class='err'>").append(esc(t.fullError)).append("</pre>");
                     if (!t.stack.isEmpty()) b.append("<details class='stack'><summary>Stack trace</summary><pre>")
                         .append(esc(t.stack)).append("</pre></details>");
                 }
@@ -22276,7 +22688,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             m.setFrom(new InternetAddress(user, "QA Studio"));
             m.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to.replace(';', ',')));
             int total = passed + failed + skipped;
-            m.setSubject((failed > 0 ? "✗ " : "✓ ") + "QA Studio — Selenium run from " + ide() + ": " + passed + "/" + total + " passed"
+            m.setSubject((failed > 0 ? "✗ " : "✓ ") + "QA Studio — Selenium run" + ("QA Studio".equals(ide()) ? "" : " from " + ide()) + ": " + passed + "/" + total + " passed"
                 + (failed > 0 ? ", " + failed + " failed" : "") + (skipped > 0 ? ", " + skipped + " skipped" : ""), "UTF-8");
             MimeMultipart related = new MimeMultipart("related");
             MimeBodyPart body = new MimeBodyPart();
@@ -22322,6 +22734,9 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             .replace("__PAGE_OUTLINE_FN__", json.dumps(_PAGE_OUTLINE_FN))
             .replace("__DETAIL_CSS__", json.dumps(_SH_DETAIL_CSS))
             .replace("__DETAIL_JS__", json.dumps(_SH_DETAIL_JS)))
+    for name, css in _SH_GLASS.items():
+        src = src.replace("__GLASS_%s__" % name, json.dumps(css))
+    return src
 
 
 def _sh_write_testng(out_dir, pkg, m):
@@ -22484,20 +22899,13 @@ def _idea_maven_config(name, goals, cmd_options=""):
 
 def maven_prefetch(out_dir, cb=None, should_stop=None, timeout=900):
     """Download the Selenium project's dependencies and compile it once, so it
-    opens ready to run (the Maven twin of npm install). Needs Maven on PATH;
-    without it IntelliJ's own Maven does the same on first open."""
-    import shutil
+    opens ready to run (the Maven twin of npm install). Maven itself is
+    downloaded when the PC has none (ensure_maven)."""
     import subprocess
     cb = cb or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
-    mvn = shutil.which("mvn")
+    mvn = ensure_maven(cb, should_stop)
     if not mvn:
-        cb("Maven isn't installed on this PC, which is fine: open the folder in IntelliJ — "
-           "it downloads the dependencies itself — then click 'Run tests' (top-right).", "info")
-        return False
-    if not shutil.which("java"):
-        cb("Java (JDK 17+) not found on PATH — IntelliJ's 'Run tests' still works with its "
-           "own JDK.", "warn")
         return False
     cb("Downloading dependencies and compiling (mvn test-compile) — the first time can take "
        "a few minutes…", "info")

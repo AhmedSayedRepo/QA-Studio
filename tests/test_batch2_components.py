@@ -142,9 +142,11 @@ class SeleniumReadyToRunTests(unittest.TestCase):
     def test_prefetch_without_maven_explains(self):
         from unittest import mock
         msgs = []
-        with mock.patch("shutil.which", return_value=None):
+        # No Maven here and no connection to download it (tests/test_maven_install.py).
+        with mock.patch.object(E, "find_maven", return_value=None), \
+                mock.patch.object(E.requests, "get", side_effect=OSError("offline")):
             self.assertFalse(E.maven_prefetch("/tmp", cb=lambda m, *a: msgs.append(m)))
-        self.assertIn("Run tests", msgs[0])
+        self.assertIn("Run tests", msgs[-1])
 
 
 class CypressRunFixTests(unittest.TestCase):

@@ -215,7 +215,7 @@ class CypressParallel(unittest.TestCase):
             fh.write(f["cypress/progress.js"])
         with open(os.path.join(d, "cypress", "report-mailer.js"), "w", encoding="utf-8") as fh:
             fh.write("const fs=require('fs'),path=require('path');\n"
-                     "module.exports={openFile(){},async mailReport(){},writeDetailed(){return '';},\n"
+                     "module.exports={openFile(){},async mailReport(){},async awaitVerdicts(){},writeDetailed(){return '';},\n"
                      " writeResults(run,dir){fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'results.json'),JSON.stringify(run));},\n"
                      " writeReport(run,dir){fs.mkdirSync(dir,{recursive:true});const p=path.join(dir,'merged.json');\n"
                      "  fs.writeFileSync(p,JSON.stringify(run));return p;}};\n")

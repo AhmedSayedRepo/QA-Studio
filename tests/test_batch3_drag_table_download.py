@@ -138,7 +138,7 @@ class RunFromIdeTests(unittest.TestCase):
     def test_js_report_shows_the_ide(self):
         m = AT._REPORT_MAILER_JS
         for t in ("function detectIde()", "['Run from', e.ide]", "' · run from <b>'",
-                  "(ide ? ' from ' + ide : '')", "detectIde };"):
+                  "(ide && ide !== 'QA Studio' ? ' from ' + ide : '')", "detectIde };"):
             self.assertIn(t, m)
         src = (ROOT / "automation_targets.py").read_text(encoding="utf-8")
         self.assertEqual(src.count("ide: detectIde() } };"), 2)   # Playwright + Cypress
@@ -157,7 +157,7 @@ class RunFromIdeTests(unittest.TestCase):
 
     def test_java_report_shows_the_ide(self):
         j = E._sh_report_mailer("com.x")
-        for t in ("static String ide()", '{"Run from", ide()},', '"QA Studio — Selenium run from " + ide()',
+        for t in ("static String ide()", '{"Run from", ide()},', '("QA Studio".equals(ide()) ? "" : " from " + ide())',
                   "ProcessHandle.current().parent()"):
             self.assertIn(t, j)
 

@@ -264,7 +264,7 @@ class RunProjectTests(TempProject):
         path = os.path.join(self.dir, *R.RESULT_FILES["playwright"].split("/"))
         os.makedirs(os.path.dirname(path))
         res = self._go("open(%r,'w').write(%r); print('1 failed'); raise SystemExit(1)" % (path, json.dumps(_run())))
-        self.assertEqual((res["ran"], res["code"], res["summary"]), (True, 1, "1 failed"))
+        self.assertEqual((res["ran"], res["code"], res["summary"]), (True, 1, "1 failed (0s)"))
         self.assertEqual(res["results"]["totals"]["failed"], 1)
 
     def test_an_earlier_runs_file_is_not_returned(self):

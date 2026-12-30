@@ -110,6 +110,10 @@ class Triage(Quiet):
         self.assertEqual(facts["steps"][6:8], steps[6:8])
         self.assertEqual((facts["failed_step"], facts["test"]), (facts["steps"][1], "Saves"))
 
+    def test_selenium_step_names_are_understood(self):
+        facts = T.facts_of(found(test_row(steps=['Step 1 - Type "Mona" into "Name"', 'Step 2 - Click "Save"'], failed_step=1))[0])
+        self.assertEqual(facts["steps"], ['Step 1 - Type "[value]" into "Name"', 'Step 2 - Click "Save"'])
+
     def test_page_content_quoted_by_an_error_is_not_sent(self):
         for error, kept in (
                 ('Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator(\'td\')\nExpected: "Paid"\n'
