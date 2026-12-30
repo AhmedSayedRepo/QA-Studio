@@ -122,7 +122,7 @@ class Dialog(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_the_story_picked_in_the_source_step_is_used(self):
-        rule = {"rule": "Orders are listed", "from": "12"}
+        rule = {"rule": "Orders are listed", "from": "12", "why": ""}
         self.rules(rule)
         self.uncovered.append(rule)
         self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
@@ -136,6 +136,19 @@ class Dialog(unittest.TestCase):
         self.press("sx_to_tracker", where=B.case_store_label(self.app))         # its plan and story are filled in, not written
         plan, story = [c for c in self.controls() if isinstance(c, ft.Dropdown)]
         self.assertEqual((plan.value, story.value, self.wrote), ("7", "12", []))
+
+    def test_a_rule_without_a_case_says_why_and_offers_the_option_it_needs(self):
+        self.rules({"rule": "r", "from": "12"})
+        self.uncovered += [{"rule": "Saving says so", "from": "BRD", "why": "form"}, {"rule": "Refunds", "from": "BRD", "why": "page"}]
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.open()
+        self.press("sx_start")
+        for why in ("sx_why_form", "sx_why_page"):
+            self.assertIn(strings.t(why), self.texts())
+        self.press("sx_with_forms")
+        self.assertEqual(len(self.explored), 1)             # nothing starts by itself
+        self.press("sx_start")
+        self.assertEqual([k["forms"] for k in self.asked], [False, True])
 
     def test_a_story_can_be_left_out(self):
         self.rules()

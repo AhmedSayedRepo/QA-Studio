@@ -23,7 +23,7 @@ cases check its business rules.
 - **Stories**: the ones picked in the Source step (`app._auto_selected`), from any tracker. Title, description and acceptance criteria are read. Nothing in the tracker changes.
 - **Documents**: `.docx`, `.pdf`, `.txt` and `.md`, up to 25 MB. Not read: the old `.doc`, a scanned PDF (it has no text), a file with a password. `pypdf` is installed on the first PDF when it's missing.
 - The AI lists the rules that can be checked on the pages and the words to look for. Pages whose links match those words are opened first.
-- Each case says which rule it checks (also in the file, column "Business Rule"). Rules without a case are listed under the cases. A rule about sending a form needs the option for forms.
+- Each case says which rule it checks (also in the file, column "Business Rule"). The AI is asked for at least one case per rule, and once more about rules it left out without a reason. Rules still without a case are listed under the cases with the reason: the option for buttons and forms was off, nothing on the pages is about it, or its case used something that wasn't seen.
 - At most 60 rules and 120,000 characters. The dialog says when text was cut.
 - **Missing steps** aren't handled here: when Generate can't do a step on the live page, `step_review.py` suggests the steps that come first and you choose. What you choose is used for the scripts, never written to the tracker.
 
@@ -36,7 +36,7 @@ screenshots. Emails, long numbers, tokens and the test user's name are masked. A
 ## What is kept of its answer
 
 A case is dropped when it opens a page or uses a control that wasn't seen, or repeats one from the selected file or the
-same run or in the picked stories. Without "Also write cases that fill in and send forms", a case may only open pages and click links. When an
+same run or in the picked stories. Two cases with the same steps are kept when they expect something else. Without "Also write cases that press buttons and send forms", a case may only open pages and click links. When an
 expected text wasn't seen on the site and isn't quoted in the rule, the case is marked and not ticked.
 
 ## Saving

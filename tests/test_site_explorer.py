@@ -19,7 +19,9 @@ def link(path, text="", nav=False, download=False):
 
 
 def control(tag="input", name="", form=-1, **kw):
-    return dict({"tag": tag, "type": "", "role": "", "aname": name, "text": "", "aria": "", "placeholder": "", "name": "",
+    # As the page reader gives it: a button's aname is often the text NEXT to it.
+    button = tag == "button"
+    return dict({"tag": tag, "type": "", "role": "", "aname": "Text next to it" if button else name, "text": name if button else "", "label": "", "aria": "", "placeholder": "", "name": "",
                  "options": [], "required": False, "visible": True, "form": form, "css": "x"}, **kw)
 
 
@@ -111,6 +113,15 @@ class Crawl(unittest.TestCase):
         page = X._page(S + "/", {"title": "Hello Demo.User", "headings": [], "links": [], "elements": []}, {"shop.test"}, "demo.user")
         self.assertEqual(page["title"], "Hello [user]")
 
+    def test_controls_are_named_by_their_own_text_not_their_neighbour(self):
+        raw = {"title": "Notes", "headings": [], "links": [], "elements": [
+            control("button", "Add note", aname="Help"), control("button", "Help", aname=""), control("button", "×", aname="Help", label="Close"),
+            control("button", "", aname="Help"), control("button", "OK", label="Delete note"), control(aname="Add note", placeholder="Your note"), control(aname="Beside", label="Email"),
+            control(aname="I agree", type="checkbox")]}
+        page = X._page(S + "/", raw, {"shop.test"})
+        self.assertEqual(page["buttons"], ["Add note", "Help", "Close"])
+        self.assertEqual([f["label"] for f in page["forms"][0]["fields"]], ["Your note", "Email", "I agree"])
+
     def test_a_page_keeps_names_not_values_or_personal_data(self):
         _, out = walk()
         contact = next(p for p in out["pages"] if p["url"].endswith("/contact"))
@@ -166,6 +177,12 @@ class Cases(unittest.TestCase):
         out = self.write(one, dict(one, title="Another name, same steps"), existing=["The Orders open from the menu"])
         self.assertEqual((out["cases"], out["repeated"]), ([dict(X._clean_case(one), title="Another name, same steps", check=False)], 1))
         self.assertIn("The Orders open from the menu", self.prompts[0])
+
+    def test_the_same_steps_with_another_expected_result_are_two_cases(self):
+        out = self.write(case("Orders open", HOME, ('Click the "Orders" link', '"Your orders" is shown')),
+                         case("Address of the list", HOME, ('Click the "Orders" link', 'The URL contains "/orders"')),
+                         case("Again in other words", HOME, ('Click the "Orders" link', 'the url contains "/orders"')))
+        self.assertEqual((len(out["cases"]), out["repeated"]), (2, 1))
 
     def test_titles_that_differ_in_one_word_are_two_cases(self):
         out = self.write(case("Sending the contact form with an empty Email field shows an error", HOME),

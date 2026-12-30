@@ -202,7 +202,7 @@ class _Explorer:
                 raise X.CannotExplore(strings.t("sx_no_pages"))
             cases = X.write_cases(site["pages"], ask, existing=existing, forms=self.forms,
                                   language=E.out_lang_name(), should_stop=stopped, cb=step, rules=rules["rules"])
-            self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"], with_forms=self.forms,
+            self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"],
                               asked=bool(self.picked_stories or self.read_docs), **cases)
             self.picked = [not c["check"] for c in cases["cases"]]
         except business_rules.CannotRead as exc:
@@ -232,10 +232,12 @@ class _Explorer:
             warn.append(strings.t("sx_rules_cut"))
         rows = [self._row(i, c) for i, c in enumerate(cases)]
         if found["uncovered"]:
-            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": "), 12) for r in found["uncovered"]]
+            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": ") + "\n" + strings.t("sx_why_" + (r["why"] or "none")), 12)
+                    for r in found["uncovered"]]
+            if any(r["why"] == "form" for r in found["uncovered"]):
+                left.append(ft.Row([ghost_btn(strings.t("sx_with_forms"), icon=ft.Icons.REFRESH, on_click=self._with_forms)]))
             rows.append(_box(ft.Column([
-                _text(strings.t("sx_uncovered", n=len(left)), 12.5, T.INK, True),
-                *([] if found["with_forms"] else [_text(strings.t("sx_uncovered_forms"), 11.5)]), *left], spacing=4, tight=True)))
+                _text(strings.t("sx_uncovered", n=len(found["uncovered"])), 12.5, T.INK, True), *left], spacing=4, tight=True)))
         self.keep = _text("", 12)
         self._count()
         app = self.app
@@ -250,6 +252,11 @@ class _Explorer:
                   ft.Column(rows, spacing=8, height=360 if len(rows) > 3 or len(found["uncovered"]) > 5 else None,
                             scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                   self.keep, ft.Row(actions, spacing=8))
+
+    def _with_forms(self, e=None):
+        """Back to the start with the option ticked; the user still presses Start."""
+        self.forms = True
+        self._setup()
 
     def _count(self):
         self.keep.value = strings.t("sx_keep", n=sum(self.picked), total=len(self.picked)) if self.picked else ""

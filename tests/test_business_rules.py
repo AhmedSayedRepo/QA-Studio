@@ -165,8 +165,57 @@ class Steering(unittest.TestCase):
         orders = dict(case("Own orders", HOME, ('Click the "Orders" link', '"Your orders" is shown')), rule=1)
         out = self.write(orders, dict(case("Home", HOME), rule=7), dict(case("Invented", HOME, ('Click the "Approve" link', "")), rule=2))
         self.assertEqual([c["rule"] for c in out["cases"]], ["SHOP-1: " + RULES[0]["rule"], ""])
-        self.assertEqual(out["uncovered"], [RULES[1]])                      # its only case used a link nobody saw
+        self.assertEqual(out["uncovered"], [dict(RULES[1], why="unknown")])     # its only case used a link nobody saw
         self.assertIn("1. " + RULES[0]["rule"], self.prompts[0])
+
+    SEND = dict(case("Approval", ("Open %s/contact" % S, ""), ('Click the "Send" button', '"Needs approval" is shown')), rule=2)
+
+    def why(self, *answers, **kw):
+        """The reason given for rule 2, and how often the AI was asked."""
+        self.prompts, answers = [], list(answers)
+
+        def ask(prompt):
+            self.prompts.append(prompt)
+            return json.dumps(answers.pop(0) if answers else {"cases": []})
+        out = X.write_cases(walk()[1]["pages"], ask, rules=RULES, **kw)
+        return {r["rule"]: r["why"] for r in out["uncovered"]}.get(RULES[1]["rule"]), len(self.prompts), out
+
+    def test_a_rule_that_needs_a_button_says_so_and_gets_its_case_with_the_option(self):
+        orders = dict(case("Own orders", HOME, ('Click the "Orders" link', '"Your orders" is shown')), rule=1)
+        self.assertEqual(self.why({"cases": [orders, self.SEND]})[:2], ("form", 1))         # the AI tried, not allowed
+        self.assertEqual(self.why({"cases": [orders], "skipped": [{"rule": 2, "why": "form"}]})[:2], ("form", 1))
+        self.assertIsNone(self.why({"cases": [orders, self.SEND]}, forms=True)[0])
+
+    def test_rules_left_without_a_reason_are_asked_about_once_more(self):
+        orders = dict(case("Own orders", HOME, ('Click the "Orders" link', '"Your orders" is shown')), rule=1)
+        why, asked, out = self.why({"cases": [orders]}, {"cases": [self.SEND]}, forms=True)
+        self.assertEqual((why, asked, len(out["cases"])), (None, 2, 2))
+        self.assertIn("2. " + RULES[1]["rule"], self.prompts[1])
+        self.assertNotIn("1. " + RULES[0]["rule"], self.prompts[1])
+        self.assertEqual(self.why({"cases": [orders]})[:2], ("", 2))
+
+    def test_a_rule_that_is_not_on_the_pages(self):
+        skipped = {"cases": [], "skipped": [{"rule": 1, "why": "page"}, {"rule": "2", "why": "page"}, {"rule": 9, "why": "page"}, 5]}
+        self.assertEqual(self.why(skipped)[:2], ("page", 1))
+
+    def test_a_repeat_of_a_kept_case_covers_its_rule_too(self):
+        steps = (HOME, ('Click the "Orders" link', '"Your orders" is shown'))
+        self.assertIsNone(self.why({"cases": [dict(case("A", *steps), rule=1), dict(case("Other words", *steps), rule=2)]})[0])
+
+    def test_the_notes_page_of_the_trial_covers_its_three_rules(self):
+        """One page, two buttons outside a form, a message that shows only after a press."""
+        page = {"url": S + "/", "title": "Notes", "headings": ["My notes"], "menu": [], "links": [], "forms": [], "buttons": ["Add note", "Help"]}
+        rules = [{"rule": r, "from": "BRD.docx"} for r in (
+            'The page heading is "My notes"', 'After pressing "Add note" the page shows "Note saved"', '"Note saved" is not shown before "Add note" is pressed')]
+        opened, press = "Open %s/" % S, 'Click the "Add note" button'
+        cases = [dict(case("Heading", (opened, '"My notes" is shown')), rule=1), dict(case("Saving a note", (opened, ""), (press, '"Note saved" is shown')), rule=2),
+                 dict(case("No message at first", (opened, '"Note saved" is not visible')), rule=3)]
+        prompts = []
+        out = X.write_cases([page], lambda p: prompts.append(p) or json.dumps({"cases": cases, "skipped": []}), rules=rules, forms=True)
+        self.assertEqual((len(out["cases"]), out["repeated"], out["uncovered"], len(prompts)), (3, 0, [], 1))
+        self.assertEqual([c["check"] for c in out["cases"]], [False] * 3)
+        self.assertIn("at least one case for every rule", prompts[0])
+        self.assertIn('Click the "Name" button', prompts[0])
 
     def test_a_message_the_rule_gives_needs_no_check(self):
         out = self.write(dict(case("A", ("Open %s/orders" % S, '"Needs approval" is shown')), rule=2),
