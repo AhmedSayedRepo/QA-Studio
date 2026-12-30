@@ -1363,270 +1363,114 @@ def _wi_url(project, sid, d=None):
 
 
 def _plan_html(d):
-    """Polished, Outlook-safe HTML summary of the plan for the email body.
+    """HTML summary of the plan for the email body, in the look every email shares
+    (email_style). The external-sender warning some inboxes show is injected by the
+    mail server, not here. Titles, names and plan names come from the tracker, where
+    anyone with edit access can put HTML in them, so every one is escaped."""
+    from collections import OrderedDict as _ODh
+    import email_style as S
 
-    Table-based with inline styles so it renders across Outlook / Gmail / Apple
-    Mail. Shares the same masthead/hero/metric-strip/section-head/footer design
-    language and palette as engine.py's build_report_email / build_sprint_summary_email
-    (the app's actual cyan/teal accent — see theme.py's VIOLET/VIOLET_INK/VIOLET_SOFT),
-    so all three report emails read as one consistent brand. The external-sender
-    warning some inboxes show is injected by the mail server, not here.
-
-    Every free-text field below (story/feature title, assignee name, plan
-    name) is passed through html.escape() before being dropped into this
-    f-string HTML — those come from Azure DevOps work items or resource
-    names, which anyone with edit access to the project could set to
-    anything, including literal HTML/script markup, not from a fixed set
-    this app controls. Same convention engine.py's own report emails already
-    use throughout (build_report_email, build_sprint_summary_email,
-    build_ai_usage_email).
-    """
-    import html as _html
-    PAPER="#E9E8EE"; CARD="#FFFFFF"; TINT="#FAFAFC"
-    INK="#1B1A22"; INK2="#6B6975"; INK3="#9C9AA6"
-    LINE="#E8E7EE"; LINE2="#F1F0F5"
-    VIOLET="#0E9CC0"; VIOLET_INK="#0B6E86"; VIOLET_SOFT="#D6F4FB"
-    GREEN="#1F8A52"; GREEN_SOFT="#E7F4ED"
-    UI='"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO='"SFMono-Regular",Consolas,Menlo,monospace'
-
-    def _sec_head(dot, title, count):
+    def _who(name, size):
+        init, acol = _av(name)
         return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle' style='padding-right:10px'><span style='display:inline-block;"
-                f"width:9px;height:9px;border-radius:50%;background:{dot}'></span></td>"
-                f"<td valign='middle' style='font-size:14.5px;font-weight:700;color:{INK};"
-                f"letter-spacing:-.2px'>{title}</td>"
-                f"<td valign='middle' style='padding-left:9px'><span style='font-family:{MONO};"
-                f"font-size:11px;font-weight:700;color:{INK2};background:{LINE2};border-radius:20px;"
-                f"padding:3px 9px'>{count}</span></td></tr></table>")
+                f"<td width='{size}' style='vertical-align:middle'>"
+                f"<div style='width:{size}px;height:{size}px;line-height:{size}px;border-radius:50%;background:{acol};"
+                f"color:#fff;text-align:center;font-size:10px;font-weight:700'>{S.esc(init)}</div></td>"
+                f"<td style='padding-left:8px;font-size:13px;color:{S.INK};vertical-align:middle'>"
+                f"{S.esc((name or '').strip()) or '—'}</td></tr></table>")
 
     # Sprint Plan estimates from an hours range (no existing test cases), so the
     # test-case metric is hidden whenever the plan has zero cases.
     show_cases = (d.get("total_cases") or 0) > 0
     # Regression Plan's Section 3 toggle can skip effort entirely; Sprint Plan
     # always has it on (see _cp_payload). Off: a dash reads clearer than a
-    # misleading "0h". On: days ride along as a small caption under the hours
-    # — same "label over value, sub under value" idiom as the in-app KPI tiles
-    # (_kpi_tile's sub= param), instead of cramming "12.3h · 1.5d" onto one line.
+    # misleading "0h". On: the days ride along as a note under the hours.
     effort_on = d.get("effort_mode", True)
-    metrics_data = [(strings.t("reg_stories"), d["total_stories"], INK, None)]
+    numbers = [(strings.t("reg_stories"), d["total_stories"], S.INK, "")]
     if show_cases:
-        metrics_data.append(("Test cases", d["total_cases"], INK, None))
+        numbers.append(("Test cases", d["total_cases"], S.INK, ""))
     if effort_on:
-        metrics_data.append(("Total effort", f"{d['total_hours']}h", VIOLET_INK,
-                            f"&#8776; {d.get('total_days', 0)}&nbsp;workdays"))
-        metrics_data.append(("Per person", f"{d['hours_per_person']}h", GREEN,
-                            f"&#8776; {d.get('hours_per_person_days', 0)}&nbsp;workdays"))
+        numbers += [("Total effort", f"{d['total_hours']}h", S.BRAND_INK, f"≈ {d.get('total_days', 0)} workdays"),
+                    ("Per person", f"{d['hours_per_person']}h", S.GREEN,
+                     f"≈ {d.get('hours_per_person_days', 0)} workdays")]
     else:
-        metrics_data.append(("Total effort", "—", VIOLET_INK, None))
-        metrics_data.append(("Per person", "—", GREEN, None))
-    mcells = ""
-    for i, (k, v, col, sub) in enumerate(metrics_data):
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        sub_html = (f"<div style='font-size:10px;font-weight:600;color:{INK3};"
-                   f"margin-top:4px'>{sub}</div>" if sub else "")
-        mcells += (f"<td width='1' style='{bl}padding:13px 6px 14px;text-align:center;vertical-align:top'>"
-                   f"<div style='font-size:9.5px;font-weight:700;letter-spacing:1px;color:{INK3};"
-                   f"text-transform:uppercase'>{k}</div>"
-                   f"<div style='font-family:{MONO};font-size:22px;font-weight:700;color:{col};"
-                   f"margin-top:6px;line-height:1'>{v}</div>{sub_html}</td>")
-    kpis = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-            f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'>"
-            f"<tr>{mcells}</tr></table>")
+        numbers += [("Total effort", "—", S.BRAND_INK, ""), ("Per person", "—", S.GREEN, "")]
 
-    # story rows
-    def _story_html_row(r):
+    def _story_row(r):
         bg, fg, lab = _email_pri(r["priority"])
-        init, acol = _av(r.get("assignee", ""))
-        who = _html.escape((r.get("assignee") or "").strip())
-        asg = (
-            f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-            f"<td width='24' style='vertical-align:middle'>"
-            f"<div style='width:24px;height:24px;line-height:24px;border-radius:50%;"
-            f"background:{acol};color:#fff;text-align:center;font-size:10px;font-weight:700;"
-            f"font-family:Segoe UI,Arial,sans-serif'>{_html.escape(str(init))}</div></td>"
-            f"<td style='padding-left:9px;font-size:13px;font-weight:600;color:{INK2};"
-            f"white-space:nowrap;vertical-align:middle'>{who or '—'}</td></tr></table>")
-        cases_cell = (
-            f"<td style='padding:12px 8px;text-align:right;font-family:{MONO};"
-            f"font-size:13.5px;color:{INK2}'>{r['cases']}</td>") if show_cases else ""
-        return (
-            f"<tr style='border-top:1px solid {LINE2}'>"
-            f"<td style='padding:12px 14px;font-family:{MONO};font-size:13px;"
-            f"font-weight:600;white-space:nowrap'>"
-            f"<a href='{_wi_url(d['project'], r['id'], d)}' "
-            f"style='color:{VIOLET_INK};text-decoration:none'>{r['id']}</a></td>"
-            f"<td style='padding:12px 8px;font-size:13.5px;font-weight:600;color:{INK}'>"
-            f"{_html.escape(r['title']) if r['title'] else '—'}</td>"
-            f"<td style='padding:12px 8px;text-align:center'>"
-            f"<span style='font-family:{MONO};font-size:11px;font-weight:700;"
-            f"padding:3px 8px;border-radius:6px;background:{bg};color:{fg}'>{lab}</span></td>"
-            + cases_cell +
-            f"<td style='padding:12px 8px;text-align:right;font-family:{MONO};"
-            f"font-size:13.5px;font-weight:700;color:{INK}'>{r['hours']}</td>"
-            f"<td style='padding:12px 14px'>{asg}</td></tr>")
+        return ("<tr>" + S.cell(
+            f"<a href='{S.esc(_wi_url(d['project'], r['id'], d))}' style='color:{S.BRAND_INK};text-decoration:none'>"
+            f"{S.esc(r['id'])}</a>", extra="white-space:nowrap;font-weight:600")
+            + S.cell(S.esc(r["title"]) or "—", extra="word-break:break-word")
+            + S.cell(S.pill(lab, fg, bg), "center")
+            + (S.cell(S.esc(r["cases"]), "right", S.INK2) if show_cases else "")
+            + S.cell(S.esc(r["hours"]), "right", extra="font-weight:700")
+            + S.cell(_who(r.get("assignee", ""), 22)) + "</tr>")
 
-    from collections import OrderedDict as _ODh
-    _feat_grps_h = _ODh()
+    groups = _ODh()
     for r in d["stories"]:
-        _feat_grps_h.setdefault(
-            (r.get("feature_id"), r.get("feature_name") or "No Feature"), []).append(r)
-    _html_ncols = 4 + (1 if show_cases else 0)  # id + title + pri + [cases] + hours + asg
-    # Capped like every other email report's row list (build_report_email's
-    # per_story/skipped_items, build_sprint_summary_email's stories,
-    # build_ai_usage_email's rows) — a big regression/sprint plan can run into
-    # hundreds of stories, and listing every one makes the email huge and
-    # unreadable on a phone. The in-app Regression Plan screen is still the
-    # full source of truth. Stops mid-feature-group once the cap is hit so a
-    # feature header is never shown with zero stories under it.
-    _STORY_CAP_H = 150
-    srows = []
-    _shown_h = 0
-    for (_fid_h, _fname_h), _fstories_h in _feat_grps_h.items():
-        if _shown_h >= _STORY_CAP_H:
+        groups.setdefault((r.get("feature_id"), r.get("feature_name") or "No Feature"), []).append(r)
+    # Cut like every email's list: a big plan has hundreds of stories. The app and
+    # the attached document show them all. A feature is never shown without a story.
+    cap, shown, rows = 150, 0, ""
+    for (fid, fname), group in groups.items():
+        if shown >= cap:
             break
-        _fid_label_h = f"[{_html.escape(str(_fid_h))}]  " if _fid_h else ""
-        srows.append(
-            f"<tr style='background:{VIOLET_SOFT};border-top:2px solid {VIOLET}'>"
-            f"<td colspan='{_html_ncols + 2}' style='padding:7px 14px;font-size:10.5px;"
-            f"font-weight:700;color:{VIOLET_INK};letter-spacing:.4px;"
-            f"text-transform:uppercase'>"
-            f"Feature: {_fid_label_h}{_html.escape(str(_fname_h))}</td></tr>")
-        for r in _fstories_h:
-            if _shown_h >= _STORY_CAP_H:
-                break
-            srows.append(_story_html_row(r))
-            _shown_h += 1
-    _cols = [("Story", "14px", ""), ("Title", "8px", ""),
-             ("Pri", "8px", "text-align:center")]
-    if show_cases:
-        _cols.append(("Cases", "8px", "text-align:right"))
-    _cols += [("Hours", "8px", "text-align:right"), ("Assignee", "14px", "")]
-    story_tbl = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-        f"style='border:1px solid {LINE};border-radius:12px;min-width:520px'>"
-        f"<tr style='background:{TINT}'>"
-        + "".join(f"<td style='padding:10px {p};font-size:10.5px;letter-spacing:.5px;"
-                  f"text-transform:uppercase;color:{INK3};font-weight:700;{a}'>{h}</td>"
-                  for h, p, a in _cols)
-        + "</tr>" + "".join(srows) + "</table>")
-    _plan_stories_more_h = (
-        f"<div style='margin-top:8px;font-size:11px;color:{INK3}'>&hellip; and "
-        f"{len(d['stories']) - _shown_h} more &middot; see the attached document for the "
-        f"full list</div>") if len(d["stories"]) > _shown_h else ""
+        rows += (f"<tr><td colspan='{6 if show_cases else 5}' style='padding:9px 6px;border-top:1px solid {S.LINE};"
+                 f"font-size:12.5px;font-weight:700;color:{S.BRAND_INK};background:#E6F6FA;background:rgba(214,244,251,.55)'>"
+                 f"{f'[{S.esc(fid)}] ' if fid else ''}{S.esc(fname)}</td></tr>")
+        for r in group[:cap - shown]:
+            rows += _story_row(r)
+        shown += len(group[:cap - shown])
+    stories = S.table([("Story", "left"), ("Title", "left"), ("Priority", "center")]
+                      + ([("Cases", "right")] if show_cases else [])
+                      + [("Hours", "right"), ("Assignee", "left")], rows, 540)
 
-    # workload bars
-    wl_block = ""
+    team = ""
     wl = d.get("workload", [])
     if wl:
-        maxw = max((w["hours"] for w in wl), default=0) or 1
-        max_cnt = max((w["stories"] for w in wl), default=0) or 1
-        wrows = []
-        for w in wl:
-            init, acol = _av(w["name"])
-            # Bar visualizes hours share when effort's on, story-count share
-            # when it's off — same switch the in-app workload cards make.
-            pct = max(4, int(round((
-                (w["hours"] / maxw) if effort_on else (w["stories"] / max_cnt)
-            ) * 100)))
-            if effort_on:
-                hrs_html = (
-                    f"<span style='font-family:{MONO};font-size:14px;font-weight:700;"
-                    f"color:{INK};padding-left:8px'>{w['hours']} h</span>"
-                    f"<span style='font-family:{MONO};font-size:10.5px;font-weight:600;"
-                    f"color:{INK3};padding-left:5px'>&middot; {w.get('days', 0)}d</span>")
-            else:
-                hrs_html = (f"<span style='font-family:{MONO};font-size:14px;"
-                           f"font-weight:700;color:{INK3};padding-left:8px'>&mdash;</span>")
-            wrows.append(
-                f"<tr><td width='118' style='padding:7px 0'>"
-                f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td width='22' style='vertical-align:middle'>"
-                f"<div style='width:22px;height:22px;line-height:22px;border-radius:6px;"
-                f"background:{acol};color:#fff;text-align:center;font-size:10px;"
-                f"font-weight:700;font-family:Segoe UI,Arial,sans-serif'>{_html.escape(str(init))}</div></td>"
-                f"<td style='padding-left:9px;font-size:13px;font-weight:700;color:{INK};"
-                f"vertical-align:middle'>"
-                f"{_html.escape(str(w['name']))}</td></tr></table></td>"
-                f"<td style='padding:7px 14px'>"
-                f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                f"style='background:{LINE2};border-radius:99px'><tr>"
-                f"<td height='8' style='background:{acol};border-radius:99px;width:{pct}%;"
-                f"font-size:0;line-height:0'>&nbsp;</td>"
-                f"<td style='font-size:0;line-height:0'>&nbsp;</td></tr></table></td>"
-                f"<td width='150' align='right' style='padding:7px 0;white-space:nowrap'>"
-                f"<span style='font-size:11.5px;color:{INK3}'>{w['stories']} stories</span>"
-                + hrs_html + "</td></tr>")
-        _wl_pill = (f"&#8776; {d['hours_per_person']} h &middot; "
-                   f"{d.get('hours_per_person_days', 0)}d / person" if effort_on
-                   else "Split evenly by story count")
-        wl_block = (
-            f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-            f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-            f"<td>{_sec_head(GREEN, 'Resource workload', len(wl))}</td>"
-            f"<td align='right'><span style='font-size:11.5px;font-weight:700;color:{GREEN};"
-            f"background:{GREEN_SOFT};padding:5px 11px;border-radius:999px'>"
-            f"{_wl_pill}</span></td></tr></table>"
-            f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-            f"style='margin-top:14px'>" + "".join(wrows) + "</table></td></tr>")
+        # The bar shows the share of hours, or of stories when effort is off, the
+        # same switch the in-app workload cards make.
+        key = "hours" if effort_on else "stories"
+        top = max((w[key] for w in wl), default=0) or 1
+        lines = ""
+        for i, w in enumerate(wl):
+            pct = min(100, max(4, int(round(w[key] / top * 100))))
+            line = f"border-top:1px solid {S.LINE};" if i else ""
+            load = (f"<b style='color:{S.INK}'>{S.esc(w['hours'])}h</b> &middot; {S.esc(w.get('days', 0))}d<br>"
+                    if effort_on else "")
+            lines += (f"<tr><td width='44%' style='{line}padding:8px 0'>{_who(w['name'], 22)}</td>"
+                      f"<td style='{line}padding:8px 10px'>"
+                      f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
+                      f"style='background:{S.LINE};border-radius:99px'><tr>"
+                      f"<td height='8' width='{pct}%' style='background:{_av(w['name'])[1]};border-radius:99px;"
+                      f"font-size:0;line-height:0'>&nbsp;</td>"
+                      f"<td style='font-size:0;line-height:0'>&nbsp;</td></tr></table></td>"
+                      f"<td width='78' align='right' style='{line}padding:8px 0;font-size:12.5px;color:{S.INK3}'>"
+                      f"{load}{S.esc(w['stories'])} {'story' if w['stories'] == 1 else 'stories'}</td></tr>")
+        team = S.section(
+            "Resource workload",
+            S.panel(f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>{lines}</table>"), len(wl),
+            f"≈ {d['hours_per_person']}h, {d.get('hours_per_person_days', 0)} workdays per person" if effort_on
+            else "Split evenly by story count")
 
-    scope = _html.escape(str(d["plan_name"] or d["project"]))
-    kind = _html.escape(str(d.get("report_title", "Regression Test Plan")))
-
-    # masthead — same layout as the run report / sprint summary emails
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='34' valign='middle' style='padding-right:13px'>{E._logo_tag(34)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>{kind} &middot; Report</div>"
-        f"</td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;"
-        f"color:{INK3};font-weight:700'>{d['generated']}</td></tr></table>")
-
-    # hero — pill + headline + subtitle, same treatment as the other two reports
-    hero = (
-        f"<span style='display:inline-block;background:{VIOLET_SOFT};color:{VIOLET_INK};"
-        f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;"
-        f"border-radius:20px'>PLAN SUMMARY</span>"
-        f"<div style='font-size:23px;font-weight:700;letter-spacing:-.5px;color:{INK};"
-        f"line-height:1.2;margin:14px 0 0'>{kind}</div>"
-        f"<div style='font-size:13px;color:{INK2};font-weight:600;margin-top:8px'>{scope}</div>")
-
-    footer_note = (
-        f"Estimates use {d['avg_minutes_per_case']}&nbsp;min / test case weighted by "
+    kind = str(d.get("report_title", "Regression Test Plan"))
+    note = (
+        f"Estimates use {d['avg_minutes_per_case']} min / test case weighted by "
         f"{d.get('story_store') or 'Azure DevOps'} priority." if show_cases else
         "Effort is estimated per story and balanced across the team." if effort_on else
-        "Effort wasn't calculated for this plan — stories are split evenly by "
-        "count across the team.")
+        "Effort wasn't calculated for this plan. Stories are split evenly by count across the team.")
     _src = (d.get('story_store') or E._email_source() or "") + (
         (' + ' + d['case_store']) if d.get('case_store') and d.get('case_store') != d.get('story_store') else '')
-    footer = (
-        E.email_footer_html(source=_src, logo=20) +
-        f"<div style='font-family:{MONO};font-size:11px;color:{INK3};margin-top:8px;"
-        f"line-height:1.6'>The full plan is attached as a Word document. {footer_note}</div>")
-
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='680' cellpadding='0' cellspacing='0' style='width:680px;max-width:680px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{VIOLET}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{kpis}</td></tr>
-  <tr><td style='padding:26px 32px 6px;border-top:1px solid {LINE}'>
-    {_sec_head(VIOLET, 'Stories in scope', len(d.get('stories') or []))}
-    <div style='margin-top:14px;overflow-x:auto;-webkit-overflow-scrolling:touch'>{story_tbl}</div>
-    {_plan_stories_more_h}
-    </td></tr>
-  {wl_block}
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
-
+    footer = (E.email_footer_html(source=_src, logo=20)
+              + f"<div>The full plan is attached as a Word document. {S.esc(note)}</div>")
+    return S.page(
+        S.masthead("Plan summary", S.esc(d["generated"]), E._logo_tag(40))
+        + S.hero(S.esc(kind), S.esc(d["plan_name"] or d["project"]))
+        + f"<tr><td style='padding:18px 28px 0'>{S.metrics(numbers)}</td></tr>"
+        + S.section("Stories in scope", stories + S.more(
+            len(d["stories"]) - shown, "see the attached document for the full list"), len(d["stories"]))
+        + team + S.footer(footer), width=720, title=f"QA Studio — {kind}")
 
 
 def _out_dir():

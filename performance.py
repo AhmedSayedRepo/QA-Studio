@@ -711,9 +711,9 @@ def _report_meta(app):
             "footer_label": _footer_label()}
 
 
-def _report_html(app, res):
+def _report_html(app, res, email=False):
     return perf_report.render_html(
-        res, _get(app, "_perf_profile", None) or _profile(app), _report_meta(app))
+        res, _get(app, "_perf_profile", None) or _profile(app), _report_meta(app), email=email)
 
 
 def _tokens_worker(app):
@@ -1141,7 +1141,7 @@ def screen(app, _fragment=False):
                         pass
                 gate = {True: "PASS", False: "FAIL", None: "done"}[res.threshold_pass]
                 subj = f"Performance report — {gate} — p95 {res.p95_ms:.0f}ms, err {res.error_rate * 100:.1f}%"
-                ok, err = E.send_report(to, subj, html, attachments=attach)
+                ok, err = E.send_report(to, subj, _report_html(app, res, email=True), attachments=attach)
                 _logline(app, f"Emailed report to {', '.join(to)}." if ok
                          else (err or "Email failed."), "ok" if ok else "err")
             except Exception as ex:

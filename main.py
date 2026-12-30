@@ -6367,8 +6367,9 @@ class QAStudio:
                 ok, msg = E.send_report(
                     [recipient],
                     "QA Studio — sender configuration test",
-                    "<h2>QA Studio sender test</h2>"
-                    "<p>Your organization’s report sender is configured and can send email.</p>",
+                    E.build_notice_email(
+                        "Sender test", "Your report sender works",
+                        "Your organization’s report sender is configured and can send email."),
                     refresh_sender=False)
                 if not ok:
                     raise RuntimeError(msg or "Unknown SMTP error")

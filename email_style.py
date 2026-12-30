@@ -1,0 +1,165 @@
+"""One frosted-glass look for every email QA Studio sends, and for the reports of
+the projects it generates (engine._SH_GLASS is GLASS below).
+
+Mail clients can't blur, so in an email the panels are see-through over a soft
+gradient; a client that knows no rgba() keeps the first, solid colour. Tables and
+inline styles only: Outlook, Gmail and Apple Mail all show them. Pure, no imports
+from the app, so perf/report.py can use it too.
+
+Text given to these helpers is escaped here. Arguments named *_html are not.
+"""
+import html as _html
+
+GLASS = {
+    "OUTER": ("background:#EEF4FC;background:rgba(255,255,255,.46);border:1px solid #FFFFFF;border-radius:22px;"
+              "box-shadow:0 18px 50px rgba(24,40,92,.16)"),
+    "PANEL": ("background:#F8FBFF;background:rgba(255,255,255,.62);border:1px solid #FFFFFF;border-radius:14px;"
+              "box-shadow:0 2px 10px rgba(24,40,92,.07)"),
+    "BACK_OK": "background-color:#DDF1F0;background-image:linear-gradient(135deg,#BFEFF7 0%,#D3F3E1 48%,#D9DEFB 100%)",
+    "BACK_BAD": "background-color:#E6E9F5;background-image:linear-gradient(135deg,#BFEFF7 0%,#DEDDFA 48%,#FBD3DA 100%)",
+    "CSS": (":root{color-scheme:light}body{min-height:100vh;--c3:#A9E8C6}body.bad{--c3:#F9B9C3}"
+            "body::before{content:'';position:fixed;inset:0;z-index:-1;background:"
+            "radial-gradient(520px 420px at 14% 6%,#8BE3F4,transparent 70%),"
+            "radial-gradient(620px 520px at 90% 30%,#C3C6FA,transparent 70%),"
+            "radial-gradient(680px 520px at 30% 102%,var(--c3),transparent 70%)}"
+            ".glass{-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4)}"
+            "a:focus-visible{outline:2px solid #0B7E9B;outline-offset:2px}"
+            "@media (prefers-reduced-transparency:reduce){body::before{display:none}"
+            ".glass{background:#F8FBFF!important;-webkit-backdrop-filter:none;backdrop-filter:none}}"
+            "@media print{body{background:#fff!important}body::before{display:none}}"),
+}
+OUTER, PANEL = GLASS["OUTER"], GLASS["PANEL"]
+INK, INK2, INK3, LINE = "#181A24", "#4E5265", "#676B80", "#D5DCEC"
+BRAND, BRAND_INK, BRAND_SOFT = "#0B7E9B", "#0B6E86", "#D6F4FB"
+GREEN, GREEN_SOFT = "#1F8A52", "#E7F4ED"
+RED, RED_SOFT = "#D6414A", "#FBEAEC"
+AMBER, AMBER_SOFT = "#AB780C", "#F7EFD8"
+GREY_SOFT = "#EFEFF3"
+# Double quotes inside, because the style attributes below are single-quoted.
+UI = '"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
+MONO = '"SFMono-Regular",Consolas,Menlo,monospace'
+
+_TABLE = "<table role='presentation' width='100%' cellpadding='0' cellspacing='0'"
+
+
+def esc(value):
+    return _html.escape(str("" if value is None else value), quote=True)
+
+
+def page(rows_html, width=640, bad=False, title="QA Studio", preheader_html="", rtl=False, email=True):
+    """The whole document: gradient, glass card, and rows_html (<tr>s of one cell) in it.
+    email=False is for a page opened in a browser, which draws a richer background itself."""
+    back = GLASS["BACK_BAD" if bad else "BACK_OK"]
+    way = "rtl" if rtl else "ltr"
+    return (
+        f"<!doctype html><html lang='en' dir='{way}'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{esc(title)}</title>"
+        # In a mail client the table carries the gradient, down to the end of a short message.
+        f"<style>{GLASS['CSS']}{'body::before{display:none}body>table{height:100vh}' if email else ''}</style></head>"
+        f"<body class='{'bad' if bad else 'ok'}' style='margin:0;padding:0;{back};-webkit-text-size-adjust:100%'>\n"
+        f"{preheader_html}"
+        f"{_TABLE} style='{back + ';' if email else ''}padding:28px 10px'><tr><td align='center' valign='top'>"
+        # Desktop Outlook ignores max-width: it gets a table of a fixed width around the card.
+        f"<!--[if mso]><table role='presentation' width='{width}' align='center'><tr><td><![endif]-->"
+        # Fixed layout: a wide table scrolls inside its own panel, it can't push the card off a phone.
+        f"<table class='glass' role='presentation' width='{width}' cellpadding='0' cellspacing='0' dir='{way}' "
+        f"style='width:100%;max-width:{width}px;table-layout:fixed;{OUTER};font-family:{UI};color:{INK}'>"
+        f"{rows_html}</table>"
+        "<!--[if mso]></td></tr></table><![endif]-->"
+        "</td></tr></table></body></html>")
+
+
+def masthead(kind, right_html="", logo_html=""):
+    """Logo, "QA Studio", what the email is, and a date or a badge on the right."""
+    logo = f"<td width='44' valign='middle' style='padding-right:12px'>{logo_html}</td>" if logo_html else ""
+    return (f"<tr><td style='padding:22px 28px;border-bottom:1px solid {LINE}'>{_TABLE}><tr>{logo}"
+            f"<td valign='middle'><div style='font-size:18px;font-weight:700;color:{INK}'>QA Studio</div>"
+            f"<div style='font-size:12.5px;color:{INK2};margin-top:2px'>{esc(kind)}</div></td>"
+            f"<td valign='middle' align='right' style='font-size:12.5px;color:{INK2}'>{right_html}</td>"
+            "</tr></table></td></tr>")
+
+
+def pill(text, fg=BRAND_INK, bg=BRAND_SOFT):
+    return (f"<span style='display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;font-weight:700;"
+            f"color:{fg};background:{bg}'>{esc(text)}</span>")
+
+
+def hero(title_html, sub_html="", pill_html="", color=INK):
+    return (f"<tr><td style='padding:22px 28px 0'>{pill_html}"
+            f"<div style='font-size:24px;font-weight:700;letter-spacing:-.3px;line-height:1.25;color:{color};"
+            f"margin-top:{10 if pill_html else 0}px;word-break:break-word'>{title_html}</div>"
+            + (f"<div style='font-size:13.5px;color:{INK2};margin-top:4px;line-height:1.5'>{sub_html}</div>"
+               if sub_html else "") + "</td></tr>")
+
+
+def panel(inner_html, pad="4px 12px"):
+    return f"<div style='{PANEL};padding:{pad}'>{inner_html}</div>"
+
+
+def scroll(table_html, pad="4px 6px"):
+    """A panel whose wide table scrolls sideways on a phone."""
+    return (f"<div style='{PANEL};padding:{pad};overflow-x:auto;-webkit-overflow-scrolling:touch'>"
+            f"{table_html}</div>")
+
+
+def metrics(cells):
+    """[(label, value, colour, note)] as a strip of numbers; six or more take two rows."""
+    per_row = len(cells) if len(cells) <= 5 else (len(cells) + 1) // 2
+    out = ""
+    for start in range(0, len(cells), max(1, per_row)):
+        row = list(cells[start:start + per_row])
+        row += [None] * (per_row - len(row))
+        out += "<tr>"
+        for i, cell in enumerate(row):
+            edge = (f"border-left:1px solid {LINE};" if i else "") + (f"border-top:1px solid {LINE};" if start else "")
+            if cell is None:
+                out += f"<td style='{edge}font-size:0'>&nbsp;</td>"
+                continue
+            label, value, color, note = cell
+            size = 22 if len(str(value)) < 5 else 17 if len(str(value)) < 9 else 14
+            out += (f"<td align='center' valign='top' style='{edge}padding:12px 4px'>"
+                    f"<div style='font-size:{size}px;line-height:26px;font-weight:700;color:{color}'>{esc(value)}</div>"
+                    f"<div style='font-size:12px;color:{INK3}'>{esc(label)}</div>"
+                    + (f"<div style='font-size:11.5px;color:{INK3}'>{esc(note)}</div>" if note else "") + "</td>")
+        out += "</tr>"
+    return f"{_TABLE} style='{PANEL};table-layout:fixed'>{out}</table>"
+
+
+def section(title, inner_html, count=None, desc="", aside_html=""):
+    number = f" <span style='font-weight:400;color:{INK3}'>{esc(count)}</span>" if count is not None else ""
+    head = f"<div style='font-size:15px;font-weight:700;color:{INK}'>{esc(title)}{number}</div>"
+    if aside_html:
+        head = f"{_TABLE}><tr><td>{head}</td><td align='right'>{aside_html}</td></tr></table>"
+    note = f"<div style='font-size:13px;color:{INK2};line-height:1.5;margin-top:3px'>{esc(desc)}</div>" if desc else ""
+    return (f"<tr><td style='padding:22px 28px 0'>{head}{note}"
+            f"<div style='margin-top:8px'>{inner_html}</div></td></tr>")
+
+
+def more(count, where):
+    """"… and 12 more, see the attached file" under a list that was cut; "" when nothing was."""
+    return (f"<div style='font-size:12.5px;color:{INK3};margin-top:8px'>&hellip; and {int(count)} more, {esc(where)}</div>"
+            if count > 0 else "")
+
+
+def button(text, url):
+    return (f"<tr><td style='padding:20px 28px 0'><a href='{esc(url)}' style='display:inline-block;background:{BRAND};"
+            f"color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;padding:11px 20px;"
+            f"border-radius:11px'>{esc(text)} &rarr;</a></td></tr>")
+
+
+def table(columns, rows_html, min_width=520):
+    """[(title, align)] as a header over rows_html, in a panel that scrolls on a phone."""
+    head = "".join(f"<td align='{a}' style='padding:8px 6px;font-size:12px;font-weight:600;color:{INK3}'>{esc(t)}</td>"
+                   for t, a in columns)
+    return scroll(f"{_TABLE} style='min-width:{min_width}px'><tr>{head}</tr>{rows_html}</table>")
+
+
+def cell(inner_html, align="left", color=INK, extra=""):
+    """A cell of table(). extra is more CSS."""
+    return (f"<td align='{align}' valign='top' style='padding:9px 6px;font-size:13px;color:{color};"
+            f"border-top:1px solid {LINE};{extra}'>{inner_html}</td>")
+
+
+def footer(inner_html):
+    return (f"<tr><td style='padding:22px 28px 24px'><div style='border-top:1px solid {LINE};padding-top:14px;"
+            f"font-size:12.5px;color:{INK3};line-height:1.6'>{inner_html}</div></td></tr>")

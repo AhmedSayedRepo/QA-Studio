@@ -3,6 +3,7 @@ Ported from the original QA tool scripts so the Flet UI can drive it directly.
 Configure provider keys in AI_CONFIG below, or pass them at runtime via set_credentials().
 """
 import os, re, json, base64, html as _html, requests, time
+import email_style
 import step_review
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -6800,11 +6801,10 @@ def email_footer_text(source=None, note=""):
 
 def email_footer_html(source=None, note="", meta_html="", logo=24):
     """The footer block every QA Studio email ends with (logo + one line)."""
-    INK3 = "#9C9AA6"
     text = _html.escape(email_footer_text(source, note)).replace("\u00b7", "&middot;")
     return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
             f"<td valign='middle' style='padding-right:9px'>{_logo_tag(logo)}</td>"
-            f"<td valign='middle' style='font-size:11.5px;font-weight:600;color:{INK3};"
+            f"<td valign='middle' style='font-size:12.5px;font-weight:600;color:{email_style.INK3};"
             f"line-height:1.5'>{text}</td></tr></table>" + (meta_html or ""))
 
 
@@ -6822,27 +6822,10 @@ def _starts_rtl(s):
 def build_report_email(tool, summary, stats, action_items=None, skipped_items=None,
                        per_story=None, plan_url=None, total_secs=None, log_lines=None,
                        org=None, project=None, url_map=None, plan_label=None):
-    """Restrained, email-safe (table + inline-style) HTML run report.
-    Renders consistently across Outlook / Gmail / Apple Mail; web fonts fall
-    back to system fonts. Drives off the same data the in-app report uses."""
+    """The titles / steps run report, in the look every email shares (email_style).
+    Drives off the same data the in-app report uses."""
     import datetime as _dt
-
-    # ---- palette ----
-    # VIOLET* matches the app's actual brand accent (theme.py's VIOLET/VIOLET_INK/
-    # VIOLET_SOFT — a cyan/teal-blue, not literal indigo/violet despite the
-    # variable names carried over from an earlier palette). This used to be a
-    # separate, unrelated royal-blue (#3A57D6) hardcoded just for the email, so
-    # the report's accent color didn't match the rest of the app at all.
-    PAPER="#E9E8EE"; CARD="#FFFFFF"; TINT="#FAFAFC"
-    INK="#1B1A22"; INK2="#6B6975"; INK3="#9C9AA6"
-    LINE="#E8E7EE"; LINE2="#F1F0F5"
-    VIOLET="#0E9CC0"; VIOLET_INK="#0B6E86"; VIOLET_SOFT="#D6F4FB"
-    GREEN="#1F8A52"; GREEN_SOFT="#E7F4ED"
-    RED="#D6414A"; RED_SOFT="#FBEAEC"
-    AMBER="#AB780C"; AMBER_SOFT="#F7EFD8"
-    UI='"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO='"SFMono-Regular",Consolas,Menlo,monospace'
-    AR='"Segoe UI","Tahoma",Arial,sans-serif'
+    S = email_style
 
     def _wi_url(item_id):
         # Backend-aware first: `url_map` carries the correct per-item link
@@ -6865,291 +6848,145 @@ def build_report_email(tool, summary, stats, action_items=None, skipped_items=No
         except Exception:
             return 0
 
-    def _is_ar(s):
-        return _starts_rtl(s)
+    def _way(s):
+        return ("rtl", "right") if _starts_rtl(s) else ("ltr", "left")
+
+    def _link(url, text_html, color=S.INK):
+        return f"<a href='{S.esc(url)}' style='color:{color};text-decoration:none'>{text_html}</a>" if url else text_html
 
     stats = stats or {}
     is_steps = "step" in str(tool).lower()
-    review_n = len(action_items or [])
     failed_n = _intval(stats.get("Failed", 0))
-    stopped = "stop" in str(summary).lower()
-
-    # ---- status + accent ----
     if failed_n > 0:
-        pill_fg, pill_bg, pill_txt = RED, RED_SOFT, "Completed with errors"; accent = RED
-    elif stopped:
-        pill_fg, pill_bg, pill_txt = AMBER, AMBER_SOFT, "Stopped early"; accent = AMBER
+        status = S.pill("Completed with errors", S.RED, S.RED_SOFT)
+    elif "stop" in str(summary).lower():
+        status = S.pill("Stopped early", S.AMBER, S.AMBER_SOFT)
     else:
-        pill_fg, pill_bg, pill_txt = GREEN, GREEN_SOFT, "Completed"; accent = VIOLET
-    check_ic = "&#10003;" if pill_fg != AMBER else "&#9632;"
-    status_pill = (f"<span style='display:inline-block;background:{pill_bg};color:{pill_fg};"
-                   f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;"
-                   f"border-radius:20px'>{check_ic}&nbsp; {pill_txt.upper()}</span>")
-
-    # ---- headline ----
+        status = S.pill("Completed", S.GREEN, S.GREEN_SOFT)
     if is_steps:
         n = _intval(stats.get("Updated", 0))
-        headline = (f"<b style='color:{VIOLET_INK}'>{n} test case" + ("s" if n != 1 else "") + "</b> updated") if n else "No test cases updated"
+        headline = f"{n} test case{'s' if n != 1 else ''} updated" if n else "No test cases updated"
     else:
         n = _intval(stats.get("Created", 0))
-        headline = (f"<b style='color:{VIOLET_INK}'>{n} title" + ("s" if n != 1 else "") + "</b> created") if n else "No new titles created"
-    sub = _html.escape(str(summary or ""))
+        headline = f"{n} title{'s' if n != 1 else ''} created" if n else "No new titles created"
 
-    hero = (f"{status_pill}"
-            f"<div style='font-size:25px;font-weight:700;letter-spacing:-.5px;color:{INK};"
-            f"line-height:1.15;margin:14px 0 0'>{headline}</div>"
-            f"<div style='font-size:13px;color:{INK2};font-weight:600;margin-top:8px'>{sub}</div>")
+    # ---- numbers ----
+    items = []
+    for k, v in stats.items():
+        items.append((k, v))
+        if is_steps and k == "Updated":
+            items.append(("Review", len(action_items or [])))
+    hot = {"Updated": S.GREEN, "Created": S.GREEN, "Review": S.AMBER, "Failed": S.RED}
+    numbers = S.metrics([(k, v, hot[k] if k in hot and _intval(v) > 0 else S.INK, "") for k, v in items])
 
-    # ---- masthead ----
-    today = _dt.date.today().strftime("%d %b %Y")
-    kind = "Test Case Steps" if is_steps else "Test Case Titles"
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='40' valign='middle' style='padding-right:13px'>{_logo_tag(40)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>{kind} &middot; Run report</div>"
-        f"</td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;"
-        f"color:{INK3};font-weight:700'>{today}</td>"
-        f"</tr></table>")
-
-    # ---- metric strip ----
-    items = list(stats.items())
-    if is_steps:
-        merged = []
-        for k, v in items:
-            merged.append((k, v))
-            if k == "Updated":
-                merged.append(("Review", review_n))
-        items = merged
-
-    def _mcolor(k, v):
-        iv = _intval(v)
-        if k in ("Updated", "Created") and iv > 0: return GREEN
-        if k == "Review" and iv > 0: return AMBER
-        if k == "Failed" and iv > 0: return RED
-        if k in ("Time", "Stories"): return INK
-        return INK3
-    mcells = ""
-    for i, (k, v) in enumerate(items):
-        col = _mcolor(k, v)
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        vsize = "18px" if k == "Time" else "24px"
-        mcells += (f"<td width='1' style='{bl}padding:13px 6px 14px;text-align:center;vertical-align:top'>"
-                   f"<div style='font-size:9.5px;font-weight:700;letter-spacing:1px;color:{INK3};"
-                   f"text-transform:uppercase'>{_html.escape(str(k))}</div>"
-                   f"<div style='font-family:{MONO};font-size:{vsize};font-weight:700;color:{col};"
-                   f"margin-top:6px;line-height:1'>{_html.escape(str(v))}</div></td>")
-    metrics = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-               f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'>"
-               f"<tr>{mcells}</tr></table>")
-
-    # ---- cta ----
-    cta_row = ""
-    if plan_url:
-        safe_url = _html.escape(str(plan_url), quote=True)
-        cta_row = (f"<tr><td style='padding:20px 32px 0'>"
-                   f"<a href='{safe_url}' style='display:inline-block;background:{VIOLET};color:#fff;"
-                   f"text-decoration:none;font-size:13px;font-weight:700;padding:12px 22px;"
-                   f"border-radius:11px'>{_html.escape(plan_label or 'Open test plan in Azure DevOps')}"
-                   f" &rarr;</a></td></tr>")
-
-    # ---- section heading helper ----
-    def _sec_head(dot, title, count, desc=""):
-        d = (f"<div style='font-size:12.5px;color:{INK2};font-weight:600;margin-top:7px;"
-             f"line-height:1.5'>{desc}</div>") if desc else ""
-        return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle' style='padding-right:10px'>"
-                f"<span style='display:inline-block;width:9px;height:9px;border-radius:50%;"
-                f"background:{dot}'></span></td>"
-                f"<td valign='middle' style='font-size:14.5px;font-weight:700;color:{INK};"
-                f"letter-spacing:-.2px'>{title}</td>"
-                f"<td valign='middle' style='padding-left:9px'><span style='font-family:{MONO};"
-                f"font-size:11px;font-weight:700;color:{INK2};background:{LINE2};border-radius:20px;"
-                f"padding:3px 9px'>{count}</span></td>"
-                f"</tr></table>{d}")
-
-    # ---- case card (review / skipped) ----
-    def _case_card(a, rail, tag_fg, tag_bg, label, bg=CARD):
-        title = _html.escape(str(a.get("title", "")))
-        reason = _html.escape(str(a.get("reason", "")))
-        item_id = _html.escape(str(a.get("id", "")))
-        _cdir = "rtl" if _is_ar(a.get("title", "")) else "ltr"
-        rtl = ("direction:rtl;text-align:right;" if _cdir == "rtl"
-               else "direction:ltr;text-align:left;")
+    # ---- one case (review / skipped) ----
+    def _case_card(a, tag_html):
+        way, side = _way(a.get("title", ""))
         url = _wi_url(a.get("id"))
-        open_link = (f"<a href='{_html.escape(url, quote=True)}' style='color:{VIOLET_INK};"
-                     f"font-size:11.5px;font-weight:700;text-decoration:none'>Open &rarr;</a>") if url else ""
-        return (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                f"style='margin-top:11px;background:{bg};border:1px solid {LINE};"
-                f"border-left:3px solid {rail};border-radius:11px'><tr>"
-                f"<td style='padding:13px 16px'>"
-                f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle'><span style='display:inline-block;background:{tag_bg};color:{tag_fg};"
-                f"font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;"
-                f"padding:3px 9px;border-radius:6px'>{label}</span> "
-                f"<span style='font-family:{MONO};font-size:11.5px;font-weight:700;color:{INK3}'>#{item_id}</span></td>"
-                f"<td valign='middle' align='right'>{open_link}</td>"
-                f"</tr></table>"
-                f"<div dir='{_cdir}' style='font-family:{AR};font-size:14px;font-weight:600;color:{INK};"
-                f"margin-top:11px;line-height:1.5;{rtl}'>{title}</div>"
-                + (f"<div style='font-family:{AR};font-size:12.5px;color:{INK2};margin-top:6px;"
-                   f"line-height:1.7;{rtl}'>{reason}</div>" if reason else "")
-                + f"</td></tr></table>")
+        reason = S.esc(a.get("reason", ""))
+        return ("<div style='margin-bottom:10px'>" + S.panel(
+            f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
+            f"<td valign='middle'>{tag_html} <span style='font-size:12.5px;color:{S.INK3}'>#{S.esc(a.get('id', ''))}</span></td>"
+            f"<td valign='middle' align='right' style='font-size:12.5px;font-weight:700'>"
+            f"{_link(url, 'Open &rarr;', S.BRAND_INK) if url else ''}</td></tr></table>"
+            f"<div dir='{way}' style='font-size:14px;font-weight:600;color:{S.INK};margin-top:8px;line-height:1.5;"
+            f"direction:{way};text-align:{side}'>{S.esc(a.get('title', ''))}</div>"
+            + (f"<div dir='{way}' style='font-size:13px;color:{S.INK2};margin-top:4px;line-height:1.6;"
+               f"direction:{way};text-align:{side}'>{reason}</div>" if reason else ""), "12px 14px") + "</div>")
 
     sections = ""
-
-    # per-story (top of the report)
     if per_story:
         rows = ""
-        _ps_shown = per_story[:80]
-        for sp in _ps_shown:
-            sid = _html.escape(str(sp.get("id", "")))
-            title = _html.escape(str(sp.get("title", "")))
+        for i, sp in enumerate(per_story[:80]):
             total = int(sp.get("total", 0) or 0)
             ok = int(sp.get("ok", 0) or 0); sk = int(sp.get("skipped", 0) or 0); er = int(sp.get("err", 0) or 0)
-            secs = sp.get("secs", None)
-            _sdir = "rtl" if _is_ar(sp.get("title", "")) else "ltr"
-            rtl = ("direction:rtl;text-align:right;" if _sdir == "rtl"
-                   else "direction:ltr;text-align:left;")
-            chips = ""
-            if ok: chips += (f"<span style='display:inline-block;background:{GREEN_SOFT};color:{GREEN};"
-                             f"font-family:{MONO};font-size:11px;font-weight:700;padding:2px 9px;"
-                             f"border-radius:7px;margin-left:5px'>&#10003; {ok}</span>")
-            if sk: chips += (f"<span style='display:inline-block;background:{LINE2};color:{INK2};"
-                             f"font-family:{MONO};font-size:11px;font-weight:700;padding:2px 9px;"
-                             f"border-radius:7px;margin-left:5px'>{sk} skip</span>")
-            if er: chips += (f"<span style='display:inline-block;background:{RED_SOFT};color:{RED};"
-                             f"font-family:{MONO};font-size:11px;font-weight:700;padding:2px 9px;"
-                             f"border-radius:7px;margin-left:5px'>&#10005; {er}</span>")
-            tsub = f" &middot; {_fmt_mmss(secs)}" if secs not in (None, "", 0) else ""
-            su = _wi_url(sp.get("id"))
-            tlink = (f"<a href='{_html.escape(su, quote=True)}' style='color:{INK};"
-                     f"text-decoration:none'>{title}</a>" if su else title)
-            rows += (f"<tr><td style='padding:13px 0;border-top:1px solid {LINE2};vertical-align:top'>"
-                     f"<div dir='{_sdir}' style='font-size:14px;font-weight:700;color:{INK};{rtl}'>{tlink}</div>"
-                     f"<div style='font-family:{MONO};font-size:11px;font-weight:600;color:{INK3};"
-                     f"margin-top:3px'>#{sid} &middot; {total} test case" + ("s" if total != 1 else "") + tsub + "</div></td>"
-                     f"<td align='right' style='padding:13px 0;border-top:1px solid {LINE2};"
-                     f"vertical-align:top;white-space:nowrap'>{chips}</td></tr>")
-        _ps_more = (f"<div style='font-size:12px;color:{INK3};margin-top:10px'>&hellip; and "
-                    f"{len(per_story)-80} more &middot; see the attached export / open the full "
-                    f"report in QA Studio</div>") if len(per_story) > 80 else ""
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head(VIOLET, 'Per-story breakdown', len(per_story))}"
-                     f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                     f"style='margin-top:6px'>{rows}</table>{_ps_more}</td></tr>")
-
-    # needs review
+            way, side = _way(sp.get("title", ""))
+            chips = " ".join(([S.pill(f"\u2713 {ok}", S.GREEN, S.GREEN_SOFT)] if ok else [])
+                             + ([S.pill(f"{sk} skipped", S.INK2, S.GREY_SOFT)] if sk else [])
+                             + ([S.pill(f"\u2715 {er}", S.RED, S.RED_SOFT)] if er else []))
+            took = f" &middot; {_fmt_mmss(sp.get('secs'))}" if sp.get("secs") not in (None, "", 0) else ""
+            line = f"border-top:1px solid {S.LINE};" if i else ""
+            rows += (f"<tr><td style='{line}padding:10px 0;vertical-align:top;word-break:break-word'>"
+                     f"<div dir='{way}' style='font-size:14px;font-weight:600;color:{S.INK};direction:{way};"
+                     f"text-align:{side}'>{_link(_wi_url(sp.get('id')), S.esc(sp.get('title', '')))}</div>"
+                     f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>#{S.esc(sp.get('id', ''))} &middot; "
+                     f"{total} test case{'s' if total != 1 else ''}{took}</div></td>"
+                     f"<td align='right' width='30%' style='{line}padding:10px 0;vertical-align:top;line-height:1.9'>{chips}</td></tr>")
+        sections += S.section("Per-story breakdown", S.panel(
+            f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>{rows}</table>")
+            + S.more(len(per_story) - 80, "open the full report in QA Studio"), len(per_story))
     if action_items:
-        _ai_shown = action_items[:40]
-        cards = "".join(_case_card(a, AMBER, AMBER, AMBER_SOFT, "Review") for a in _ai_shown)
-        _ai_more = (f"<div style='font-size:12px;color:{INK3};margin-top:10px'>&hellip; and "
-                    f"{len(action_items)-40} more &middot; see the attached export / open the "
-                    f"full report in QA Studio</div>") if len(action_items) > 40 else ""
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head(AMBER, 'Needs your review', len(action_items), 'Steps that no longer match the story&rsquo;s acceptance criteria were regenerated &mdash; confirm them before the next run.')}"
-                     f"{cards}{_ai_more}</td></tr>")
-
-    # skipped
+        tag = S.pill("Review", S.AMBER, S.AMBER_SOFT)
+        sections += S.section(
+            "Needs your review", "".join(_case_card(a, tag) for a in action_items[:40])
+            + S.more(len(action_items) - 40, "open the full report in QA Studio"), len(action_items),
+            "Steps that no longer match the story\u2019s acceptance criteria were regenerated. "
+            "Confirm them before the next run.")
     if skipped_items:
-        shown = skipped_items[:40]
-        cards = "".join(_case_card(a, "#CBC9D4", INK2, LINE2, "Skipped", bg=TINT) for a in shown)
-        more = (f"<div style='font-size:12px;color:{INK3};margin-top:10px'>&hellip; and {len(skipped_items)-40} more</div>") if len(skipped_items) > 40 else ""
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head('#CBC9D4', 'Skipped', len(skipped_items), 'Existing steps were judged adequate and left untouched. No action needed.')}"
-                     f"{cards}{more}</td></tr>")
-
-    # activity log (full, scrollable where supported)
+        tag = S.pill("Skipped", S.INK2, S.GREY_SOFT)
+        sections += S.section(
+            "Skipped", "".join(_case_card(a, tag) for a in skipped_items[:40])
+            + S.more(len(skipped_items) - 40, "open the full report in QA Studio"), len(skipped_items),
+            "Existing steps were judged adequate and left untouched. No action needed.")
     if log_lines:
-        tone_color = {"ok": GREEN, "err": RED, "warn": AMBER, "skip": INK3,
-                      "review": AMBER, "story": VIOLET, "dim": INK3, "info": VIOLET_INK}
-        default_ico = {"ok": "&#10003;", "err": "&#10005;", "warn": "&#9888;", "skip": "&#9197;",
-                       "review": "&#9888;", "story": "&#9656;", "dim": "&middot;", "info": "&bull;"}
-        rows = ""
-        shown = log_lines[:120]
-        for ln in shown:
-            tone = ln.get("tone", "dim")
-            col = tone_color.get(tone, INK)
-            raw_ico = ln.get("ico")
-            ico = _html.escape(str(raw_ico)) if raw_ico else default_ico.get(tone, "&middot;")
-            msg = _html.escape(str(ln.get("msg", "")))
-            item_id = _html.escape(str(ln.get("id", "")))
-            detail = _html.escape(str(ln.get("detail", "")))
-            # Align each line by the TITLE's own script, not the legacy "ar"
-            # flag (hardcoded True in the run engine from the Arabic-only era),
-            # so French/German/etc. titles align LTR in the email.
-            is_ar = _is_ar(ln.get("msg", ""))
-            is_story = (tone == "story")
-            indent = "padding-left:30px;" if ln.get("indent") else ""
-            u = _wi_url(ln.get("id"))
-            tdir = "rtl" if is_ar else "ltr"; talign = "right" if is_ar else "left"
-            fam = AR if is_ar else UI
-            id_chip = (f"<span style='font-family:{MONO};font-size:10.5px;font-weight:700;"
-                       f"color:{INK3};background:#EEEDF3;border-radius:5px;padding:1px 6px'>{item_id}</span> ") if item_id else ""
-            title_color = col if is_story else INK
-            mlink = (f"<a href='{_html.escape(u, quote=True)}' style='color:{title_color};"
-                     f"text-decoration:none'>{msg}</a>" if u else msg)
-            detail_html = (f"<div style='font-family:{MONO};font-size:10.5px;font-weight:600;"
-                           f"color:{INK3};margin-top:3px'>{detail}</div>") if detail else ""
-            bg = "#F4F3F8" if tone in ("info", "story") and not is_ar else CARD
-            rows += (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                     f"style='border-top:1px solid {LINE2};{indent}background:{bg}'><tr>"
-                     f"<td width='18' valign='top' style='padding:8px 0 8px 0;color:{col};"
-                     f"font-family:{MONO};font-size:13px;font-weight:700;text-align:center'>{ico}</td>"
-                     f"<td valign='top' dir='{tdir}' style='padding:8px 0 8px 9px;direction:{tdir};text-align:{talign}'>"
-                     f"<div style='font-family:{fam};font-size:12.5px;font-weight:600;color:{title_color};"
-                     f"line-height:1.5'>{id_chip}{mlink}</div>{detail_html}</td></tr></table>")
-        more = (f"<div style='padding:11px 15px;border-top:1px solid {LINE};background:#F4F3F8;"
-                f"text-align:center;font-size:11.5px;font-weight:600;color:{INK2}'>"
-                f"&hellip; and {len(log_lines)-120} more lines &middot; open the full trace in QA Studio</div>") if len(log_lines) > 120 else ""
-        if is_steps:
-            legend = (f"<span style='color:{GREEN};font-weight:700'>&#9632;</span> updated &nbsp; "
-                      f"<span style='color:{AMBER};font-weight:700'>&#9632;</span> review &nbsp; "
-                      f"<span style='color:{INK3};font-weight:700'>&#9632;</span> kept")
-        else:
-            legend = (f"<span style='color:{GREEN};font-weight:700'>&#9632;</span> created &nbsp; "
-                      f"<span style='color:{AMBER};font-weight:700'>&#9632;</span> removed &nbsp; "
-                      f"<span style='color:{INK3};font-weight:700'>&#9632;</span> skipped")
-        toolbar = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                   f"style='background:#F4F3F8;border-bottom:1px solid {LINE}'><tr>"
-                   f"<td style='padding:9px 15px;font-family:{MONO};font-size:10.5px;font-weight:700;color:{INK2}'>"
-                   f"{len(log_lines)} lines &middot; full trace</td>"
-                   f"<td align='right' style='padding:9px 15px;font-family:{UI};font-size:10px;"
-                   f"font-weight:700;color:{INK3}'>{legend}</td></tr></table>")
-        # No inner-scroll container: mobile/desktop Outlook can't scroll a nested
-        # div, which would clip the log. Render the lines expanded (capped above)
-        # so every client shows the full trace.
-        log_box = (f"<div style='border:1px solid {LINE};border-radius:12px;overflow:hidden;background:{TINT}'>"
-                   f"{toolbar}"
-                   f"{rows}"
-                   f"{more}</div>")
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head(INK, 'Run activity log', str(len(log_lines)) + ' lines')}"
-                     f"<div style='margin-top:14px'>{log_box}</div></td></tr>")
+        sections += S.section("Run activity log", _email_log(log_lines, 120, _wi_url), f"{len(log_lines)} lines")
 
-    footer = email_footer_html(
-        meta_html=(f"<div style='font-family:{MONO};font-size:11px;color:{INK3};margin-top:8px;line-height:1.6'>"
-                   f"Org: {_html.escape(str(org))} &middot; Project: {_html.escape(str(project))}</div>"
-                   if (org and project) else ""))
+    footer = email_footer_html(meta_html=_email_org_line(org, project))
+    kind = "Test case steps" if is_steps else "Test case titles"
+    return S.page(
+        S.masthead(kind + " run", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
+        + S.hero(headline, S.esc(summary), status)
+        + f"<tr><td style='padding:18px 28px 0'>{numbers}</td></tr>"
+        + (S.button(plan_label or "Open test plan in Azure DevOps", plan_url) if plan_url else "")
+        + sections + S.footer(footer), bad=failed_n > 0, title=f"QA Studio \u2014 {kind} report")
 
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='640' cellpadding='0' cellspacing='0' style='width:640px;max-width:640px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{accent}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{metrics}</td></tr>
-  {cta_row}
-  {sections}
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
+
+def _email_org_line(org, project):
+    if not project:
+        return ""
+    return f"<div>{f'Org: {_html.escape(str(org))} &middot; ' if org else ''}Project: {_html.escape(str(project))}</div>"
+
+
+def _email_log(log_lines, limit, url_of=None):
+    """The run's log in a panel. Expanded and cut at `limit`: phones and Outlook
+    can't scroll a box inside an email."""
+    S = email_style
+    tones = {"ok": (S.GREEN, "&#10003;"), "err": (S.RED, "&#10005;"), "warn": (S.AMBER, "&#9888;"),
+             "skip": (S.INK3, "&#9197;"), "review": (S.AMBER, "&#9888;"), "story": (S.BRAND_INK, "&#9656;"),
+             "dim": (S.INK3, "&middot;"), "info": (S.BRAND_INK, "&bull;")}
+    rows = ""
+    for i, ln in enumerate(log_lines[:limit]):
+        tone = ln.get("tone", "dim")
+        color, icon = tones.get(tone, (S.INK, "&middot;"))
+        if ln.get("ico"):
+            icon = S.esc(ln["ico"])
+        # Each line follows its own script, so an Arabic title reads right to left
+        # and an English one that only quotes Arabic doesn't.
+        way, side = ("rtl", "right") if _starts_rtl(ln.get("msg", "")) else ("ltr", "left")
+        strong = f"font-weight:700;color:{color}" if tone == "story" else f"color:{S.INK}"
+        msg = S.esc(ln.get("msg", ""))
+        url = url_of(ln.get("id")) if url_of else ""
+        if url:
+            msg = f"<a href='{S.esc(url)}' style='color:inherit;text-decoration:none'>{msg}</a>"
+        ident = f"<span style='font-size:12px;color:{S.INK3}'>{S.esc(ln['id'])}</span> " if ln.get("id") else ""
+        detail = f"<div style='font-size:12px;color:{S.INK3}'>{S.esc(ln['detail'])}</div>" if ln.get("detail") else ""
+        line = f"border-top:1px solid {S.LINE};" if i else ""
+        rows += (f"<tr><td width='18' valign='top' align='center' style='{line}padding:7px 0;color:{color};font-size:13px;"
+                 f"font-weight:700'>{icon}</td>"
+                 f"<td valign='top' dir='{way}' style='{line}padding:7px 0 7px {26 if ln.get('indent') else 8}px;direction:{way};"
+                 f"text-align:{side};font-size:13px;line-height:1.5;word-break:break-word;{strong}'>{ident}{msg}{detail}</td></tr>")
+    return (S.panel(f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>{rows}</table>")
+            + S.more(len(log_lines) - limit, "open the full log in QA Studio"))
+
+
+def build_notice_email(kind, title, text):
+    """A short message with no data, such as Setup's test of the sender."""
+    S = email_style
+    return S.page(S.masthead(kind, logo_html=_logo_tag(40)) + S.hero(S.esc(title))
+                  + f"<tr><td style='padding:14px 28px 0'>"
+                  + S.panel(f"<div style='font-size:14px;line-height:1.6;color:{S.INK}'>{S.esc(text)}</div>", "12px 16px")
+                  + "</td></tr>" + S.footer(email_footer_html()), width=520, title="QA Studio \u2014 " + kind)
+
 
 def _automation_preheader(status, stats):
     """Hidden first line of the automation email: what a phone notification or
@@ -7184,369 +7021,116 @@ def _automation_preheader(status, stats):
 def build_automation_report_email(target, summary, stats, project_dir=None, git_url=None,
                                   git_branch=None, log_lines=None, org=None, project=None,
                                   failed=False, stopped=False, source=None, blocked=False):
-    """Restrained, email-safe HTML summary of an Automation-screen run — same
-    masthead/hero/metric-strip/log/footer chrome as build_report_email, so all
-    three report emails (run report, sprint summary, automation) read as one
-    consistent brand rather than three different designs."""
+    """Summary of an Automation-screen run, in the look every email shares."""
     import datetime as _dt
-
-    PAPER="#E9E8EE"; CARD="#FFFFFF"; TINT="#FAFAFC"
-    INK="#1B1A22"; INK2="#6B6975"; INK3="#9C9AA6"
-    LINE="#E8E7EE"; LINE2="#F1F0F5"
-    VIOLET="#0E9CC0"; VIOLET_INK="#0B6E86"; VIOLET_SOFT="#D6F4FB"
-    GREEN="#1F8A52"; GREEN_SOFT="#E7F4ED"
-    RED="#D6414A"; RED_SOFT="#FBEAEC"
-    AMBER="#AB780C"; AMBER_SOFT="#F7EFD8"
-    UI='"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO='"SFMono-Regular",Consolas,Menlo,monospace'
-    AR='"Segoe UI","Tahoma",Arial,sans-serif'
-
-    def _is_ar(s):
-        return _starts_rtl(s)
-
+    S = email_style
     stats = stats or {}
-    tgt_label = {"selenium": "Selenium (Java · TestNG)", "playwright": "Playwright",
-                 "cypress": "Cypress"}.get(str(target).lower(), str(target or "").title())
-
+    label = {"selenium": "Selenium", "playwright": "Playwright",
+             "cypress": "Cypress"}.get(str(target).lower(), str(target or "").title())
     if failed:
-        pill_fg, pill_bg, pill_txt = RED, RED_SOFT, "Failed"; accent = RED
+        word, fg, bg = "Failed", S.RED, S.RED_SOFT
     elif blocked:
         # Nothing was written: some steps have no verified locator yet.
-        pill_fg, pill_bg, pill_txt = RED, RED_SOFT, "Blocked"; accent = RED
+        word, fg, bg = "Blocked", S.RED, S.RED_SOFT
     elif stopped:
-        pill_fg, pill_bg, pill_txt = AMBER, AMBER_SOFT, "Stopped early"; accent = AMBER
+        word, fg, bg = "Stopped early", S.AMBER, S.AMBER_SOFT
     else:
-        pill_fg, pill_bg, pill_txt = GREEN, GREEN_SOFT, "Completed"; accent = VIOLET
-    check_ic = "&#10003;" if pill_fg != AMBER else "&#9632;"
-    status_pill = (f"<span style='display:inline-block;background:{pill_bg};color:{pill_fg};"
-                   f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;"
-                   f"border-radius:20px'>{check_ic}&nbsp; {pill_txt.upper()}</span>")
+        word, fg, bg = "Completed", S.GREEN, S.GREEN_SOFT
 
-    # Same numeric-headline convention as build_report_email ("<b>N test cases</b>
-    # updated") rather than restating the target framework — the framework is
-    # already in the masthead/metric strip, so the headline stays a result count.
-    try:
-        _n = int(stats.get("Stories", 0) or 0)
-    except Exception:
-        _n = 0
-    if _n:
-        headline = f"<b style='color:{VIOLET_INK}'>{_n} stor" + ("y" if _n == 1 else "ies") + "</b> automated"
-    else:
-        headline = "No stories automated"
-    hero = (f"{status_pill}"
-            f"<div style='font-size:25px;font-weight:700;letter-spacing:-.5px;color:{INK};"
-            f"line-height:1.15;margin:14px 0 0'>{headline}</div>"
-            f"<div style='font-size:13px;color:{INK2};font-weight:600;margin-top:8px'>"
-            f"{_html.escape(str(summary or ''))}</div>")
+    def _intval(v):
+        try:
+            return int(str(v).split('/')[0].strip())
+        except Exception:
+            return 0
 
-    today = _dt.date.today().strftime("%d %b %Y")
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='40' valign='middle' style='padding-right:13px'>{_logo_tag(40)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>"
-        f"{tgt_label} &middot; Automation report</div></td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;"
-        f"color:{INK3};font-weight:700'>{today}</td>"
-        f"</tr></table>")
+    n = _intval(stats.get("Stories", 0))
+    headline = f"{n} stor{'y' if n == 1 else 'ies'} automated" if n else "No stories automated"
+    good, care = ("Stories", "Test cases", "Proven locators", "Replay passed"), ("Self-healed", "Needs review", "Skipped")
+    numbers = S.metrics([(k, v, S.GREEN if k in good and _intval(v) > 0 else S.AMBER if k in care and _intval(v) > 0
+                          else S.INK, "") for k, v in stats.items()])
 
-    def _mcolor(k, v):
-        try: iv = int(str(v).split('/')[0].strip())
-        except Exception: iv = 0
-        if k in ("Stories", "Test cases", "Proven locators", "Replay passed") and iv > 0: return GREEN
-        if k in ("Self-healed", "Needs review", "Skipped") and iv > 0: return AMBER
-        if k == "Time": return INK
-        return INK3
-    mcells = ""
-    items = list(stats.items())
-    for i, (k, v) in enumerate(items):
-        col = _mcolor(k, v)
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        vsize = "18px" if k == "Time" else "24px"
-        mcells += (f"<td width='1' style='{bl}padding:13px 6px 14px;text-align:center;vertical-align:top'>"
-                   f"<div style='font-size:9.5px;font-weight:700;letter-spacing:1px;color:{INK3};"
-                   f"text-transform:uppercase'>{_html.escape(str(k))}</div>"
-                   f"<div style='font-family:{MONO};font-size:{vsize};font-weight:700;color:{col};"
-                   f"margin-top:6px;line-height:1'>{_html.escape(str(v))}</div></td>")
-    metrics = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-               f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'>"
-               f"<tr>{mcells}</tr></table>")
-
-    cta_row = ""
-    if git_url:
-        safe_url = _html.escape(str(git_url), quote=True)
-        cta_row = (f"<tr><td style='padding:20px 32px 0'>"
-                   f"<a href='{safe_url}' style='display:inline-block;background:{VIOLET};color:#fff;"
-                   f"text-decoration:none;font-size:13px;font-weight:700;padding:12px 22px;"
-                   f"border-radius:11px'>Open Git repository &rarr;</a></td></tr>")
-
-    def _sec_head(dot, title, count):
-        return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle' style='padding-right:10px'>"
-                f"<span style='display:inline-block;width:9px;height:9px;border-radius:50%;"
-                f"background:{dot}'></span></td>"
-                f"<td valign='middle' style='font-size:14.5px;font-weight:700;color:{INK};"
-                f"letter-spacing:-.2px'>{title}</td>"
-                f"<td valign='middle' style='padding-left:9px'><span style='font-family:{MONO};"
-                f"font-size:11px;font-weight:700;color:{INK2};background:{LINE2};border-radius:20px;"
-                f"padding:3px 9px'>{count}</span></td>"
-                f"</tr></table>")
-
+    facts = ([("Output folder", project_dir)] if project_dir else []) + (
+        [("Repository", str(git_url) + (f" @ {git_branch}" if git_branch else ""))] if git_url else [])
     sections = ""
-
-    # destination (project folder + git branch/target) — quick facts, no card noise
-    facts = []
-    if project_dir:
-        facts.append(("Output folder", str(project_dir)))
-    if git_url:
-        facts.append(("Repository", str(git_url) + (f" @ {git_branch}" if git_branch else "")))
     if facts:
-        rows = "".join(
-            f"<tr><td style='padding:9px 0;border-top:1px solid {LINE2};font-size:11.5px;"
-            f"font-weight:700;color:{INK3};width:130px;vertical-align:top'>{_html.escape(k)}</td>"
-            f"<td style='padding:9px 0;border-top:1px solid {LINE2};font-family:{MONO};"
-            f"font-size:12px;font-weight:600;color:{INK};word-break:break-all'>{_html.escape(v)}</td></tr>"
-            for k, v in facts)
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head(VIOLET, 'Destination', len(facts))}"
-                     f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                     f"style='margin-top:6px'>{rows}</table></td></tr>")
-
-    # activity log (msg/tone only — the Automation log has no id/detail/ico fields)
+        sections += S.section("Where it went", S.panel(
+            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>" + "".join(
+                f"<tr><td width='104' valign='top' style='padding:8px 8px 8px 0;font-size:13px;color:{S.INK3};"
+                f"{f'border-top:1px solid {S.LINE}' if i else ''}'>{S.esc(k)}</td>"
+                f"<td valign='top' style='padding:8px 0;font-size:13px;color:{S.INK};word-break:break-all;"
+                f"{f'border-top:1px solid {S.LINE}' if i else ''}'>{S.esc(v)}</td></tr>"
+                for i, (k, v) in enumerate(facts)) + "</table>"))
     if log_lines:
-        tone_color = {"ok": GREEN, "err": RED, "warn": AMBER, "story": VIOLET,
-                      "dim": INK3, "info": VIOLET_INK}
-        default_ico = {"ok": "&#10003;", "err": "&#10005;", "warn": "&#9888;",
-                       "story": "&#9656;", "dim": "&middot;", "info": "&bull;"}
-        rows = ""
-        shown = log_lines[:150]
-        for ln in shown:
-            tone = ln.get("tone", "dim")
-            col = tone_color.get(tone, INK)
-            raw_ico = ln.get("ico")
-            ico = _html.escape(str(raw_ico)) if raw_ico else default_ico.get(tone, "&middot;")
-            raw_msg = ln.get("msg", "")
-            msg = _html.escape(str(raw_msg))
-            # Arabic story/test-case titles must render RTL + right-aligned, same
-            # as the Run report's log — otherwise they render left-to-right and
-            # left-aligned like English lines, which reads wrong for Arabic text.
-            is_ar = _is_ar(raw_msg)
-            tdir = "rtl" if is_ar else "ltr"; talign = "right" if is_ar else "left"
-            fam = AR if is_ar else UI
-            bg = "#F4F3F8" if tone in ("info", "story") and not is_ar else CARD
-            rows += (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                     f"style='border-top:1px solid {LINE2};background:{bg}'><tr>"
-                     f"<td width='18' valign='top' style='padding:8px 0 8px 0;color:{col};"
-                     f"font-family:{MONO};font-size:13px;font-weight:700;text-align:center'>{ico}</td>"
-                     f"<td valign='top' dir='{tdir}' style='padding:8px 0 8px 9px;direction:{tdir};text-align:{talign}'>"
-                     f"<div style='font-family:{fam};font-size:12.5px;font-weight:600;color:{INK};"
-                     f"line-height:1.5'>{msg}</div></td></tr></table>")
-        more = (f"<div style='padding:11px 15px;border-top:1px solid {LINE};background:#F4F3F8;"
-                f"text-align:center;font-size:11.5px;font-weight:600;color:{INK2}'>"
-                f"&hellip; and {len(log_lines)-150} more lines &middot; open the full trace in "
-                f"QA Studio</div>") if len(log_lines) > 150 else ""
-        toolbar = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-                   f"style='background:#F4F3F8;border-bottom:1px solid {LINE}'><tr>"
-                   f"<td style='padding:9px 15px;font-family:{MONO};font-size:10.5px;font-weight:700;"
-                   f"color:{INK2}'>{len(log_lines)} lines &middot; full trace</td></tr></table>")
-        log_box = (f"<div style='border:1px solid {LINE};border-radius:12px;overflow:hidden;"
-                   f"background:{TINT}'>{toolbar}{rows}{more}</div>")
-        sections += (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                     f"{_sec_head(INK, 'Automation activity log', str(len(log_lines)) + ' lines')}"
-                     f"<div style='margin-top:14px'>{log_box}</div></td></tr>")
+        sections += S.section("Activity log", _email_log(log_lines, 150), f"{len(log_lines)} lines")
 
-    footer = email_footer_html(
-        source=source,
-        meta_html=(f"<div style='font-family:{MONO};font-size:11px;color:{INK3};margin-top:8px;line-height:1.6'>"
-                   f"Org: {_html.escape(str(org))} &middot; Project: {_html.escape(str(project))}</div>"
-                   if (org and project) else ""))
-    preheader = _automation_preheader(pill_txt, stats)
+    footer = email_footer_html(source=source, meta_html=_email_org_line(org, project))
+    return S.page(
+        S.masthead(label + " automation", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
+        + S.hero(headline, S.esc(summary), S.pill(word, fg, bg))
+        + f"<tr><td style='padding:18px 28px 0'>{numbers}</td></tr>"
+        + (S.button("Open Git repository", git_url) if git_url else "")
+        + sections + S.footer(footer), bad=bool(failed or blocked), title="QA Studio \u2014 Automation report",
+        preheader_html=_automation_preheader(word, stats))
 
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-{preheader}
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='640' cellpadding='0' cellspacing='0' style='width:640px;max-width:640px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{accent}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{metrics}</td></tr>
-  {cta_row}
-  {sections}
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
 
 def build_sprint_summary_email(data):
-    """Restrained, email-safe (table + inline-style) Sprint Summary email.
-    Matches the run-report design; logo is embedded inline via Content-ID."""
+    """Sprint Summary, in the look every email shares."""
     import datetime as _dt
-
-    # Same VIOLET* fix as build_report_email above — matches the app's actual
-    # cyan/teal accent (theme.py) instead of an unrelated hardcoded royal-blue.
-    PAPER="#E9E8EE"; CARD="#FFFFFF"; TINT="#FAFAFC"
-    INK="#1B1A22"; INK2="#6B6975"; INK3="#9C9AA6"
-    LINE="#E8E7EE"; LINE2="#F1F0F5"
-    VIOLET="#0E9CC0"; VIOLET_INK="#0B6E86"; VIOLET_SOFT="#D6F4FB"
-    GREEN="#1F8A52"; GREEN_SOFT="#E7F4ED"
-    RED="#D6414A"; AMBER="#AB780C"; AMBER_SOFT="#F7EFD8"
-    UI='"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO='"SFMono-Regular",Consolas,Menlo,monospace'
-    AR='"Segoe UI","Tahoma",Arial,sans-serif'
-
-    plan_name = _html.escape(str(data.get("plan_name", "")))
-    iteration = _html.escape(str(data.get("iteration", "") or "—"))
-    total_stories = data.get("total_stories", 0)
-    total_tc = data.get("total_test_cases", 0)
+    S = email_style
     by_state = data.get("by_state", {})
     stories = data.get("stories", [])
     _proj = data.get("project", "")
     _org = data.get("org", AZURE_ORG)
 
-    def _is_ar(s):
-        return _starts_rtl(s)
-
     def _state_colors(state):
         s = (state or "").lower()
-        if s in ("done", "closed", "completed", "resolved"): return (GREEN, GREEN_SOFT)
-        if s in ("active", "in progress", "committed", "doing"): return (VIOLET_INK, VIOLET_SOFT)
-        if s in ("new", "to do", "proposed", "open"): return (AMBER, AMBER_SOFT)
-        return (INK2, LINE2)
+        if s in ("done", "closed", "completed", "resolved"): return (S.GREEN, S.GREEN_SOFT)
+        if s in ("active", "in progress", "committed", "doing"): return (S.BRAND_INK, S.BRAND_SOFT)
+        if s in ("new", "to do", "proposed", "open"): return (S.AMBER, S.AMBER_SOFT)
+        return (S.INK2, S.GREY_SOFT)
 
-    # masthead
-    today = _dt.date.today().strftime("%d %b %Y")
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='40' valign='middle' style='padding-right:13px'>{_logo_tag(40)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>Sprint Summary &middot; Report</div>"
-        f"</td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;color:{INK3};font-weight:700'>{today}</td>"
-        f"</tr></table>")
+    sections = ""
+    if by_state:
+        sections += S.section("Status breakdown", S.panel("".join(
+            f"<span style='display:inline-block;margin:5px 14px 5px 0;white-space:nowrap'>{S.pill(st, *_state_colors(st))} "
+            f"<b style='font-size:14px;color:{S.INK}'>{int(cnt)}</b></span>"
+            for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])), "6px 12px"))
 
-    # hero
-    hero = (f"<span style='display:inline-block;background:{VIOLET_SOFT};color:{VIOLET_INK};"
-            f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;border-radius:20px'>SPRINT SNAPSHOT</span>"
-            f"<div style='font-size:23px;font-weight:700;letter-spacing:-.5px;color:{INK};line-height:1.2;margin:14px 0 0'>{plan_name}</div>"
-            f"<div style='font-family:{MONO};font-size:12px;color:{INK2};font-weight:600;margin-top:6px'>{iteration}</div>")
-
-    # metric strip
-    metrics_data = [("Stories", total_stories, VIOLET_INK), ("Test Cases", total_tc, GREEN), ("Statuses", len(by_state), INK)]
-    mcells = ""
-    for i,(k,v,col) in enumerate(metrics_data):
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        mcells += (f"<td width='1' style='{bl}padding:14px 8px 15px;text-align:center'>"
-                   f"<div style='font-size:9.5px;font-weight:800;letter-spacing:1px;color:{INK3};text-transform:uppercase'>{_html.escape(str(k))}</div>"
-                   f"<div style='font-family:{MONO};font-size:25px;font-weight:700;color:{col};margin-top:6px;line-height:1'>{v}</div></td>")
-    metrics = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-               f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'><tr>{mcells}</tr></table>")
-
-    def _sec_head(dot, title, count):
-        return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle' style='padding-right:10px'><span style='display:inline-block;width:9px;height:9px;border-radius:50%;background:{dot}'></span></td>"
-                f"<td valign='middle' style='font-size:14.5px;font-weight:800;color:{INK};letter-spacing:-.2px'>{title}</td>"
-                f"<td valign='middle' style='padding-left:9px'><span style='font-family:{MONO};font-size:11px;font-weight:800;color:{INK2};background:{LINE2};border-radius:20px;padding:3px 9px'>{count}</span></td>"
-                f"</tr></table>")
-
-    # status breakdown — wrapping chips
-    chips = ""
-    for st, cnt in sorted(by_state.items(), key=lambda x: -x[1]):
-        fg, bg = _state_colors(st)
-        chips += (f"<div style='display:inline-block;vertical-align:top;background:{bg};border-radius:11px;"
-                  f"padding:13px 10px;text-align:center;min-width:92px;margin:0 8px 8px 0;box-sizing:border-box'>"
-                  f"<div style='font-family:{MONO};font-size:22px;font-weight:700;color:{fg}'>{cnt}</div>"
-                  f"<div style='font-size:11px;color:{INK2};font-weight:700;margin-top:3px;line-height:1.3'>{_html.escape(str(st))}</div></div>")
-    status_block = (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                    f"{_sec_head(VIOLET, 'Status breakdown', len(by_state))}"
-                    f"<div style='font-size:0;margin-top:14px'>{chips}</div></td></tr>") if by_state else ""
-
-    # stories — capped like every other email report's row list (see
-    # build_report_email's per_story/skipped_items, build_ai_usage_email's
-    # rows): a big sprint can run into hundreds of stories, and listing every
-    # one makes the email huge (some inboxes clip or flag oversized mail) and
-    # unreadable on a phone. The in-app Sprint Report/Plan screens already
-    # show the full list; the email is a summary, not the source of truth.
-    _stories_shown = stories[:150]
+    # Cut like every email's list: a big sprint has hundreds of stories, and some
+    # inboxes clip long mail. The Sprint Report screen shows them all.
     rows = ""
-    for s in _stories_shown:
-        title = _html.escape(str(s.get("title", "")))
-        sid = _html.escape(str(s.get("id", "")))
-        state = str(s.get("state", ""))
-        tc = int(s.get("test_cases", 0) or 0)
-        # Same "QA Assigned" field the in-app Sprint Summary modal shows
-        # (modals.py's assigned_cell) — was missing here, so the email never
-        # reflected who each story is assigned to.
-        assigned_name = _html.escape(str(s.get("assigned_to") or "Unassigned"))
-        assigned_col = (INK3 if assigned_name == "Unassigned" else INK2)
-        fg, bg = _state_colors(state)
-        rtl = "direction:rtl;text-align:right;" if _is_ar(title) else ""
+    for s in stories[:150]:
+        sid = s.get("id", "")
+        way, side = ("rtl", "right") if _starts_rtl(s.get("title", "")) else ("ltr", "left")
         # data["url_map"] (non-Azure: Jira issue links) wins; the dev.azure.com
         # form only when the data came from Azure (an org is set).
-        wi = ((data.get("url_map") or {}).get(str(s.get("id", "")))
-              or (f"https://dev.azure.com/{_org}/{_proj}/_workitems/edit/{s.get('id','')}"
-                  if (_org and _proj and s.get("id") and not data.get("url_map")) else ""))
-        tlink = (f"<a href='{_html.escape(wi, quote=True)}' style='color:{INK};text-decoration:none'>{title}</a>" if wi else title)
-        idlink = (f"<a href='{_html.escape(wi, quote=True)}' style='color:{VIOLET_INK};text-decoration:none'>#{sid} &rarr;</a>" if wi else f"#{sid}")
-        rows += (f"<tr><td style='padding:13px 0;border-top:1px solid {LINE2};vertical-align:middle'>"
-                 f"<div style='font-size:13.5px;font-weight:700;color:{INK};{rtl}'>{tlink}</div>"
-                 f"<div style='font-family:{MONO};font-size:11px;font-weight:600;color:{INK3};margin-top:3px'>{idlink}</div></td>"
-                 f"<td align='right' width='100' style='padding:13px 0;border-top:1px solid {LINE2};vertical-align:middle;white-space:nowrap'>"
-                 f"<span style='font-size:11.5px;font-weight:600;color:{assigned_col}'>{assigned_name}</span></td>"
-                 f"<td align='right' width='55' style='padding:13px 0;border-top:1px solid {LINE2};vertical-align:middle;white-space:nowrap'>"
-                 f"<span style='font-family:{MONO};font-size:11px;font-weight:700;color:{INK2}'>{tc} TC</span></td>"
-                 f"<td align='right' width='110' style='padding:13px 0;border-top:1px solid {LINE2};vertical-align:middle;white-space:nowrap'>"
-                 f"<span style='display:inline-block;background:{bg};color:{fg};font-size:11px;font-weight:800;padding:3px 10px;border-radius:20px'>{_html.escape(state)}</span></td>"
-                 f"</tr>")
-    _stories_more = (f"<div style='font-size:12px;color:{INK3};margin-top:10px'>&hellip; and "
-                     f"{len(stories)-150} more &middot; see the full list in the Sprint Report/"
-                     f"Plan screen</div>") if len(stories) > 150 else ""
-    # Full 4-column header (STORY / ASSIGNED / TC / STATUS), matching the
-    # in-app Sprint Summary modal's table_header (modals.py) — previously
-    # only the "Assigned" cell had a label, leaving the rest of the row
-    # looking headerless. TC and status also split back into their own
-    # columns (were combined in one cell) so each gets its own label.
-    # Column widths (real HTML width= attributes, not just CSS) MUST match
-    # the data rows' <td width=...> above exactly — Outlook's Word rendering
-    # engine ignores CSS max-width entirely and won't infer a column's width
-    # from an empty sibling cell, so mismatched/missing widths let whichever
-    # cell has content balloon and swallow the row instead of lining up.
-    def _hdr(t):
-        return (f"<span style='font-size:9.5px;font-weight:800;letter-spacing:.6px;"
-                f"color:{INK3};text-transform:uppercase'>{t}</span>")
-    story_header = (f"<tr>"
-                     f"<td style='padding-bottom:6px'>{_hdr('Story')}</td>"
-                     f"<td align='right' width='100' style='padding-bottom:6px'>{_hdr('Assigned')}</td>"
-                     f"<td align='right' width='55' style='padding-bottom:6px'>{_hdr('TC')}</td>"
-                     f"<td align='right' width='110' style='padding-bottom:6px'>{_hdr('Status')}</td>"
-                     f"</tr>") if stories else ""
-    story_block = (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                   f"{_sec_head(INK, 'Stories', len(stories))}"
-                   f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='margin-top:10px'>{story_header}{rows}</table>{_stories_more}</td></tr>") if stories else ""
+        wi = ((data.get("url_map") or {}).get(str(sid))
+              or (f"https://dev.azure.com/{_org}/{_proj}/_workitems/edit/{sid}"
+                  if (_org and _proj and sid and not data.get("url_map")) else ""))
+        title, ident = S.esc(s.get("title", "")), "#" + S.esc(sid)
+        if wi:
+            title = f"<a href='{S.esc(wi)}' style='color:{S.INK};text-decoration:none'>{title}</a>"
+            ident = f"<a href='{S.esc(wi)}' style='color:{S.BRAND_INK};text-decoration:none'>{ident} &rarr;</a>"
+        state = str(s.get("state", ""))
+        rows += ("<tr>" + S.cell(
+            f"<div dir='{way}' style='font-weight:600;direction:{way};text-align:{side}'>{title}</div>"
+            f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>{ident}</div>", extra="word-break:break-word")
+            + S.cell(S.esc(s.get("assigned_to") or "Unassigned"), color=S.INK2 if s.get("assigned_to") else S.INK3)
+            + S.cell(int(s.get("test_cases", 0) or 0), "right")
+            + S.cell(S.pill(state, *_state_colors(state)) if state else "", "right", extra="white-space:nowrap") + "</tr>")
+    if stories:
+        sections += S.section("Stories", S.table(
+            [("Story", "left"), ("Assigned", "left"), ("Test cases", "right"), ("Status", "right")], rows, 480)
+            + S.more(len(stories) - 150, "see the full list in the Sprint Report screen"), len(stories))
 
-    footer = email_footer_html(
-        meta_html=(f"<div style='font-family:{MONO};font-size:11px;color:{INK3};margin-top:8px'>Org: {_html.escape(str(_org))} &middot; Project: {_html.escape(str(_proj))}</div>" if _proj else ""))
-
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='640' cellpadding='0' cellspacing='0' style='width:640px;max-width:640px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{VIOLET}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{metrics}</td></tr>
-  {status_block}
-  {story_block}
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
+    footer = email_footer_html(meta_html=_email_org_line(_org, _proj))
+    return S.page(
+        S.masthead("Sprint summary", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
+        + S.hero(S.esc(data.get("plan_name", "")), S.esc(data.get("iteration", "") or "\u2014"))
+        + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
+            ("Stories", data.get("total_stories", 0), S.BRAND_INK, ""),
+            ("Test cases", data.get("total_test_cases", 0), S.GREEN, ""), ("Statuses", len(by_state), S.INK, "")])
+        + "</td></tr>" + sections + S.footer(footer), title="QA Studio \u2014 Sprint summary")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -7836,105 +7420,41 @@ def export_usage_pdf(report):
 
 
 def build_ai_usage_email(report):
-    """Restrained, email-safe AI Usage report — same visual language as
-    build_sprint_summary_email (masthead/hero/metric strip/table/footer)."""
-    PAPER = "#E9E8EE"; CARD = "#FFFFFF"; TINT = "#FAFAFC"
-    INK = "#1B1A22"; INK2 = "#6B6975"; INK3 = "#9C9AA6"
-    LINE = "#E8E7EE"; LINE2 = "#F1F0F5"
-    VIOLET = "#0E9CC0"; VIOLET_INK = "#0B6E86"; VIOLET_SOFT = "#D6F4FB"
-    GREEN = "#1F8A52"; AMBER = "#AB780C"
-    UI = '"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO = '"SFMono-Regular",Consolas,Menlo,monospace'
-
+    """AI usage report, in the look every email shares."""
     import datetime as _dt
-    today = _dt.date.today().strftime("%d %b %Y")
-    rng = f"{report.get('start') or 'earliest'} &rarr; {report.get('end') or 'latest'}"
+    S = email_style
     t = report.get("totals", {})
     rows = report.get("rows", [])
-
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='40' valign='middle' style='padding-right:13px'>{_logo_tag(40)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>AI Usage &middot; Report</div>"
-        f"</td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;color:{INK3};font-weight:700'>{today}</td>"
-        f"</tr></table>")
-
-    hero = (f"<span style='display:inline-block;background:{VIOLET_SOFT};color:{VIOLET_INK};"
-            f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;border-radius:20px'>WHOLE-ORG USAGE</span>"
-            f"<div style='font-family:{MONO};font-size:12px;color:{INK2};font-weight:600;margin-top:10px'>{rng}</div>")
-
-    metrics_data = [("Calls", t.get("calls", 0), VIOLET_INK),
-                    ("Input Tokens", t.get("input_tokens", 0), INK),
-                    ("Output Tokens", t.get("output_tokens", 0), INK),
-                    ("Est. Cost", f'${t.get("cost_usd", 0):.2f}', GREEN)]
-    mcells = ""
-    for i, (k, v, col) in enumerate(metrics_data):
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        mcells += (f"<td width='1' style='{bl}padding:14px 8px 15px;text-align:center'>"
-                  f"<div style='font-size:9.5px;font-weight:800;letter-spacing:1px;color:{INK3};text-transform:uppercase'>{_html.escape(str(k))}</div>"
-                  f"<div style='font-family:{MONO};font-size:22px;font-weight:700;color:{col};margin-top:6px;line-height:1'>{v}</div></td>")
-    metrics = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-              f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'><tr>{mcells}</tr></table>")
-
-    # flat rows table, one line per date/user/provider/model — capped so the
-    # email stays a reasonable size; the full data is in the attached/exported file.
-    shown = rows[:200]
-    trows = ""
-    for row in shown:
-        cost = f'${row["cost_usd"]:.4f}' if row["cost_usd"] is not None else "&mdash;"
-        trows += (f"<tr><td style='padding:8px 0;border-top:1px solid {LINE2};font-family:{MONO};"
-                  f"font-size:11px;color:{INK2}'>{_html.escape(row.get('date_range', row['date']))}</td>"
-                  f"<td style='padding:8px 10px;border-top:1px solid {LINE2};font-size:11.5px;font-weight:600;color:{INK}'>{_html.escape(row['user'])}</td>"
-                  f"<td style='padding:8px 10px;border-top:1px solid {LINE2};font-size:11px;color:{INK2}'>{_html.escape(row['provider'])}</td>"
-                  f"<td style='padding:8px 10px;border-top:1px solid {LINE2};font-family:{MONO};font-size:10.5px;color:{INK2}'>{_html.escape(row['model'])}</td>"
-                  f"<td style='padding:8px 10px;border-top:1px solid {LINE2};font-size:11px;color:{INK2}'>{_html.escape(row.get('module') or 'Other')}</td>"
-                  f"<td align='right' style='padding:8px 10px;border-top:1px solid {LINE2};font-family:{MONO};font-size:11px;color:{INK}'>{row['calls']}</td>"
-                  f"<td align='right' style='padding:8px 10px;border-top:1px solid {LINE2};font-family:{MONO};font-size:11px;color:{INK}'>{row['input_tokens']}</td>"
-                  f"<td align='right' style='padding:8px 10px;border-top:1px solid {LINE2};font-family:{MONO};font-size:11px;color:{INK}'>{row['output_tokens']}</td>"
-                  f"<td align='right' style='padding:8px 0;border-top:1px solid {LINE2};font-family:{MONO};font-size:11px;font-weight:700;color:{GREEN}'>{cost}</td></tr>")
-    more = (f"<tr><td colspan='9' style='padding:10px 0;border-top:1px solid {LINE2};text-align:center;"
-           f"font-size:11px;color:{INK3}'>&hellip; and {len(rows) - 200} more rows &middot; see the attached export</td></tr>"
-           ) if len(rows) > 200 else ""
-    theads = "".join(f"<th align='{'left' if i < 5 else 'right'}' style='padding:0 10px 8px 0;font-size:10px;"
-                     f"font-weight:800;letter-spacing:.4px;color:{INK3};text-transform:uppercase'>{h}</th>"
-                     for i, h in enumerate(["Date", "User", "Provider", "Model", "Module", "Calls", "In", "Out", "Cost"]))
-    table_block = (f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE}'>"
-                  f"<div style='font-size:14.5px;font-weight:800;color:{INK};letter-spacing:-.2px'>Usage by date &middot; user &middot; model</div>"
-                  f"<div style='margin-top:12px;overflow-x:auto;-webkit-overflow-scrolling:touch'>"
-                  f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='min-width:520px'>"
-                  f"<tr>{theads}</tr>{trows}{more}</table></div></td></tr>") if rows else (
-        f"<tr><td style='padding:26px 32px;border-top:1px solid {LINE};text-align:center;"
-        f"color:{INK3};font-size:12.5px'>No AI usage recorded in this range.</td></tr>")
-
-    unpriced_note = (
-        f"<tr><td style='padding:0 32px 18px'><div style='font-size:11px;color:{AMBER};"
-        f"background:#FBF3DC;border-radius:8px;padding:9px 12px'>{report['unpriced_calls']} call(s) "
-        f"use a model with no published price and are excluded from the cost total above.</div></td></tr>"
-    ) if report.get("unpriced_calls") else ""
+    body = "".join(
+        "<tr>" + S.cell(S.esc(r.get("date_range", r["date"])), color=S.INK2) + S.cell(S.esc(r["user"]), extra="font-weight:600")
+        + S.cell(S.esc(r["provider"]), color=S.INK2) + S.cell(S.esc(r["model"]), color=S.INK2)
+        + S.cell(S.esc(r.get("module") or "Other"), color=S.INK2)
+        + "".join(S.cell(f"{r[k]:,}", "right") for k in ("calls", "input_tokens", "output_tokens"))
+        + S.cell(f"${r['cost_usd']:.4f}" if r["cost_usd"] is not None else "&mdash;", "right", S.GREEN, "font-weight:700")
+        + "</tr>" for r in rows[:200])
+    if rows:
+        listing = S.table([(h, "left") for h in ("Date", "User", "Provider", "Model", "Module")]
+                          + [(h, "right") for h in ("Calls", "In", "Out", "Cost")], body, 760) + S.more(
+            len(rows) - 200, "export the report from QA Studio for the full list")
+    else:
+        listing = S.panel(f"<div style='font-size:13px;color:{S.INK3}'>No AI usage recorded in this range.</div>", "14px 16px")
+    if report.get("unpriced_calls"):
+        listing += (f"<div style='font-size:13px;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:10px;"
+                    f"padding:9px 12px;margin-top:10px'>{int(report['unpriced_calls'])} call(s) use a model with no published "
+                    f"price and are excluded from the cost total above.</div>")
 
     footer = email_footer_html(
         note="token counts are exact (from each provider's own response); cost is an "
              "estimate from a locally maintained price table")
-
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='680' cellpadding='0' cellspacing='0' style='width:680px;max-width:680px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{VIOLET}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{metrics}</td></tr>
-  {table_block}
-  {unpriced_note}
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
+    return S.page(
+        S.masthead("AI usage", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
+        + S.hero("AI usage", f"{S.esc(report.get('start') or 'earliest')} &rarr; {S.esc(report.get('end') or 'latest')}")
+        + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
+            ("Calls", f"{t.get('calls', 0):,}", S.BRAND_INK, ""), ("Input tokens", f"{t.get('input_tokens', 0):,}", S.INK, ""),
+            ("Output tokens", f"{t.get('output_tokens', 0):,}", S.INK, ""),
+            ("Est. cost", f"${t.get('cost_usd', 0):.2f}", S.GREEN, "")])
+        + "</td></tr>" + S.section("By date, user and model", listing, len(rows)) + S.footer(footer),
+        width=860, title="QA Studio \u2014 AI usage report")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -21562,27 +21082,7 @@ def generate_selfhealing_test_class(story, cases, pkg, seed_sink=None):
     return "\n".join(L) + "\n", cls
 
 
-# Frosted glass for the summary report and the email of every framework. In a page
-# GLASS CSS blurs what is behind the panel; mail clients can't blur, so there the
-# panels are see-through, and one that knows no rgba() keeps the first, solid colour.
-_SH_GLASS = {
-    "OUTER": ("background:#EEF4FC;background:rgba(255,255,255,.46);border:1px solid #FFFFFF;border-radius:22px;"
-              "box-shadow:0 18px 50px rgba(24,40,92,.16)"),
-    "PANEL": ("background:#F8FBFF;background:rgba(255,255,255,.62);border:1px solid #FFFFFF;border-radius:14px;"
-              "box-shadow:0 2px 10px rgba(24,40,92,.07)"),
-    "BACK_OK": "background-color:#DDF1F0;background-image:linear-gradient(135deg,#BFEFF7 0%,#D3F3E1 48%,#D9DEFB 100%)",
-    "BACK_BAD": "background-color:#E6E9F5;background-image:linear-gradient(135deg,#BFEFF7 0%,#DEDDFA 48%,#FBD3DA 100%)",
-    "CSS": (":root{color-scheme:light}body{min-height:100vh;--c3:#A9E8C6}body.bad{--c3:#F9B9C3}"
-            "body::before{content:'';position:fixed;inset:0;z-index:-1;background:"
-            "radial-gradient(520px 420px at 14% 6%,#8BE3F4,transparent 70%),"
-            "radial-gradient(620px 520px at 90% 30%,#C3C6FA,transparent 70%),"
-            "radial-gradient(680px 520px at 30% 102%,var(--c3),transparent 70%)}"
-            ".glass{-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4)}"
-            "a:focus-visible{outline:2px solid #0B7E9B;outline-offset:2px}"
-            "@media (prefers-reduced-transparency:reduce){body::before{display:none}"
-            ".glass{background:#F8FBFF!important;-webkit-backdrop-filter:none;backdrop-filter:none}}"
-            "@media print{body{background:#fff!important}body::before{display:none}}"),
-}
+_SH_GLASS = email_style.GLASS       # the summary report and the email of every framework
 _SH_DETAIL_CSS = """:root{--bg:#EEF3FB;--card:rgba(255,255,255,.62);--solid:#FFFFFF;--edge:rgba(255,255,255,.9);--ink:#181A24;--ink2:#4E5265;--ink3:#676B80;--line:rgba(94,112,160,.22);--tint:rgba(255,255,255,.5);--brand:#0B7E9B;--brand2:#0B6E86;--pass:#17774A;--pass-s:rgba(31,157,87,.15);--fail:#C22F39;--fail-s:rgba(224,71,77,.13);--skip:#6B6975;--skip-s:rgba(107,105,117,.15);--flaky:#8A5A00;--flaky-s:rgba(226,168,69,.22);--shadow:0 10px 34px rgba(24,40,92,.11);--c1:#8BE3F4;--c2:#C3C6FA;--c3:#A9E8C6}
 body.bad{--c3:#F9B9C3}
 @media (prefers-color-scheme:dark){:root{--bg:#0A1026;--card:rgba(28,40,82,.55);--solid:#121A38;--edge:rgba(160,190,255,.16);--ink:#EAF1FB;--ink2:#B4C1D8;--ink3:#93A2BC;--line:rgba(150,175,235,.18);--tint:rgba(120,150,230,.1);--brand:#0E9CC0;--brand2:#67E8F9;--pass:#4CCB88;--fail:#FF8890;--skip:#A9ABB8;--flaky:#EDB65A;--shadow:0 12px 36px rgba(0,0,0,.35);--c1:#0E7490;--c2:#3B3A94;--c3:#14603F}body.bad{--c3:#7A2338}}

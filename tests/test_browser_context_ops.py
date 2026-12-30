@@ -250,7 +250,7 @@ class SecondRunFixTests(unittest.TestCase):
     def test_blocked_run_sends_a_blocked_report(self):
         html = E.build_automation_report_email("selenium", "Generation blocked", {"Stories": 1},
                                                blocked=True)
-        self.assertIn("BLOCKED", html)
+        self.assertIn("Blocked", html)
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("_send_auto_report(blocked=True)", main)
         self.assertIn("failed=failed, stopped=stopped, blocked=blocked,", main)

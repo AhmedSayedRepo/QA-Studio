@@ -796,147 +796,34 @@ def _tm_export_pdf(app, res):
 
 
 def _tm_report_html(app, res):
-    """Polished, Outlook-safe HTML for the task workload report email — SAME
-    masthead / hero pill / metric-strip / section-head / footer design
-    language as regression.py's _plan_html (Sprint Plan / Regression Plan
-    email) and engine.py's build_report_email / build_sprint_summary_email,
-    so this is no longer a bare unstyled table — all the app's report emails
-    now read as one consistent brand.
-
-    Every free-text field below (task/story title, assignee display name,
-    state) is passed through html.escape() before being dropped into this
-    f-string HTML — those values come from Azure DevOps work items (titles
-    anyone with edit access to the project could set to anything, including
-    literal HTML/script markup) or the local member cache, not from a fixed
-    set this app controls, so they can't be trusted to already be safe HTML.
-    Same convention engine.py's own report emails already use throughout
-    (build_report_email, build_sprint_summary_email, build_ai_usage_email)."""
-    import html as _html
+    """HTML of the task workload email, in the look every email shares (email_style).
+    Titles, names and states come from the tracker, where anyone with edit access can
+    put HTML in them, so every one is escaped."""
+    import email_style as S
     import regression as R
-    PAPER = "#E9E8EE"; CARD = "#FFFFFF"; TINT = "#FAFAFC"
-    INK = "#1B1A22"; INK2 = "#6B6975"; INK3 = "#9C9AA6"
-    LINE = "#E8E7EE"; LINE2 = "#F1F0F5"
-    VIOLET = "#0E9CC0"; VIOLET_INK = "#0B6E86"; VIOLET_SOFT = "#D6F4FB"
-    GREEN = "#1F8A52"
-    UI = '"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    MONO = '"SFMono-Regular",Consolas,Menlo,monospace'
-
-    def _sec_head(dot, title, count):
-        return (f"<table role='presentation' cellpadding='0' cellspacing='0'><tr>"
-                f"<td valign='middle' style='padding-right:10px'><span style='display:inline-block;"
-                f"width:9px;height:9px;border-radius:50%;background:{dot}'></span></td>"
-                f"<td valign='middle' style='font-size:14.5px;font-weight:700;color:{INK};"
-                f"letter-spacing:-.2px'>{title}</td>"
-                f"<td valign='middle' style='padding-left:9px'><span style='font-family:{MONO};"
-                f"font-size:11px;font-weight:700;color:{INK2};background:{LINE2};border-radius:20px;"
-                f"padding:3px 9px'>{count}</span></td></tr></table>")
-
     tasks = res.get("tasks", [])
-    est_total = res.get("total_original_estimate", 0)
-    comp_total = res.get("total_completed_work", 0)
-
-    metrics_data = [("Tasks", res.get("count", 0), INK),
-                    ("Original est.", f"{est_total:g}h", VIOLET_INK),
-                    ("Completed", f"{comp_total:g}h", GREEN)]
-    mcells = ""
-    for i, (k, v, col) in enumerate(metrics_data):
-        bl = "" if i == 0 else f"border-left:1px solid {LINE2};"
-        mcells += (f"<td width='1' style='{bl}padding:13px 6px 14px;text-align:center;vertical-align:top'>"
-                   f"<div style='font-size:9.5px;font-weight:700;letter-spacing:1px;color:{INK3};"
-                   f"text-transform:uppercase'>{k}</div>"
-                   f"<div style='font-family:{MONO};font-size:22px;font-weight:700;color:{col};"
-                   f"margin-top:6px;line-height:1'>{v}</div></td>")
-    kpis = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-            f"style='border:1px solid {LINE};border-radius:12px;table-layout:fixed'>"
-            f"<tr>{mcells}</tr></table>")
-
-    def _task_html_row(t):
-        return (
-            f"<tr style='border-top:1px solid {LINE2}'>"
-            f"<td style='padding:12px 14px;font-family:{MONO};font-size:13px;"
-            f"font-weight:600;white-space:nowrap'>"
-            f"<a href='{R._wi_url(app.project, t['id'])}' "
-            f"style='color:{VIOLET_INK};text-decoration:none'>{t['id']}</a></td>"
-            f"<td style='padding:12px 8px;font-size:13.5px;font-weight:600;color:{INK}'>"
-            f"{_html.escape(t['title']) if t['title'] else '—'}</td>"
-            f"<td style='padding:12px 8px;font-size:12.5px;color:{INK2}'>"
-            f"{_html.escape(t['parent_title']) if t.get('parent_title') else '—'}</td>"
-            f"<td style='padding:12px 8px;text-align:center;font-size:11.5px;font-weight:600;"
-            f"color:{INK2}'>{_html.escape(str(t['state']))}</td>"
-            f"<td style='padding:12px 8px;text-align:right;font-family:{MONO};"
-            f"font-size:13.5px;color:{INK}'>{t['original_estimate']:g}</td>"
-            f"<td style='padding:12px 14px;text-align:right;font-family:{MONO};"
-            f"font-size:13.5px;font-weight:700;color:{INK}'>{t['completed_work']:g}</td></tr>")
-
-    # Capped like every other email report's row list (_plan_html's
-    # _STORY_CAP_H, build_report_email's per_story, etc.) — a busy sprint can
-    # have a lot of tasks, and listing every one makes the email huge; the
-    # attached Excel/PDF is still the full source of truth.
-    _TASK_CAP_H = 150
-    trows = [_task_html_row(t) for t in tasks[:_TASK_CAP_H]]
-    task_tbl = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' "
-        f"style='border:1px solid {LINE};border-radius:12px;min-width:520px'>"
-        f"<tr style='background:{TINT}'>"
-        + "".join(f"<td style='padding:10px {p};font-size:10.5px;letter-spacing:.5px;"
-                  f"text-transform:uppercase;color:{INK3};font-weight:700;{a}'>{h}</td>"
-                  for h, p, a in [("Task", "14px", ""), ("Title", "8px", ""),
-                                  ("Story", "8px", ""), ("State", "8px", "text-align:center"),
-                                  ("Est.", "8px", "text-align:right"),
-                                  ("Completed", "14px", "text-align:right")])
-        + "</tr>" + "".join(trows) + "</table>")
-    _more_h = (
-        f"<div style='margin-top:8px;font-size:11px;color:{INK3}'>&hellip; and "
-        f"{len(tasks) - len(trows)} more &middot; see the attached document for the "
-        f"full list</div>") if len(tasks) > len(trows) else ""
-
-    scope = (f"{_html.escape(_tm_scope_label(res))} &middot; "
-            f"{_html.escape(res.get('assignee_name') or res.get('assignee', ''))}")
+    cap = 150           # cut like every email's list; the attached Excel and PDF have them all
+    rows = "".join(
+        "<tr>" + S.cell(f"<a href='{S.esc(R._wi_url(app.project, t['id']))}' style='color:{S.BRAND_INK};"
+                        f"text-decoration:none'>{S.esc(t['id'])}</a>", extra="white-space:nowrap;font-weight:600")
+        + S.cell(S.esc(t["title"]) or "—", extra="word-break:break-word;font-weight:600")
+        + S.cell(S.esc(t.get("parent_title")) or "—", color=S.INK2, extra="word-break:break-word")
+        + S.cell(S.esc(t["state"]), color=S.INK2)
+        + S.cell(f"{t['original_estimate']:g}", "right")
+        + S.cell(f"{t['completed_work']:g}", "right", extra="font-weight:700") + "</tr>" for t in tasks[:cap])
+    listing = S.table([("Task", "left"), ("Title", "left"), ("Story", "left"), ("State", "left"),
+                       ("Est.", "right"), ("Completed", "right")], rows, 540)
     kind = "Task Workload Report"
-
-    # masthead / hero — same layout as the run report / sprint summary / plan emails
-    masthead = (
-        f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
-        f"<td width='34' valign='middle' style='padding-right:13px'>{E._logo_tag(34)}</td>"
-        f"<td valign='middle'>"
-        f"<div style='font-size:15px;font-weight:700;color:{INK};letter-spacing:-.2px'>QA Studio</div>"
-        f"<div style='font-size:12px;font-weight:700;color:{VIOLET_INK};margin-top:2px'>{kind} &middot; Report</div>"
-        f"</td>"
-        f"<td valign='middle' align='right' style='font-family:{MONO};font-size:11px;"
-        f"color:{INK3};font-weight:700'>{datetime.now():%Y-%m-%d %H:%M}</td></tr></table>")
-
-    hero = (
-        f"<span style='display:inline-block;background:{VIOLET_SOFT};color:{VIOLET_INK};"
-        f"font-size:11px;font-weight:700;letter-spacing:.4px;padding:5px 12px;"
-        f"border-radius:20px'>WORKLOAD SUMMARY</span>"
-        f"<div style='font-size:23px;font-weight:700;letter-spacing:-.5px;color:{INK};"
-        f"line-height:1.2;margin:14px 0 0'>{kind}</div>"
-        f"<div style='font-size:13px;color:{INK2};font-weight:600;margin-top:8px'>{scope}</div>")
-
-    footer = (
-        E.email_footer_html(logo=20) +
-        f"<div style='font-family:{MONO};font-size:11px;color:{INK3};margin-top:8px;"
-        f"line-height:1.6'>The full report is attached as Excel and PDF.</div>")
-
-    return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-</head>
-<body style='margin:0;padding:0;background:{PAPER};-webkit-text-size-adjust:100%'>
-<center style='width:100%;background:{PAPER}'>
-<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{PAPER}'><tr>
-<td align='center' style='padding:26px 12px 48px'>
-<table role='presentation' width='680' cellpadding='0' cellspacing='0' style='width:680px;max-width:680px;background:{CARD};border:1px solid #DEDDE6;border-radius:16px;overflow:hidden;font-family:{UI};color:{INK}'>
-  <tr><td style='height:3px;line-height:3px;font-size:0;background:{VIOLET}'>&nbsp;</td></tr>
-  <tr><td style='padding:24px 32px 0'>{masthead}</td></tr>
-  <tr><td style='padding:18px 32px 4px'>{hero}</td></tr>
-  <tr><td style='padding:18px 32px 0'>{kpis}</td></tr>
-  <tr><td style='padding:26px 32px 6px;border-top:1px solid {LINE}'>
-    {_sec_head(VIOLET, 'Tasks', len(tasks))}
-    <div style='margin-top:14px;overflow-x:auto;-webkit-overflow-scrolling:touch'>{task_tbl}</div>
-    {_more_h}
-    </td></tr>
-  <tr><td style='padding:20px 32px 26px;border-top:1px solid {LINE};background:{TINT}'>{footer}</td></tr>
-</table>
-</td></tr></table></center></body></html>"""
+    footer = E.email_footer_html(logo=20) + "<div>The full report is attached as Excel and PDF.</div>"
+    return S.page(
+        S.masthead("Workload summary", f"{datetime.now():%Y-%m-%d %H:%M}", E._logo_tag(40))
+        + S.hero(kind, f"{S.esc(_tm_scope_label(res))} &middot; {S.esc(res.get('assignee_name') or res.get('assignee', ''))}")
+        + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
+            ("Tasks", res.get("count", 0), S.INK, ""),
+            ("Original estimate", f"{res.get('total_original_estimate', 0):g}h", S.BRAND_INK, ""),
+            ("Completed", f"{res.get('total_completed_work', 0):g}h", S.GREEN, "")]) + "</td></tr>"
+        + S.section("Tasks", listing + S.more(len(tasks) - cap, "see the attached files for the full list"), len(tasks))
+        + S.footer(footer), width=720, title="QA Studio — " + kind)
 
 
 def _tm_export_row(app, res):
