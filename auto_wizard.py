@@ -40,6 +40,19 @@ def state(app):
     return st
 
 
+def restart(app):
+    """Back to the first step with nothing ticked, for a new sign-in. What was
+    filled in stays; the "this is a test site" tick is asked for every time."""
+    st = state(app)
+    _cancel(st)
+    st.update(step=1, reached=1, entry=None, stay=False, left=DELAY, focused=set(),
+              snapshot={}, writing=False, show_log=False, case=None, editing=None,
+              accepted=None, stories={}, empty=set(), invalid=set(), run_accepted=None)
+    app._auto_live_confirm = False
+    app._auto_inspection_confirm_invalid = False
+    app._auto_invalid = set()
+
+
 # ── what each step holds ───────────────────────────────────────────────────
 
 def _text(app, attr):

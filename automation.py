@@ -570,6 +570,7 @@ def screen(app):
             # so the form keeps its scroll position and typed values).
             app.auto_live_inspection = bool(e.control.value)
             app._auto_live_confirm = False
+            app._save_git_creds()
             app._auto_inspection_confirm_invalid = False
             confirm_box.value = False
             confirm_error.visible = False

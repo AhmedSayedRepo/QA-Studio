@@ -1685,6 +1685,24 @@ class QAStudio:
                 setattr(self, _attr, self.creds.get(_key, "") or "")
             if not (self.auto_git_branch or "").strip():
                 self.auto_git_branch = "main"
+            # The source and the options too: __init__ read them from the shared file.
+            _asm = self.creds.get("auto_source_mode")
+            self.auto_source_mode = _asm if _asm in ("file", "ai") else "backend"
+            self.auto_test_case_file = self.creds.get("auto_test_case_file", "") or ""
+            self._auto_target = self.creds.get("auto_target", "") or "selenium"
+            for _key, _default in (("auto_live_inspection", True), ("auto_allow_unverified", False),
+                                   ("auto_only_automation", False), ("auto_env_creds", False),
+                                   ("auto_run_push", False), ("auto_ai_triage", False),
+                                   ("auto_git_public", False)):
+                setattr(self, _key, bool(self.creds.get(_key, _default)))
+            self.set_existing_mode(self.creds.get("auto_existing_mode") or
+                                   ("recheck" if self.creds.get("auto_reinspect_all") else "update"),
+                                   save=False)
+        except Exception:
+            pass
+        # Automation opens on its first step again, with no step ticked.
+        try:
+            auto_wizard.restart(self)
         except Exception:
             pass
         # Pull the shared, Admin-configured email settings (see _push_org_email
