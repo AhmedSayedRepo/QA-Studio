@@ -12,7 +12,7 @@ RELEASE_NOTE_KEYS = {'3.7.1': ('upd_note_tenants', 'upd_note_access', 'upd_note_
 # release.bat stamps this draft with the version entered at its prompt, so
 # release-note text never has to guess a version number in advance.
 PENDING_RELEASE_NOTE_KEYS = ("upd_note_bug_drafts", "upd_note_claude_link", "upd_note_site_explore",
-                             "upd_note_claude_phone")
+                             "upd_note_claude_phone", "upd_note_performance_page")
 
 FALLBACK_RELEASE_NOTE_KEYS = ("upd_note_release_general",)
 

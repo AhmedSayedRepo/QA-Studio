@@ -28,7 +28,9 @@ from perf import service
 from perf import har as har_import
 from perf import curl as curl_import
 from perf import report as perf_report
-from perf import token_prefetch
+from perf import reasons, token_prefetch
+from perf.registry import get_target
+from diagnostic_safety import mask_query_secrets
 from perf.models import DataSource, LoadProfile, WORKLOAD_PRESETS
 from perf.ports import PerfRunCancelled
 
@@ -69,6 +71,12 @@ CASES_SKELETON = [{
 }]
 
 _PERF_HISTORY_LIMIT = 20
+# Runs saved before this counted a journey's total as a request and a recorded
+# redirect as a failure, so their numbers can't be compared with today's.
+_PERF_COUNTING = 2
+# From here on the page asks before it starts a load.
+_BIG_USERS = 50
+_BIG_SECONDS = 1800
 
 
 def _get(app, key, default):
@@ -264,8 +272,9 @@ def _profile(app):
         thr["p99_ms"] = _f("_perf_p99", 0)
     if _f("_perf_min_rps", 0) > 0:                   # optional min throughput
         thr["min_throughput_rps"] = _f("_perf_min_rps", 0)
-    return LoadProfile(users=_i("_perf_users", 20), ramp_up_s=_i("_perf_ramp", 15),
-                       duration_s=_i("_perf_duration", 60),
+    return LoadProfile(users=max(1, _i("_perf_users", 20)),
+                       ramp_up_s=max(0, _i("_perf_ramp", 15)),
+                       duration_s=max(1, _i("_perf_duration", 60)),
                        pacing_ms=max(0, _i("_perf_pacing", 0)), thresholds=thr)
 
 
@@ -416,7 +425,7 @@ def _oversize(path, cap):
 def _build_current_scenarios(app):
     """Build PerfScenarios from the current source (HAR or cURL — both give exact
     requests), then apply the auth / parameterize / correlation transforms. Returns
-    a list, or None on a guard failure. Shared by 'Add to plan' and 'Generate & Emit'."""
+    a list, or None on a guard failure. Shared by 'Add to plan', Run and 'Save the plan'."""
     src = _get(app, "_perf_source", "har")
     if src == "curl":
         text = _get(app, "_perf_curl", "") or ""
@@ -470,7 +479,7 @@ def _add_worker(app):
         total = sum(s.request_count for s in basket)
         _logline(app, f"Added {len(scenarios)} scenario(s). Plan now holds "
                       f"{len(basket)} scenario(s), {total} request(s). Click "
-                      "“Generate & Emit” when ready.", "ok")
+                      "“Run the test” when ready.", "ok")
     except Exception as ex:
         _log_action_error(app, "add scenario", ex)
     finally:
@@ -478,59 +487,196 @@ def _add_worker(app):
         _queue_performance_refresh(app)
 
 
-def _emit_worker(app):
+def _workspace(app):
+    """The folder this run writes to: the chosen one, else a private temp folder."""
+    out = (_get(app, "_perf_out_dir", "") or "").strip() or _perf_tmp("qastudio_perf")
     try:
-        custom = (_get(app, "_perf_out_dir", "") or "").strip()
-        out = custom or _perf_tmp("qastudio_perf")
-        try:
-            os.makedirs(out, exist_ok=True)
-        except Exception as ex:
-            _logline(app, f"Can't use that output folder ({ex}); using a temp folder.", "warn")
-            out = _perf_tmp("qastudio_perf")
-            os.makedirs(out, exist_ok=True)
-        app._perf_out = out
-        _persist_out_dir(app)          # remember a typed folder too
-        _logline(app, strings.t("perf_log_workspace_ready"), "info")
+        os.makedirs(out, exist_ok=True)
+    except Exception as ex:
+        _logline(app, f"Can't use that output folder ({ex}); using a temp folder.", "warn")
+        out = _perf_tmp("qastudio_perf")
+        os.makedirs(out, exist_ok=True)
+    app._perf_out = out
+    _persist_out_dir(app)          # remember a typed folder too
+    _logline(app, strings.t("perf_log_workspace_ready"), "info")
+    return out
 
-        # Prefer the accumulated basket; otherwise build from the current source
-        # (keeps the simple single-source workflow working without Add-to-plan).
-        basket = list(_get(app, "_perf_basket", []) or [])
-        if basket:
-            scenarios = basket
-            _logline(app, strings.t("perf_log_combining_scenarios",
-                                    count=len(scenarios)), "info")
-        else:
-            scenarios = _build_current_scenarios(app)
-            if not scenarios:
-                return
 
-        target, paths = service.emit_scenarios(
-            scenarios, _profile(app), out, target_name="jmeter", data=_data(app))
-        for s in scenarios:
-            _logline(app, strings.t("perf_log_scenario_ready",
-                                    name=(s.title or s.id),
-                                    requests=s.request_count), "ok")
-        _logline(app, strings.t("perf_log_plan_created"), "ok")
-        if paths.data_csv:
-            _logline(app, f"Data CSV copied to the project (includes any secrets it "
-                          f"holds): {paths.data_csv}", "warn")
-        app._perf_paths = paths
-        app._perf_target = target
-        app._perf_profile = _profile(app)
-        ok, msg = target.preflight()
-        app._perf_can_run = ok
-        _logline(app, strings.t("perf_log_tools_ready") if ok else
-                 strings.t("perf_log_tools_not_ready", reason=msg),
-                 "ok" if ok else "warn")
-        if ok:
-            _logline(app, strings.t("perf_log_ready_to_run"), "info")
-        else:
-            _logline(app, strings.t("perf_log_install_tools"), "warn")
+def _plan_scenarios(app):
+    """What the test will do: the journeys collected in the plan, else the current
+    source. Read again for every run, so a change on the page always counts."""
+    scenarios = list(_get(app, "_perf_basket", []) or [])
+    if scenarios:
+        _logline(app, strings.t("perf_log_combining_scenarios", count=len(scenarios)), "info")
+    else:
+        scenarios = _build_current_scenarios(app)
+        if not scenarios:
+            return None
+    for s in scenarios:
+        _logline(app, strings.t("perf_log_scenario_ready", name=(s.title or s.id),
+                                requests=s.request_count), "ok")
+    app._perf_shared = service.shared_login(scenarios)
+    if app._perf_shared:
+        _logline(app, strings.t("pfx_shared_login"), "warn")
+    app._perf_hosts = service.hosts(scenarios)
+    return scenarios
+
+
+def _emit(app, target, scenarios, profile, data, out):
+    app._perf_paths = target.emit(scenarios, profile, out, data=data)
+    app._perf_target = target
+    app._perf_profile = profile
+    _logline(app, strings.t("perf_log_plan_created"), "ok")
+    if app._perf_paths.data_csv:
+        _logline(app, f"Data CSV copied to the project (includes any secrets it "
+                      f"holds): {app._perf_paths.data_csv}", "warn")
+
+
+def _emit_worker(app):
+    """Write the JMeter plan without running anything."""
+    try:
+        out = _workspace(app)
+        scenarios = _plan_scenarios(app)
+        if scenarios:
+            _emit(app, get_target("jmeter"), scenarios, _profile(app), _data(app), out)
+            _logline(app, strings.t("pfx_plan_saved", path=out), "ok")
     except Exception as ex:
         _log_action_error(app, "generate plan", ex)
     finally:
-        app._perf_running = False
-        _queue_performance_refresh(app)
+        _end_run(app)
+
+
+def _set_stage(app, stage):
+    app._perf_stage = stage
+    _queue_performance_refresh(app)
+
+
+def _stopped(app):
+    event = _get(app, "_perf_cancel_event", None)
+    return bool(event and event.is_set())
+
+
+def _end_run(app, notice="", detail=""):
+    """The run is over without a result: say why on the page, not only in the log."""
+    app._perf_notice = (notice, detail) if notice else None
+    app._perf_running = False
+    app._perf_cancelling = False
+    app._perf_cancel_event = None
+    app._perf_stage = ""
+    _queue_performance_refresh(app)
+
+
+def _is_big(profile, engines):
+    return bool(profile.users >= _BIG_USERS or profile.total_s >= _BIG_SECONDS or engines)
+
+
+def _start_worker(app, skip_trial=False):
+    """Run, first part: read the page into one job. A big load waits for a yes."""
+    try:
+        app._perf_stage = "prepare"
+        out = _workspace(app)
+        scenarios = _plan_scenarios(app)
+        if not scenarios:
+            _end_run(app, "pfx_no_requests")
+            return
+        profile = _profile(app)
+        job = {"out": out, "scenarios": scenarios, "profile": profile, "data": _data(app),
+               "engines": (_get(app, "_perf_remote_hosts", "") or "").strip(),
+               "skip_trial": skip_trial}
+    except Exception as ex:
+        _log_action_error(app, "prepare the test", ex)
+        _end_run(app, "pfx_run_failed", str(ex)[:300])
+        return
+    if _stopped(app):
+        _end_run(app, "perf_cancelled")
+    elif _is_big(profile, job["engines"]):
+        _end_run(app)                       # nothing runs while the question is open
+        _ask_big_load(app, job)
+    else:
+        _job_worker(app, job)
+
+
+def _start_job(app, job):
+    """The yes to a big load."""
+    if _get(app, "_perf_running", False):
+        return
+    app._perf_running = True
+    app._perf_cancelling = False
+    app._perf_cancel_event = threading.Event()
+    threading.Thread(target=_job_worker, args=(app, job), daemon=True).start()
+    _refresh_performance(app)
+
+
+def _ask_big_load(app, job):
+    profile = job["profile"]
+    where = ", ".join(_get(app, "_perf_hosts", [])[:3]) or strings.t("pfx_the_site")
+
+    def yes(e=None):
+        app._close_dialog()
+        _start_job(app, job)
+
+    def show():
+        app._show_dialog(ft.AlertDialog(
+            modal=True,
+            title=ft.Row([ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=20, color=T.AMBER),
+                          ft.Text(strings.t("pfx_big_title"), size=16, weight=ft.FontWeight.W_800,
+                                  color=T.INK)], spacing=9),
+            content=ft.Container(width=420, content=ft.Text(
+                strings.t("pfx_big_body", users=f"{profile.users:,}", hosts=where,
+                          time=_span(profile.total_s)),
+                size=13, color=T.INK_2, weight=ft.FontWeight.W_500)),
+            actions=[ghost_btn(strings.t("dlg_cancel"), on_click=lambda e: app._close_dialog(),
+                               ignore_ro=True),
+                     primary_btn(strings.t("pfx_big_yes"), on_click=yes)],
+            actions_alignment=ft.MainAxisAlignment.END,
+            shape=ft.RoundedRectangleBorder(radius=T.R_LG)))
+    app.ui_safe(show)
+
+
+def _job_worker(app, job):
+    """Run, second part: JMeter, one user through the journey, then the load."""
+    try:
+        import engine
+        _set_stage(app, "install")
+        jmeter = engine.ensure_jmeter(lambda msg, tone="dim": _logline(app, msg, tone),
+                                      lambda: _stopped(app))
+        if _stopped(app):
+            _end_run(app, "perf_cancelled")
+            return
+        if not jmeter:
+            _end_run(app, "pfx_no_jmeter" if engine._has_java() else "pfx_no_java")
+            return
+        target = get_target("jmeter")
+        if jmeter == engine.own_jmeter():
+            target.jmeter_path = jmeter
+
+        if not job["skip_trial"]:
+            _set_stage(app, "trial")
+            _logline(app, strings.t("pfx_log_trial"), "info")
+            app._perf_trial = trial = service.trial(
+                job["scenarios"], os.path.join(job["out"], "trial"), target, data=job["data"],
+                on_event=lambda ev: _jmeter_event(app, ev, errors_only=True),
+                cancel_check=lambda: _stopped(app))
+            if not trial.threshold_pass:
+                _logline(app, strings.t("pfx_trial_failed"), "err")
+                for f in trial.failures:
+                    _logline(app, f"{mask_query_secrets(f.label)}: {_why(f)}", "warn")
+                _end_run(app)
+                return
+            _logline(app, strings.t("pfx_log_trial_ok"), "ok")
+
+        _emit(app, target, job["scenarios"], job["profile"], job["data"], job["out"])
+        app._perf_ends = time.time() + job["profile"].total_s
+        _set_stage(app, "load")
+    except PerfRunCancelled:
+        _logline(app, strings.t("perf_cancelled"), "warn")
+        _end_run(app, "perf_cancelled")
+        return
+    except Exception as ex:
+        _log_action_error(app, "run", ex)
+        _end_run(app, "pfx_run_failed", str(ex)[:300])
+        return
+    _run_worker(app)
 
 
 # JMeter console noise we drop, and the bits we keep + colour, so the Activity
@@ -603,22 +749,21 @@ def _jm_tone(line):
     return event[1] if event else None
 
 
+def _jmeter_event(app, ev, errors_only=False):
+    friendly = _friendly_jmeter_line(ev.get("msg", ""))
+    if friendly is not None and (friendly[1] == "err" or not errors_only):
+        _logline(app, friendly[0], friendly[1])
+
+
 def _run_worker(app):
+    """The load itself, from the plan that was just written."""
+    notice = None
     try:
         _logline(app, strings.t("perf_log_run_started"), "info")
-
-        def _on(ev):
-            msg = str(ev.get("msg", "")).strip()
-            if not msg:
-                return
-            friendly = _friendly_jmeter_line(msg)
-            if friendly is not None:
-                _logline(app, friendly[0], friendly[1])
-
         hosts = (_get(app, "_perf_remote_hosts", "") or "").strip()
         cancel_event = _get(app, "_perf_cancel_event", None)
         res = service.run(app._perf_target, app._perf_paths, app._perf_profile,
-                          on_event=_on, remote_hosts=hosts,
+                          on_event=lambda ev: _jmeter_event(app, ev), remote_hosts=hosts,
                           cancel_check=(cancel_event.is_set if cancel_event else lambda: False))
         app._perf_result = res
         gate = {True: "PASS", False: "FAIL", None: "done"}[res.threshold_pass]
@@ -635,6 +780,7 @@ def _run_worker(app):
                         "p95": res.p95_ms, "err": res.error_rate * 100,
                         "rps": res.throughput_rps,
                         "users": profile.users, "duration": profile.duration_s,
+                        "counting": _PERF_COUNTING,
                         "report": getattr(res, "raw_report_dir", "")})
         if getattr(res, "failure_analysis", ()):
             try:
@@ -647,18 +793,17 @@ def _run_worker(app):
         _persist_perf_history(app)
     except PerfRunCancelled:
         _logline(app, strings.t("perf_cancelled"), "warn")
+        notice = ("perf_cancelled", "")
     except Exception as ex:
         _log_action_error(app, "run", ex)
+        notice = ("pfx_run_failed", str(ex)[:300])
     finally:
-        app._perf_running = False
-        app._perf_cancelling = False
-        app._perf_cancel_event = None
-        _queue_performance_refresh(app)
+        _end_run(app, *(notice or ()))
 
 
 def _preview_worker(app):
     """Build scenarios from the current source and list the parsed requests, WITHOUT
-    emitting — a sanity check before Generate & Emit."""
+    sending any of them — a sanity check before the run."""
     try:
         scenarios = _build_current_scenarios(app)
         if not scenarios:
@@ -670,8 +815,7 @@ def _preview_worker(app):
                 if getattr(r, "is_wait", False):
                     continue
                 _logline(app, f"  {r.method} {r.url}", "dim")
-        _logline(app, "Preview only — nothing emitted. Click Generate & Emit to build the "
-                      "plan.", "ok")
+        _logline(app, "Preview only: nothing was sent to the site.", "ok")
     except Exception as ex:
         _log_action_error(app, "preview", ex)
     finally:
@@ -699,14 +843,11 @@ def _report_meta(app):
                     f"alt='QA Studio' style='display:block;border:0;border-radius:8px' />")
     except Exception:
         logo = ""
-    src = _get(app, "_perf_source", "plan")
-    src_label = {"plan": strings.t("perf_src_plan"), "json": strings.t("perf_src_json"),
-                 "har": strings.t("perf_src_har")}.get(src, src)
-    scope = (_get(app, "_perf_base_url", "") or "").strip()
+    src_label = "cURL" if _get(app, "_perf_source", "har") == "curl" else strings.t("perf_src_har")
+    scope = ", ".join((_get(app, "_perf_hosts", None) or [])[:3])
     if not scope:
         scope = strings.t("perf_scope_load_test", src=src_label)
-    return {"title": strings.t("perf_report_title"), "scope": scope,
-            "source": src_label, "base_url": _get(app, "_perf_base_url", ""),
+    return {"title": strings.t("perf_report_title"), "scope": scope, "source": src_label,
             "target": "JMeter", "logo_html": logo,
             "footer_label": _footer_label()}
 
@@ -831,34 +972,137 @@ def _stat(label, value, tip, color=None):
         padding=ft.Padding.symmetric(vertical=10, horizontal=12), expand=1)
 
 
-def _result_card(r):
-    """Last-result panel: a PASS/FAIL badge over two rows of metric tiles."""
-    gate_txt, gate_col, gate_bg = {
-        True: ("PASS", T.GREEN, T.GREEN_SOFT if hasattr(T, "GREEN_SOFT") else T.CARD_2),
-        False: ("FAIL", T.RED, T.CARD_2),
-        None: ("COMPLETED", T.INK_2, T.CARD_2),
-    }[r.threshold_pass]
-    err_col = T.RED if r.error_rate > 0 else T.GREEN
-    badge = ft.Container(
-        ft.Text(gate_txt, size=12, weight=ft.FontWeight.BOLD, color=gate_col),
-        bgcolor=gate_bg, border=ft.Border.all(1, gate_col), border_radius=T.R_SM,
-        padding=ft.Padding.symmetric(vertical=4, horizontal=12),
-        tooltip=(strings.t("perf_badge_pass_tip") if r.threshold_pass
-                 else strings.t("perf_badge_fail_tip") if r.threshold_pass is False
-                 else strings.t("perf_badge_none_tip")))
-    return card(ft.Column([
-        ft.Row([sec_head("5", strings.t("perf_sec_last_result")), ft.Container(expand=True), badge],
+def _span(seconds):
+    """Seconds as short words: 45 sec, 10 min, 2 hr 5 min."""
+    return _friendly_duration("%d:%d:%d" % (seconds // 3600, seconds // 60 % 60, seconds % 60))
+
+
+def _why(group):
+    """Why these requests failed, in the page's language."""
+    key, values = reasons.reason(group)
+    return values["detail"] if key == "other" else strings.t("pfx_why_" + key, **values)
+
+
+def _verdict_text(res, profile):
+    """The sentence under the badge. It reads the same checks as the badge."""
+    checks = profile.checks(res) if profile else []
+    if not checks:
+        return strings.t("pfx_verdict_none")
+    failed = []
+    for key, limit, got, ok in checks:
+        if not ok:
+            pct = key == "error_rate"
+            failed.append(strings.t("pfx_over_" + key, got=(f"{got * 100:.1f}" if pct else
+                                                            f"{got:.1f}" if key.startswith("min_") else f"{got:.0f}"),
+                                    limit=f"{limit * 100 if pct else limit:g}"))
+    return " ".join(failed) if failed else strings.t("pfx_verdict_pass")
+
+
+def _title(text):
+    return ft.Text(text, size=12.5, weight=ft.FontWeight.BOLD, color=T.INK)
+
+
+def _note(text, tone="amber", detail="", action=None):
+    color, soft = {"red": (T.RED, T.RED_SOFT), "amber": (T.AMBER, T.AMBER_SOFT),
+                   "green": (T.GREEN, T.GREEN_SOFT)}.get(tone, (T.VIOLET_INK, T.VIOLET_SOFT))
+    lines = [ft.Text(text, size=12.5, color=T.INK, weight=ft.FontWeight.W_600, selectable=True)]
+    if detail:
+        lines.append(ft.Text(detail, size=11.5, color=T.INK_2, selectable=True))
+    if action is not None:
+        lines.append(ft.Container(ft.Row([action]), padding=ft.Padding.only(top=6)))
+    icon = {"green": ft.Icons.CHECK_CIRCLE_OUTLINE, "red": ft.Icons.ERROR_OUTLINE}.get(
+        tone, ft.Icons.INFO_OUTLINE)
+    return ft.Container(
+        ft.Row([ft.Icon(icon, size=17, color=color),
+                ft.Column(lines, spacing=3, tight=True, expand=True)],
+               spacing=10, vertical_alignment=ft.CrossAxisAlignment.START),
+        bgcolor=soft, border_radius=T.R, padding=ft.Padding.symmetric(vertical=10, horizontal=12))
+
+
+def _clock(seconds):
+    m, s = divmod(int(round(seconds)), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _run_chart(title, points, value, text):
+    """One measure over the run, a column for each moment. Time runs from left to
+    right in every language. A column is red when requests failed in it."""
+    values = [value(p) for p in points]
+    top = max(values) or 1
+    columns = []
+    for p, v in zip(points, values):
+        tip = f"{_clock(p.start_s)}  {text(v)}\n" + strings.t("pfx_chart_users", n=p.users)
+        if p.errors:
+            tip += "\n" + strings.t("pfx_chart_failed", n=p.errors)
+        columns.append(ft.Container(
+            ft.Container(height=max(2, v / top * 88), bgcolor=(T.RED if p.errors else T.VIOLET),
+                         border_radius=ft.BorderRadius.only(top_left=3, top_right=3)),
+            height=92, expand=1, tooltip=tip, alignment=ft.Alignment.BOTTOM_CENTER))
+    end = points[-1].start_s + points[-1].width_s
+    axis = lambda t: ft.Text(t, size=10.5, color=T.INK_3)
+    return ft.Container(ft.Column([
+        ft.Row([ft.Container(_title(title), expand=True),
+                ft.Text(strings.t("pfx_chart_top", value=text(top)), size=11, color=T.INK_3)],
                vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ft.Container(
+            ft.Row(columns, spacing=2, rtl=False, vertical_alignment=ft.CrossAxisAlignment.END),
+            border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER))),
+        ft.Row([axis("0:00"), ft.Container(expand=True), axis(_clock(end))], rtl=False),
+    ], spacing=6), bgcolor=T.CARD_2, border=ft.Border.all(1, T.BORDER), border_radius=T.R,
+        padding=ft.Padding.symmetric(vertical=10, horizontal=12))
+
+
+def _failure_rows(failures, limit=6):
+    rows = []
+    for f in (failures or [])[:limit]:
+        rows.append(ft.Container(
+            ft.Row([
+                ft.Column([
+                    ft.Text(mask_query_secrets(f.label), size=12, weight=ft.FontWeight.W_600,
+                            color=T.INK, selectable=True, max_lines=2, rtl=False),
+                    ft.Text(_why(f), size=11.5, color=T.INK_2, selectable=True),
+                ], spacing=2, tight=True, expand=True),
+                ft.Text(f"× {f.count:,}", size=12, weight=ft.FontWeight.BOLD, color=T.RED),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.START),
+            bgcolor=T.CARD_2, border=ft.Border.all(1, T.BORDER), border_radius=T.R,
+            padding=ft.Padding.symmetric(vertical=8, horizontal=12)))
+    more = len(failures or []) - limit
+    if more > 0:
+        rows.append(ft.Text(strings.t("pfx_more_in_report", n=more), size=11, color=T.INK_3))
+    return ft.Column(rows, spacing=6)
+
+
+def _slowest_rows(per_request, limit=5):
+    slow = sorted(per_request or [], key=lambda q: q.p95_ms, reverse=True)[:limit]
+    top = max((q.p95_ms for q in slow), default=0) or 1
+    rows = []
+    for q in slow:
+        rows.append(ft.Column([
+            ft.Row([ft.Text(mask_query_secrets(q.label), size=12, color=T.INK, expand=True,
+                            weight=ft.FontWeight.W_600, no_wrap=True, max_lines=1, rtl=False,
+                            overflow=ft.TextOverflow.ELLIPSIS, tooltip=mask_query_secrets(q.label)),
+                    ft.Text(f"{q.p95_ms:.0f} ms", size=12, color=T.INK_2,
+                            weight=ft.FontWeight.BOLD)], spacing=10),
+            ft.ProgressBar(value=q.p95_ms / top, color=T.VIOLET, bgcolor=T.CARD_2,
+                           bar_height=6, border_radius=3),
+        ], spacing=4, tight=True))
+    return ft.Column(rows, spacing=9)
+
+
+def _result_parts(r, profile):
+    """The finished run: verdict, main numbers, two charts, the slowest requests
+    and why requests failed."""
+    gate, tone = {True: ("pfx_badge_pass", "green"), False: ("pfx_badge_fail", "red"),
+                  None: ("pfx_badge_none", "violet")}[r.threshold_pass]
+    err_col = T.RED if r.error_rate > 0 else T.GREEN
+    parts = [
+        _note(strings.t(gate), tone, _verdict_text(r, profile)),
         ft.Container(height=12),
         ft.Row([
-            _stat(strings.t("perf_stat_p50"), f"{r.p50_ms:.0f} ms",
-                  strings.t("perf_stat_p50_tip")),
-            _stat("p90", f"{r.p90_ms:.0f} ms",
-                  strings.t("perf_stat_p90_tip")),
-            _stat("p95", f"{r.p95_ms:.0f} ms",
-                  strings.t("perf_stat_p95_tip"), T.VIOLET),
-            _stat("p99", f"{r.p99_ms:.0f} ms",
-                  strings.t("perf_stat_p99_tip")),
+            _stat(strings.t("perf_stat_p50"), f"{r.p50_ms:.0f} ms", strings.t("perf_stat_p50_tip")),
+            _stat("p95", f"{r.p95_ms:.0f} ms", strings.t("perf_stat_p95_tip"), T.VIOLET),
+            _stat("p99", f"{r.p99_ms:.0f} ms", strings.t("perf_stat_p99_tip")),
         ], spacing=10),
         ft.Container(height=10),
         ft.Row([
@@ -866,12 +1110,26 @@ def _result_card(r):
                   strings.t("perf_stat_throughput_tip")),
             _stat(strings.t("perf_stat_error_rate"), f"{r.error_rate * 100:.1f}%",
                   strings.t("perf_stat_error_rate_tip"), err_col),
-            _stat(strings.t("perf_stat_samples"), f"{r.samples}",
-                  strings.t("perf_stat_samples_tip")),
-            _stat(strings.t("perf_stat_errors"), f"{r.errors}",
-                  strings.t("perf_stat_errors_tip"), err_col),
+            _stat(strings.t("pfx_requests"), f"{r.samples:,}", strings.t("perf_stat_samples_tip")),
         ], spacing=10),
-    ], spacing=0))
+    ]
+    if len(r.timeline or []) >= 3:
+        parts += [
+            ft.Container(height=14),
+            _run_chart(strings.t("pfx_chart_time"), r.timeline, lambda p: p.p95_ms, lambda v: f"{v:.0f} ms"),
+            ft.Container(height=10),
+            _run_chart(strings.t("pfx_chart_rps"), r.timeline, lambda p: p.rps, lambda v: f"{v:.1f}/s"),
+            ft.Container(height=5),
+            ft.Text(strings.t("pfx_chart_note_red" if r.errors else "pfx_chart_note"),
+                    size=11, color=T.INK_3),
+        ]
+    if r.failures:
+        parts += [ft.Container(height=16), _title(strings.t("pfx_why_title")),
+                  ft.Container(height=8), _failure_rows(r.failures)]
+    if r.per_request:
+        parts += [ft.Container(height=16), _title(strings.t("pfx_slowest")),
+                  ft.Container(height=8), _slowest_rows(r.per_request)]
+    return parts
 
 
 def screen(app, _fragment=False):
@@ -889,7 +1147,6 @@ def screen(app, _fragment=False):
     _ensure_perf_history(app)
 
     running = bool(_get(app, "_perf_running", False))
-    can_run = bool(_get(app, "_perf_can_run", False))
 
     # Seed numeric defaults so the app's _auto_field (which reads getattr(attr))
     # shows sensible starting values instead of blanks on first open.
@@ -954,7 +1211,7 @@ def screen(app, _fragment=False):
         if _get(app, "_perf_running", False):
             return
         app._perf_running = True
-        app._perf_result = None
+        app._perf_stage = "prepare"
         threading.Thread(target=_emit_worker, args=(app,), daemon=True).start()
         _refresh_performance(app)
 
@@ -987,13 +1244,15 @@ def screen(app, _fragment=False):
             app._perf_can_run = False
             _refresh_performance(app)
 
-    def do_run(e=None):
-        if _get(app, "_perf_running", False) or not _get(app, "_perf_paths", None):
+    def do_run(e=None, skip_trial=False):
+        if any(_get(app, k, False) for k in ("_perf_running", "_perf_adding", "_perf_tok_running")):
             return
         app._perf_running = True
         app._perf_cancelling = False
         app._perf_cancel_event = threading.Event()
-        threading.Thread(target=_run_worker, args=(app,), daemon=True).start()
+        app._perf_result = app._perf_trial = app._perf_notice = None
+        app._perf_stage = "prepare"
+        threading.Thread(target=_start_worker, args=(app, skip_trial), daemon=True).start()
         _refresh_performance(app)
 
     def do_cancel(e=None):
@@ -1328,7 +1587,8 @@ def screen(app, _fragment=False):
         """Collapsible advanced block. Its open/closed state survives the
         screen's frequent partial refreshes (log lines rebuild the panels)."""
         state_attr = "_perf_adv_open_" + key
-        opened = bool(_get(app, state_attr, False) or has_value)
+        opened = _get(app, state_attr, None)
+        opened = bool(has_value if opened is None else opened)
 
         def _changed(e):
             try:
@@ -1349,7 +1609,10 @@ def screen(app, _fragment=False):
     def _has(*attrs):
         return any(str(_get(app, a_, "") or "").strip() for a_ in attrs)
 
-    # ── 1  Scenario source ───────────────────────────────────────────────────
+    def _set(*attrs):
+        return any(str(_get(app, a_, "") or "0").strip() not in ("0", "0.0") for a_ in attrs)
+
+    # ── 1  Journey (its card is put together below, after the folded parts) ──
     source_row = [ft.Container(ft.Column([
         field_label(strings.t("perf_lbl_source"), info=strings.t("au_pf_source_info")),
         _desc(strings.t("pfx_d_source")),
@@ -1374,13 +1637,17 @@ def screen(app, _fragment=False):
                         strings.t("pfx_d_tokvar"), info=strings.t("au_pf_tokvar_info"))),
         ]
         return [
-            ft.Container(height=14),
             _field(strings.t("pfx_l_auth"), "_perf_auth", strings.t("perf_ph_auth"),
                    strings.t("pfx_d_auth"), info=strings.t("au_pf_auth_info"),
                    optional=True),
             ft.Container(height=14),
-            _advanced("source", strings.t("pfx_adv"), strings.t("pfx_adv_sub"), adv,
-                      _has("_perf_param", "_perf_corr", "_perf_login_curl")),
+            _field(strings.t("perf_lbl_data_csv"), "_perf_data_path",
+                   strings.t("perf_ph_data_csv"), strings.t("pfx_d_csv"),
+                   info=strings.t("au_pf_datacsv_info"), optional=True,
+                   trailing=ghost_btn(strings.t("perf_btn_browse"), icon=ft.Icons.FOLDER_OPEN,
+                                      on_click=do_browse, ignore_ro=True)),
+            ft.Container(height=14),
+            *adv,
         ]
 
     if src == "curl":
@@ -1388,7 +1655,8 @@ def screen(app, _fragment=False):
             ft.Container(height=14),
             _area(strings.t("perf_opt_curl"), curl_box, strings.t("pfx_d_curl"),
                   optional=False),
-        ] + _advanced_fields()
+        ]
+        filter_fields = []
     else:  # har (default)
         source_body = [
             ft.Container(height=14),
@@ -1397,18 +1665,13 @@ def screen(app, _fragment=False):
                    info=strings.t("au_pf_har_info"),
                    trailing=ghost_btn(strings.t("au_pf_browse_har"), icon=ft.Icons.UPLOAD_FILE,
                                       on_click=do_browse_har, ignore_ro=True)),
-            ft.Container(height=12),
+        ]
+        filter_fields = [
             _field(strings.t("perf_lbl_only_domains"), "_perf_har_domains",
                    "app.example.com, api.example.com", strings.t("pfx_d_domains"),
                    info=strings.t("au_pf_domains_info"), optional=True),
-        ] + _advanced_fields()
-
-    cases_card = card(ft.Column([
-        _head("1", strings.t("perf_sec_scenario_source"), strings.t("pfx_sub_source")),
-        ft.Container(height=14),
-        ft.Row(source_row, spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
-        *source_body,
-    ], spacing=0))
+            ft.Container(height=14),
+        ]
 
     # ── 2  Load profile ──────────────────────────────────────────────────────
     preset = ft.Dropdown(
@@ -1447,19 +1710,25 @@ def screen(app, _fragment=False):
             tf.on_change = _chg
         return col
 
+    busy = running or any(_get(app, k, False) for k in ("_perf_adding", "_perf_tok_running"))
+    if running:
+        cancelling = bool(_get(app, "_perf_cancelling", False))
+        run_row = [danger_btn(strings.t("perf_btn_stopping") if cancelling else strings.t("perf_btn_stop"),
+                              icon=ft.Icons.STOP_CIRCLE_OUTLINED, on_click=do_cancel, disabled=cancelling)]
+    else:
+        run_row = [primary_btn(strings.t("pfx_run"), icon=ft.Icons.PLAY_ARROW, on_click=do_run,
+                               disabled=busy)]
+    run_row.append(_tip(ghost_btn(strings.t("pfx_save_plan"), icon=ft.Icons.SAVE_ALT, on_click=do_emit,
+                                  disabled=busy, ignore_ro=True), strings.t("pfx_save_plan_tip")))
+
     load_card = card(ft.Column([
-        _head("2", strings.t("perf_sec_load_profile"), strings.t("pfx_sub_load")),
+        _head("2", strings.t("pfx_step_load"), strings.t("pfx_sub_load")),
         ft.Container(height=14),
-        ft.Row([
-            ft.Container(ft.Column([
-                field_label(strings.t("perf_lbl_preset"), info=strings.t("perf_preset_hint")),
-                _desc(strings.t("pfx_d_preset")),
-                ft.Container(preset, padding=ft.Padding.only(top=4)),
-            ], spacing=0), expand=2),
-            ft.Container(_field(strings.t("perf_lbl_pacing"), "_perf_pacing", "0",
-                                strings.t("pfx_d_pacing"),
-                                info=strings.t("perf_info_pacing")), expand=1),
-        ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+        ft.Row([ft.Container(ft.Column([
+            field_label(strings.t("perf_lbl_preset"), info=strings.t("perf_preset_hint")),
+            _desc(strings.t("pfx_d_preset")),
+            ft.Container(preset, padding=ft.Padding.only(top=4)),
+        ], spacing=0), expand=1)]),
         ft.Container(height=12),
         _row(_live(_field(strings.t("perf_lbl_users"), "_perf_users", "20",
                           strings.t("pfx_d_users"), info=strings.t("perf_info_users"))),
@@ -1481,34 +1750,24 @@ def screen(app, _fragment=False):
                     strings.t("pfx_d_p95"), info=strings.t("perf_info_p95_budget")),
              _field(strings.t("perf_lbl_max_error"), "_perf_err", "1",
                     strings.t("pfx_d_err"), info=strings.t("perf_info_max_error"))),
-        ft.Container(height=12),
-        _row(_field(strings.t("pfx_l_p99"), "_perf_p99", "0", strings.t("pfx_d_p99"),
-                    info=strings.t("perf_info_p99_budget"), optional=True),
-             _field(strings.t("pfx_l_rps"), "_perf_min_rps", "0", strings.t("pfx_d_rps"),
-                    info=strings.t("perf_info_min_throughput"), optional=True)),
         ft.Container(height=14),
         _advanced("engines", strings.t("pfx_adv_engines"), strings.t("pfx_adv_engines_sub"), [
+            _row(_field(strings.t("pfx_l_p99"), "_perf_p99", "0", strings.t("pfx_d_p99"),
+                        info=strings.t("perf_info_p99_budget"), optional=True),
+                 _field(strings.t("pfx_l_rps"), "_perf_min_rps", "0", strings.t("pfx_d_rps"),
+                        info=strings.t("perf_info_min_throughput"), optional=True)),
+            ft.Container(height=12),
+            _field(strings.t("perf_lbl_pacing"), "_perf_pacing", "0", strings.t("pfx_d_pacing"),
+                   info=strings.t("perf_info_pacing"), optional=True),
+            ft.Container(height=12),
             _field(strings.t("pfx_l_engines"), "_perf_remote_hosts",
                    "10.0.0.5, 10.0.0.6", strings.t("pfx_d_engines"),
                    info=strings.t("au_pf_engines_info"), optional=True),
-        ], _has("_perf_remote_hosts")),
-    ], spacing=0))
-
-    # ── 3  Data & output ─────────────────────────────────────────────────────
-    data_card = card(ft.Column([
-        _head("3", strings.t("pfx_sec_data"), strings.t("pfx_sub_data")),
-        ft.Container(height=14),
-        _field(strings.t("perf_lbl_data_csv"), "_perf_data_path",
-               strings.t("perf_ph_data_csv"), strings.t("pfx_d_csv"),
-               info=strings.t("au_pf_datacsv_info"), optional=True,
-               trailing=ghost_btn(strings.t("perf_btn_browse"), icon=ft.Icons.FOLDER_OPEN,
-                                  on_click=do_browse, ignore_ro=True)),
-        ft.Container(height=14),
-        _field(strings.t("pfx_l_out"), "_perf_out_dir",
-               strings.t("perf_ph_output_folder"), strings.t("pfx_d_out"),
-               info=strings.t("au_pf_output_info"), optional=True,
-               trailing=ghost_btn(strings.t("perf_btn_choose_folder"), icon=ft.Icons.FOLDER_OPEN,
-                                  on_click=do_browse_out, ignore_ro=True)),
+        ], _has("_perf_remote_hosts") or _set("_perf_p99", "_perf_min_rps")),
+        ft.Container(height=16),
+        ft.Row(run_row, spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ft.Container(height=8),
+        hint(strings.t("pfx_run_hint")),
     ], spacing=0))
 
     # ---- Prepare auth tokens (optional): log a users CSV in, collect a per-user
@@ -1544,8 +1803,9 @@ def screen(app, _fragment=False):
             tf.on_change = lambda e, a=attr, ff=tf: setattr(app, a, ff.value)
         return ft.Column([field_label(label, info=info),
                           ft.Container(tf, padding=ft.Padding.only(top=4))], spacing=0)
-    token_card = card(ft.ExpansionTile(
-        title=sec_head("A", strings.t("perf_sec_prepare_tokens")),
+    token_block = ft.Container(ft.ExpansionTile(
+        title=ft.Text(strings.t("perf_sec_prepare_tokens"), size=12.5,
+                      weight=ft.FontWeight.BOLD, color=T.INK),
         subtitle=ft.Text(strings.t("perf_tokens_summary"), size=11,
                          color=T.INK_3, weight=ft.FontWeight.W_500),
         controls=[ft.Column([
@@ -1625,71 +1885,25 @@ def screen(app, _fragment=False):
         expanded=bool(tok_running or _get(app, "_perf_tok_csv", "")
                       or _get(app, "_perf_tok_login_har", "")),
         maintain_state=True, dense=True,
-        tile_padding=ft.Padding.all(0),
-        controls_padding=ft.Padding.only(top=4),
+        tile_padding=ft.Padding.symmetric(horizontal=12),
+        controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
         text_color=T.INK, collapsed_text_color=T.INK,
-        icon_color=T.VIOLET_INK, collapsed_icon_color=T.INK_3))
+        icon_color=T.VIOLET_INK, collapsed_icon_color=T.INK_3),
+        bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER), border_radius=T.R)
 
     basket = list(_get(app, "_perf_basket", []) or [])
     adding = bool(_get(app, "_perf_adding", False))
-    _emit_label = (strings.t("perf_emit") + (f" ({len(basket)})" if basket else ""))
-    btns = [
-        _tip(primary_btn(_emit_label, on_click=do_emit, disabled=running or adding),
-             "Build the JMeter plan from the basket (or, if empty, the current source). "
-             "Does NOT run the test yet."),
-        _tip(ghost_btn(strings.t("perf_btn_adding") if adding else strings.t("perf_btn_add_plan"), icon=ft.Icons.ADD,
-                       on_click=do_add, disabled=adding or running, ignore_ro=True),
-             "Add the current source's scenarios to the plan, then switch source / import "
-             "another and add again to combine them into one load test."),
+    plan_btns = [
         _tip(ghost_btn(strings.t("perf_btn_preview"), icon=ft.Icons.VISIBILITY_OUTLINED, on_click=do_preview,
-                       disabled=running or bool(_get(app, "_perf_previewing", False)),
-                       ignore_ro=True),
-             "List the parsed requests in the Activity log without emitting — a sanity "
-             "check before Generate & Emit."),
+                       disabled=busy or bool(_get(app, "_perf_previewing", False)),
+                       ignore_ro=True), strings.t("pfx_preview_tip")),
+        _tip(ghost_btn(strings.t("perf_btn_adding") if adding else strings.t("perf_btn_add_plan"), icon=ft.Icons.ADD,
+                       on_click=do_add, disabled=busy, ignore_ro=True), strings.t("pfx_add_tip")),
     ]
-    if _get(app, "_perf_paths", None):
-        btns.append(_tip(green_btn(strings.t("perf_btn_run_jmeter"), on_click=do_run,
-                                   disabled=running or not can_run, ignore_ro=True),
-                         strings.t("perf_tip_run_jmeter")))
-        if running:
-            cancelling = bool(_get(app, "_perf_cancelling", False))
-            btns.append(_tip(
-                danger_btn(strings.t("perf_btn_stopping") if cancelling
-                           else strings.t("perf_btn_stop"),
-                           icon=ft.Icons.STOP_CIRCLE_OUTLINED, on_click=do_cancel,
-                           disabled=cancelling),
-                strings.t("perf_btn_stop")))
-        btns.append(_tip(ghost_btn(strings.t("perf_btn_open_folder"), on_click=do_open, ignore_ro=True),
-                         strings.t("perf_tip_open_folder")))
-    _res = _get(app, "_perf_result", None)
-    if running:
-        _exec_text, _exec_color, _exec_bg = (
-            strings.t("perf_execute_running"), T.VIOLET_INK, T.VIOLET_SOFT)
-    elif _get(app, "_perf_paths", None) and can_run:
-        _exec_text, _exec_color, _exec_bg = (
-            strings.t("perf_execute_ready"), T.GREEN, T.GREEN_SOFT)
-    else:
-        _exec_text, _exec_color, _exec_bg = (
-            strings.t("perf_execute_draft"), T.INK_3, T.CARD_2)
-    execution_badge = ft.Container(
-        ft.Text(_exec_text, size=10.5, weight=ft.FontWeight.BOLD,
-                color=_exec_color),
-        bgcolor=_exec_bg, border=ft.Border.all(1, _exec_color),
-        border_radius=T.R_SM,
-        padding=ft.Padding.symmetric(vertical=4, horizontal=10))
-    action_card = card(ft.Column([
-        ft.Row([sec_head("4", strings.t("perf_sec_execute")),
-                ft.Container(expand=True), execution_badge],
-               vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        ft.Container(height=8),
-        hint(strings.t("perf_execute_hint")),
-        ft.Container(height=12),
-        ft.Row(btns, spacing=10, wrap=True),
-    ], spacing=0))
 
-    # "In this plan" basket — scenarios accumulated across sources/imports; all
-    # get emitted into ONE JMeter plan (one thread group each).
-    basket_card = None
+    # "In this plan": journeys added from several sources. Every user does them all,
+    # one after the other.
+    basket_block = None
     if basket:
         rows = []
         for i, s in enumerate(basket):
@@ -1708,8 +1922,8 @@ def screen(app, _fragment=False):
                 bgcolor=T.CARD_2, border=ft.Border.all(1, T.BORDER), border_radius=T.R,
                 padding=ft.Padding.only(left=12, right=4, top=2, bottom=2)))
         total_req = sum(s.request_count for s in basket)
-        basket_card = card(ft.Column([
-            ft.Row([sec_head("≡", strings.t("perf_sec_in_plan")), ft.Container(expand=True),
+        basket_block = ft.Column([
+            ft.Row([_title(strings.t("perf_sec_in_plan")), ft.Container(expand=True),
                     _tip(ghost_btn(strings.t("perf_btn_clear_all"), icon=ft.Icons.DELETE_OUTLINE,
                                    on_click=do_clear_basket, ignore_ro=True),
                          strings.t("perf_tip_clear_all"))],
@@ -1717,15 +1931,68 @@ def screen(app, _fragment=False):
             ft.Container(height=10),
             ft.Column(rows, spacing=8),
             ft.Container(height=8),
-            hint(strings.t("perf_plan_summary", scenarios=len(basket), requests=total_req)),
-        ], spacing=0))
+            hint(strings.t("pfx_plan_summary", scenarios=len(basket), requests=total_req)),
+        ], spacing=0)
 
-    left_children = [cases_card, load_card, data_card, token_card]
-    if basket_card is not None:
-        left_children.append(basket_card)
-    left_children.append(action_card)
-    if _res is not None:
-        left_children.append(_result_card(_res))
+    journey_children = [
+        _head("1", strings.t("pfx_step_journey"), strings.t("pfx_sub_source")),
+        ft.Container(height=14),
+        ft.Row(source_row, spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+        *source_body,
+    ]
+    if _get(app, "_perf_shared", None):
+        journey_children += [ft.Container(height=12), _note(strings.t("pfx_shared_login"))]
+    if basket_block is not None:
+        journey_children += [ft.Container(height=16), basket_block]
+    journey_children += [
+        ft.Container(height=14),
+        _advanced("source", strings.t("pfx_adv"), strings.t("pfx_adv_sub"),
+                  filter_fields + _advanced_fields() + [
+                      ft.Container(height=14), token_block,
+                      ft.Container(height=14), ft.Row(plan_btns, spacing=10, wrap=True)],
+                  tok_running or _has("_perf_param", "_perf_corr", "_perf_login_curl", "_perf_auth",
+                                      "_perf_data_path", "_perf_har_domains", "_perf_tok_csv")),
+    ]
+
+    # ── 3  Result ────────────────────────────────────────────────────────────
+    _res = _get(app, "_perf_result", None)
+    trial = _get(app, "_perf_trial", None)
+    notice = _get(app, "_perf_notice", None)
+    if running:
+        stage = _get(app, "_perf_stage", "") or "prepare"
+        text = strings.t("pfx_stage_" + stage)
+        if stage == "load":
+            text = strings.t("pfx_stage_load", time=time.strftime(
+                "%H:%M", time.localtime(_get(app, "_perf_ends", None) or time.time())))
+        result_children = [
+            ft.Row([ft.Text(text, size=12.5, color=T.INK, weight=ft.FontWeight.W_600, expand=True)]),
+            ft.Container(height=10),
+            ft.ProgressBar(color=T.VIOLET, bgcolor=T.CARD_2, bar_height=6, border_radius=3),
+        ]
+    elif _res is not None:
+        result_children = _result_parts(_res, _get(app, "_perf_profile", None))
+    elif trial is not None and not trial.threshold_pass:
+        result_children = [
+            _note(strings.t("pfx_trial_failed"), "red", strings.t("pfx_trial_failed_d")),
+            ft.Container(height=10),
+            _failure_rows(trial.failures),
+            ft.Container(height=12),
+            ft.Row([_tip(ghost_btn(strings.t("pfx_load_anyway"), icon=ft.Icons.PLAY_ARROW,
+                                   on_click=lambda e: do_run(skip_trial=True), disabled=busy),
+                         strings.t("pfx_load_anyway_tip"))]),
+        ]
+    elif not notice:
+        result_children = [ft.Text(strings.t("pfx_result_empty"), size=12, color=T.INK_3,
+                                   weight=ft.FontWeight.W_500)]
+    else:
+        result_children = []
+    if notice and not running:
+        result_children = [_note(strings.t(notice[0]),
+                                 "amber" if notice[0] in ("perf_cancelled", "pfx_no_requests") else "red",
+                                 notice[1]),
+                           ft.Container(height=12 if result_children else 0)] + result_children
+
+    if _res is not None and not running:
         emailing = bool(_get(app, "_perf_emailing", False))
         # Email UI mirrors regression / sprint plan: searchable recipient picker
         # (team members + custom emails) with the Send button as its trailing
@@ -1749,23 +2016,32 @@ def screen(app, _fragment=False):
                 ghost_btn(strings.t("au_pf_open_jmeter_report"), icon=ft.Icons.INSERT_CHART_OUTLINED,
                           on_click=do_open_report, ignore_ro=True),
                 "Open JMeter's full interactive dashboard (charts over time)."))
-        report_card = card(ft.Column([
-            sec_head("6", strings.t("au_pf_report")),
-            ft.Container(height=8),
-            hint(strings.t("pfx_report_hint")),
-            ft.Container(height=12),
-            ft.Row(open_btns, spacing=10, wrap=True),
+        open_btns += [
+            _tip(ghost_btn(strings.t("au_pf_export_qa_report"), icon=ft.Icons.DOWNLOAD,
+                           on_click=do_export_report, ignore_ro=True),
+                 "Save QA Studio's one-page HTML report to your computer."),
+            _tip(ghost_btn(strings.t("perf_btn_open_folder"), icon=ft.Icons.FOLDER_OPEN,
+                           on_click=do_open, ignore_ro=True),
+                 strings.t("perf_tip_open_folder")),
+        ]
+        result_children += [
             ft.Container(height=16),
-            ft.Text(strings.t("au_pf_email"), size=10.5, weight=ft.FontWeight.BOLD, color=T.INK_3),
-            ft.Container(height=8),
-            email_picker,
+            ft.Row(open_btns, spacing=10, run_spacing=10, wrap=True),
             ft.Container(height=14),
-            ft.Row([_tip(ghost_btn(strings.t("au_pf_export_qa_report"), icon=ft.Icons.DOWNLOAD,
-                                   on_click=do_export_report, ignore_ro=True),
-                         "Save QA Studio's one-page HTML report to your computer.")],
-                   spacing=10),
-        ], spacing=0))
-        left_children.append(report_card)
+            _advanced("email", strings.t("pfx_fold_email"), strings.t("pfx_fold_email_sub"),
+                      [email_picker], _get(app, "_perf_email_open", False) or emailing),
+        ]
+
+    result_children += [
+        ft.Container(height=14),
+        _advanced("out", strings.t("pfx_l_out"), strings.t("pfx_d_out"), [
+            _field(strings.t("pfx_l_out"), "_perf_out_dir",
+                   strings.t("perf_ph_output_folder"), strings.t("pfx_d_out"),
+                   info=strings.t("au_pf_output_info"), optional=True,
+                   trailing=ghost_btn(strings.t("perf_btn_choose_folder"), icon=ft.Icons.FOLDER_OPEN,
+                                      on_click=do_browse_out, ignore_ro=True)),
+        ], False),
+    ]
 
     # Persistent per-user run history with an explicit comparison baseline.
     _hist = list(_get(app, "_perf_history", []) or [])
@@ -1773,7 +2049,8 @@ def screen(app, _fragment=False):
         baseline = _get(app, "_perf_baseline", None)
         h_rows = []
         for h in _hist[:10]:
-            gcol = {"PASS": T.GREEN, "FAIL": T.RED}.get(h.get("gate"), T.INK_2)
+            old = h.get("counting") != _PERF_COUNTING
+            gcol = T.INK_3 if old else {"PASS": T.GREEN, "FAIL": T.RED}.get(h.get("gate"), T.INK_2)
             is_baseline = bool(baseline and (
                 (h.get("id") and h.get("id") == baseline.get("id")) or h == baseline))
             h_rows.append(ft.Container(ft.Row([
@@ -1781,6 +2058,11 @@ def screen(app, _fragment=False):
                         width=142, no_wrap=True),
                 ft.Text(h.get("gate", ""), size=11.5, weight=ft.FontWeight.BOLD,
                         color=gcol, width=46, no_wrap=True),
+                *([ft.Container(ft.Text(strings.t("pfx_old_count"), size=10, color=T.INK_3,
+                                        weight=ft.FontWeight.BOLD),
+                                tooltip=strings.t("pfx_old_count_tip"), border_radius=8,
+                                border=ft.Border.all(1, T.BORDER),
+                                padding=ft.Padding.symmetric(horizontal=6, vertical=1))] if old else []),
                 ft.Text(f"p95 {h.get('p95', 0):.0f} ms", size=11.5, color=T.INK_2,
                         expand=True, no_wrap=True),
                 ft.Text(f"err {h.get('err', 0):.1f}%", size=11.5, color=T.INK_3,
@@ -1799,8 +2081,7 @@ def screen(app, _fragment=False):
                 border=ft.Border.all(1, T.VIOLET if is_baseline else T.BORDER),
                 border_radius=T.R, padding=ft.Padding.only(left=10, right=2, top=3, bottom=3)))
         history_children = [
-            ft.Row([sec_head("7", strings.t("au_pf_run_history")),
-                    ft.Container(expand=True),
+            ft.Row([ft.Container(expand=True),
                     ghost_btn(strings.t("perf_btn_clear_history"),
                               icon=ft.Icons.DELETE_OUTLINE,
                               on_click=do_clear_history, ignore_ro=True)],
@@ -1809,9 +2090,10 @@ def screen(app, _fragment=False):
         ]
         if baseline:
             current = _hist[0]
+            same = baseline.get("counting") == current.get("counting")
             history_children.extend([
                 ft.Container(
-                    ft.Text(strings.t(
+                    ft.Text(strings.t("pfx_old_baseline") if not same else strings.t(
                         "perf_baseline_compare",
                         p95=float(current.get("p95", 0)) - float(baseline.get("p95", 0)),
                         err=float(current.get("err", 0)) - float(baseline.get("err", 0)),
@@ -1826,8 +2108,17 @@ def screen(app, _fragment=False):
             ft.Container(height=4),
             hint(strings.t("perf_history_hint")),
         ])
-        left_children.append(card(ft.Column(history_children, spacing=0)))
+        result_children += [
+            ft.Container(height=10),
+            _advanced("history", strings.t("au_pf_run_history"),
+                      strings.t("pfx_fold_history_sub", n=len(_hist)), history_children, False)]
 
+    left_children = [
+        card(ft.Column(journey_children, spacing=0)),
+        load_card,
+        card(ft.Column([_head("3", strings.t("pfx_step_result"), strings.t("pfx_sub_result")),
+                        ft.Container(height=14), *result_children], spacing=0)),
+    ]
     left = ft.Column(left_children, spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
 
     # ---- activity log rail, styled exactly like automation.py (spinner + Copy/Clear) ----
