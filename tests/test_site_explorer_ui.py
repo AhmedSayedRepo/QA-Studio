@@ -107,6 +107,67 @@ class Dialog(unittest.TestCase):
         self.press("sx_write_n", n=1)
         self.assertEqual(self.wrote, [(7, 12, ["One"])])
 
+    # ── with Claude instead of an AI key ──
+    def with_claude(self, write=None):
+        """A press on the button for Claude. The questions go to a stand-in."""
+        self.ends, self.opened, self.copied = [], [], []
+        ends = self.ends
+
+        class Writer:
+            def __init__(self, stopped, on_ask, on_seen):
+                self.on_ask, self.on_seen = on_ask, on_seen
+
+            def ask(self, prompt):
+                self.on_ask()
+                self.on_seen()
+                return "{}"
+
+            finish = staticmethod(ends.append)
+        self.app.key = False
+        self.app._open_url = self.opened.append
+        self.app._copy_text_to_clipboard = lambda text, said="": self.copied.append(text)
+        patches = [mock.patch.object(U.claude_writer, "Writer", Writer), mock.patch.object(U.claude_link, "available", lambda: True)]
+        if write:
+            patches.append(mock.patch.object(X, "write_cases", write))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.open()
+
+    def test_claude_writes_the_cases_without_an_ai_key(self):
+        self.with_claude()
+        self.press("sx_claude_start")
+        self.assertEqual(len(self.explored), 1)
+        self.assertIn("One", self.texts())
+        self.assertEqual(self.app.files, [])            # still the user's choice
+        self.assertEqual(len(self.ends), 1)
+        self.assertIn("2 test cases", self.ends[0])
+
+    def test_while_claude_writes_the_dialog_says_what_to_do(self):
+        shown = []
+
+        def write(pages, ask, **k):
+            shown.append(self.texts())
+            self.press("sx_claude_open")
+            self.press("sx_claude_copy")
+            ask("prompt")
+            raise RuntimeError("no luck")
+        self.with_claude(write)
+        self.press("sx_claude_start")
+        message = strings.t("sx_claude_message")
+        self.assertIn(message, shown[0])
+        self.assertEqual(self.copied, [message])
+        self.assertTrue(self.opened[0].startswith("claude://claude.ai/new?q="))
+        self.assertNotIn(" ", self.opened[0])
+        self.assertIn("no luck", self.ends[0])          # Claude hears of it too
+        self.assertIn("no luck", self.texts())
+
+    def test_no_claude_button_where_claude_cannot_connect(self):
+        with mock.patch.object(U.claude_link, "available", lambda: False):
+            self.open()
+        with self.assertRaises(AssertionError):
+            self.press("sx_claude_start")
+
     def test_a_viewer_gets_no_tracker_button(self):
         self.app.readonly = True
         self.open()

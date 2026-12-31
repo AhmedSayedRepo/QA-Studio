@@ -1,4 +1,4 @@
-"""Connect Claude on this PC to QA Studio's read-only server (mcp_server.py).
+"""Connect Claude on this PC to QA Studio's server (mcp_server.py).
 
 Builds a small Claude extension (.mcpb). Claude's app opens it, shows what it
 can do and asks before installing. It holds no key: only the path of this copy
@@ -43,7 +43,7 @@ def build(folder):
     manifest = {
         "manifest_version": "0.3", "name": "qa-studio", "display_name": "QA Studio",
         "version": mcp_server._version(), "author": {"name": "QA Studio"},
-        "description": "Read your QA Studio projects, stories and last automated test run. It can't change anything.",
+        "description": "Read your QA Studio projects, stories and last automated test run, and write test cases for Explore the site. It saves nothing by itself.",
         "server": {"type": "python", "entry_point": "server/main.py",
                    "mcp_config": {"command": _python(), "args": ["${__dirname}/server/main.py"], "env": {}}},
         "tools": [{"name": t["name"], "description": t["description"]} for t in mcp_server.TOOLS],

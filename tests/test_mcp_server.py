@@ -48,10 +48,11 @@ class Protocol(unittest.TestCase):
         old = {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}}
         self.assertEqual(ask("tools/list", old)["error"]["code"], -32022)
 
-    def test_every_tool_is_read_only(self):
+    def test_every_tool_is_read_only_but_the_one_that_answers(self):
         tools = ask("tools/list")["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["list_projects", "list_stories", "get_run", "explain_failure"])
-        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
+        self.assertEqual([t["name"] for t in tools], ["list_projects", "list_stories", "get_run", "explain_failure",
+                                                    "explore_question", "explore_answer"])
+        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools if t["name"] != "explore_answer"))
 
     def test_what_is_not_a_request(self):
         self.assertEqual(ask("tools/call", {"name": "delete_all"})["error"]["code"], -32602)
