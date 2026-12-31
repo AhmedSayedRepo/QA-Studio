@@ -17058,54 +17058,91 @@ def _has_java():
         os.path.join(home, "bin", "java.exe" if os.name == "nt" else "java"))))
 
 
-def _download_maven(zpath, should_stop):
+def _download_release(urls, sha512, max_bytes, zpath, should_stop, on_percent=None):
     """The release zip into zpath. "ok", "stopped", "changed" (wrong checksum) or "offline"."""
     import hashlib
     outcome = "offline"
-    for url in MAVEN_URLS:
+    for url in urls:
         digest, size = hashlib.sha512(), 0
         try:
             with requests.get(url, stream=True, timeout=(15, 60)) as r:
                 if r.status_code != 200:
                     continue
+                total = int(getattr(r, "headers", {}).get("Content-Length") or 0)
                 with open(zpath, "wb") as f:
                     for chunk in r.iter_content(65536):
                         if should_stop():
                             return "stopped"
                         size += len(chunk)
-                        if size > _MAVEN_MAX_BYTES:
+                        if size > max_bytes:
                             break
                         digest.update(chunk)
                         f.write(chunk)
+                        if on_percent and total:
+                            on_percent(min(100, size * 100 // total))
         except Exception:           # offline, blocked, cut off: try the other address
             continue
-        if digest.hexdigest() == MAVEN_SHA512:
+        if digest.hexdigest() == sha512:
             return "ok"
         outcome = "changed"
     return outcome
 
 
-def _unpack_maven(zpath, into):
+def _unpack_release(zpath, into, top, tool):
     """Unpack the release; every file must stay inside its one top folder."""
     import zipfile
-    top = "apache-maven-" + MAVEN_VERSION
     with zipfile.ZipFile(zpath) as z:
         for name in z.namelist():
             parts = name.replace("\\", "/").split("/")
             if parts[0] != top or ".." in parts or ":" in name:
-                raise ValueError("unexpected file in the Maven download")
+                raise ValueError("unexpected file in the download")
         z.extractall(into)
     home = os.path.join(into, top)
     if os.name != "nt":
-        os.chmod(os.path.join(home, "bin", "mvn"), 0o755)
+        os.chmod(os.path.join(home, "bin", tool), 0o755)
     return home
+
+
+def _install_release(name, root, top, tool, download, find, cb, offline):
+    """Download with download(zpath), unpack into root/top. What find() then gives,
+    or None with the reason sent to cb."""
+    import shutil
+    import tempfile
+    work = None
+    try:
+        os.makedirs(root, exist_ok=True)
+        work = tempfile.mkdtemp(prefix="new-", dir=root)
+        zpath = os.path.join(work, "release.zip")
+        got = download(zpath)
+        if got == "ok":
+            home = _unpack_release(zpath, work, top, tool)
+            final = os.path.join(root, top)
+            for attempt in range(5):        # an antivirus can hold new files for a moment
+                try:
+                    os.replace(home, final)
+                    break
+                except OSError:
+                    if find():              # another run of the app finished first
+                        break
+                    if attempt == 4:
+                        raise
+                    time.sleep(1)
+            cb("%s is ready." % name, "ok")
+            return find()
+        cb({"stopped": "%s download stopped." % name,
+            "changed": "The %s download was refused: it doesn't match Apache's published checksum." % name,
+            }.get(got, offline), "warn")
+    except Exception as exc:
+        cb("Couldn't set up %s: %s" % (name, str(exc)[:160]), "warn")
+    finally:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+    return None
 
 
 def ensure_maven(cb=None, should_stop=None):
     """The mvn to use, downloading a private copy the first time this PC has
     none. None (with the reason sent to cb) when it can't be had."""
-    import shutil
-    import tempfile
     cb = cb or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
     if not _has_java():
@@ -17116,38 +17153,66 @@ def ensure_maven(cb=None, should_stop=None):
     if mvn:
         return mvn
     cb("Downloading Maven %s (9 MB, only the first time)…" % MAVEN_VERSION, "info")
-    work = None
-    try:
-        root = _maven_root()
-        os.makedirs(root, exist_ok=True)
-        work = tempfile.mkdtemp(prefix="new-", dir=root)
-        zpath = os.path.join(work, "maven.zip")
-        got = _download_maven(zpath, should_stop)
-        if got == "ok":
-            home = _unpack_maven(zpath, work)
-            final = os.path.join(root, os.path.basename(home))
-            for attempt in range(5):        # an antivirus can hold new files for a moment
-                try:
-                    os.replace(home, final)
-                    break
-                except OSError:
-                    if find_maven():        # another run of the app finished first
-                        break
-                    if attempt == 4:
-                        raise
-                    time.sleep(1)
-            cb("Maven is ready.", "ok")
-            return find_maven()
-        cb({"stopped": "Maven download stopped.",
-            "changed": "The Maven download was refused: it doesn't match Apache's published checksum.",
-            }.get(got, "Couldn't download Maven: check the internet connection or the proxy, then run again. "
-                       "IntelliJ can also run this project with its own Maven ('Run tests')."), "warn")
-    except Exception as exc:
-        cb("Couldn't set up Maven: %s" % str(exc)[:160], "warn")
-    finally:
-        if work:
-            shutil.rmtree(work, ignore_errors=True)
-    return None
+    return _install_release(
+        "Maven", _maven_root(), "apache-maven-" + MAVEN_VERSION, "mvn",
+        lambda zpath: _download_release(MAVEN_URLS, MAVEN_SHA512, _MAVEN_MAX_BYTES, zpath, should_stop),
+        find_maven, cb,
+        "Couldn't download Maven: check the internet connection or the proxy, then run again. "
+        "IntelliJ can also run this project with its own Maven ('Run tests').")
+
+
+# ---- JMeter for the Performance screen, the same way as Maven ----
+JMETER_VERSION = "5.6.3"
+JMETER_SHA512 = ("387fadca903ee0aa30e3f2115fdfedb3898b102e6b9fe7cc3942703094bd2e65"
+                 "b235df2b0c6d0d3248e74c9a7950a36e42625fd74425368342c12e40b0163076")
+JMETER_URLS = tuple(u % JMETER_VERSION for u in (
+    "https://dlcdn.apache.org/jmeter/binaries/apache-jmeter-%s.zip",
+    "https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-%s.zip"))
+_JMETER_MAX_BYTES = 150 * 1024 * 1024       # the release is about 87 MB
+
+
+def _jmeter_root():
+    import platform_caps
+    return os.path.join(platform_caps.app_data_dir(), "jmeter")
+
+
+def own_jmeter():
+    """The copy ensure_jmeter() downloaded, else None."""
+    own = os.path.join(_jmeter_root(), "apache-jmeter-" + JMETER_VERSION, "bin",
+                       "jmeter.bat" if os.name == "nt" else "jmeter")
+    return own if os.path.isfile(own) else None
+
+
+def find_jmeter():
+    """This PC's own JMeter, else the downloaded copy, else None."""
+    import shutil
+    return shutil.which("jmeter") or shutil.which("jmeter.bat") or own_jmeter()
+
+
+def ensure_jmeter(cb=None, should_stop=None):
+    """The jmeter to use, downloading a private copy the first time this PC has
+    none. None (with the reason sent to cb) when it can't be had."""
+    cb = cb or (lambda *a, **k: None)
+    should_stop = should_stop or (lambda: False)
+    if not _has_java():
+        cb("Java isn't installed on this PC, and JMeter needs it. Install it from https://adoptium.net, "
+           "open QA Studio again, then run the test.", "warn")
+        return None
+    jmeter = find_jmeter()
+    if jmeter:
+        return jmeter
+    cb("Downloading JMeter %s (87 MB, only the first time)…" % JMETER_VERSION, "info")
+    told = [0]
+
+    def percent(p):
+        if p >= told[0] + 25 and p < 100:
+            told[0] = p - p % 25
+            cb("JMeter: %d%% downloaded" % told[0], "dim")
+    return _install_release(
+        "JMeter", _jmeter_root(), "apache-jmeter-" + JMETER_VERSION, "jmeter",
+        lambda zpath: _download_release(JMETER_URLS, JMETER_SHA512, _JMETER_MAX_BYTES, zpath, should_stop, percent),
+        find_jmeter, cb,
+        "Couldn't download JMeter: check the internet connection or the proxy, then run again.")
 
 
 def _test_command(out_dir, target):

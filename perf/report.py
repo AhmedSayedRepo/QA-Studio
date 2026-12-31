@@ -17,6 +17,7 @@ import html
 from typing import Optional
 
 from .models import LoadProfile, PerfResult
+from .reasons import explain
 
 import email_style as S
 from diagnostic_safety import mask_query_secrets as _mask_secrets
@@ -61,17 +62,16 @@ def _verdict(result: PerfResult, profile: LoadProfile):
     if not thr:
         return (S.INK2, S.GREY_SOFT, "This run finished. No pass/fail budgets were set, so it's "
                 "reported as-is — set a p95 and error-rate budget to get an automatic gate.")
-    fails = []
-    if "p95_ms" in thr and result.p95_ms > thr["p95_ms"]:
-        fails.append(f"95% of requests took up to {result.p95_ms:.0f} ms — over your "
-                     f"{thr['p95_ms']:.0f} ms target")
-    if "error_rate" in thr and result.error_rate > thr["error_rate"]:
-        fails.append(f"{result.error_rate * 100:.1f}% of requests failed — over your "
-                     f"{thr['error_rate'] * 100:.1f}% target")
+    say = {
+        "p95_ms": lambda got, lim: f"95% of requests took up to {got:.0f} ms, over your {lim:.0f} ms target",
+        "p99_ms": lambda got, lim: f"99% of requests took up to {got:.0f} ms, over your {lim:.0f} ms target",
+        "error_rate": lambda got, lim: f"{got * 100:.1f}% of requests failed, over your {lim * 100:.1f}% target",
+        "min_throughput_rps": lambda got, lim: f"the site answered {got:.1f} requests per second, "
+                                               f"under your target of {lim:g}"}
+    fails = [say[key](got, limit) for key, limit, got, ok in profile.checks(result) if not ok]
     if fails:
         return (S.RED, S.RED_SOFT, "FAILED because " + "; and ".join(fails) + ".")
-    return (S.GREEN, S.GREEN_SOFT, "PASSED — response times and error rate stayed within the "
-            "targets you set.")
+    return (S.GREEN, S.GREEN_SOFT, "PASSED: every target you set was met.")
 
 
 def _pctile_bars(result: PerfResult):
@@ -93,6 +93,41 @@ def _pctile_bars(result: PerfResult):
     return S.panel(f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>{rows}</table>", "6px 14px")
 
 
+def _timeline(result: PerfResult):
+    """Two column charts over the run: the slower answers (p95) and requests per
+    second, red where some failed. Tables, so a mail program shows them too."""
+    points = result.timeline or []
+    if len(points) < 3:
+        return ""
+
+    def chart(title, values, text, unit):
+        top = max(values) or 1
+        cells = "".join(
+            f"<td valign='bottom' height='90' title='{_esc(_clock(p.start_s))}: {_esc(text(v))}' style='padding:0 1px'>"
+            f"<div style='height:{max(2, round(v / top * 84))}px;background:{S.RED if p.errors else S.BRAND};"
+            f"border-radius:3px 3px 0 0;font-size:0;line-height:0'>&nbsp;</div></td>"
+            for p, v in zip(points, values))
+        end = points[-1].start_s + points[-1].width_s
+        return (f"<div style='font-size:13px;font-weight:700;color:{S.INK};padding:8px 0 2px'>{title}</div>"
+                f"<div style='font-size:12px;color:{S.INK3};padding-bottom:6px'>highest {_esc(text(top))}{unit}</div>"
+                f"<table role='presentation' dir='ltr' width='100%' cellpadding='0' cellspacing='0' "
+                f"style='table-layout:fixed;border-bottom:1px solid {S.LINE}'><tr>{cells}</tr></table>"
+                f"<table role='presentation' dir='ltr' width='100%' cellpadding='0' cellspacing='0'><tr>"
+                f"<td style='font-size:11.5px;color:{S.INK3};padding:4px 0'>0:00</td>"
+                f"<td align='right' style='font-size:11.5px;color:{S.INK3};padding:4px 0'>{_clock(end)}</td></tr></table>")
+    note = (f"<div style='font-size:12px;color:{S.INK2};padding:4px 0'>Red: some requests failed in that moment.</div>"
+            if any(p.errors for p in points) else "")
+    return S.section("Over the run", S.panel(
+        chart("Response time (95% of requests were faster)", [p.p95_ms for p in points], lambda v: f"{v:.0f} ms", "")
+        + chart("Requests per second", [p.rps for p in points], lambda v: f"{v:.1f}", " per second") + note, "6px 16px 12px"))
+
+
+def _clock(seconds: float) -> str:
+    m, s = divmod(int(round(seconds)), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 def _failures_section(result: PerfResult):
     """Grouped failure reasons (status code + message + count) so the reader can
     see WHY requests failed, not just how many. '' when there are none."""
@@ -102,7 +137,7 @@ def _failures_section(result: PerfResult):
     rows = "".join(
         "<tr>" + S.cell(_esc(_mask_secrets(fg.label)), extra="font-weight:600;word-break:break-all")
         + S.cell(_esc(fg.code or "—"), "center", S.RED, "font-weight:700")
-        + S.cell(_esc(_mask_secrets(fg.message or "(no message)")), color=S.INK2, extra="word-break:break-word")
+        + S.cell(_esc(_mask_secrets(explain(fg))), color=S.INK2, extra="word-break:break-word")
         + S.cell(_esc(fg.count), "right", extra="font-weight:700") + "</tr>" for fg in fails)
     return S.section("Why requests failed", S.table(
         [("Request", "left"), ("Code", "center"), ("Reason", "left"), ("Count", "right")], rows, 480),
@@ -123,7 +158,7 @@ def _glossary():
         ("Virtual users",
          "Simulated people using the app at the same time: the load applied."),
         ("PASS / FAIL",
-         "Whether the run stayed within the p95 and error-rate targets you set."),
+         "Whether the run met every target you set."),
     ]
     return S.panel("".join(
         f"<div style='padding:9px 0;font-size:13px;line-height:1.5;color:{S.INK2}"
@@ -143,10 +178,13 @@ def render_html(result: PerfResult, profile: Optional[LoadProfile] = None,
     thr = profile.thresholds or {}
     budget = " &middot; ".join(
         ([f"p95 &le; {thr['p95_ms']:.0f} ms"] if "p95_ms" in thr else [])
-        + ([f"errors &le; {thr['error_rate'] * 100:.1f}%"] if "error_rate" in thr else [])) or "none set"
+        + ([f"p99 &le; {thr['p99_ms']:.0f} ms"] if "p99_ms" in thr else [])
+        + ([f"errors &le; {thr['error_rate'] * 100:.1f}%"] if "error_rate" in thr else [])
+        + ([f"at least {thr['min_throughput_rps']:g} requests/s"] if "min_throughput_rps" in thr else [])
+        ) or "none set"
     load_line = (
         f"{profile.users} virtual users &middot; ramp {profile.ramp_up_s}s &middot; "
-        f"hold {profile.duration_s}s &middot; target {_esc(meta.get('target') or result.target or 'JMeter')} "
+        f"{profile.duration_s}s at full load &middot; target {_esc(meta.get('target') or result.target or 'JMeter')} "
         f"&middot; budget: {budget}")
     v_fg, v_bg, v_msg = _verdict(result, profile)
     verdict = (f"<div style='background:{v_bg};border-radius:14px;padding:12px 16px;font-size:14px;line-height:1.5;"
@@ -160,7 +198,7 @@ def render_html(result: PerfResult, profile: Optional[LoadProfile] = None,
         + f"<tr><td style='padding:16px 28px 0'>{verdict}</td></tr>"
         f"<tr><td style='padding:14px 28px 0'>{_numbers(result)}"
         f"<div style='font-size:12.5px;color:{S.INK3};margin-top:8px;line-height:1.6'>{load_line}</div></td></tr>"
-        + S.section("Response times", _pctile_bars(result))
+        + S.section("Response times", _pctile_bars(result)) + _timeline(result)
         + S.section("Requests", _request_rows(result), len(result.per_request or []))
         + _failures_section(result) + S.section("Reading this report", _glossary()) + S.footer(footer),
         width=860, bad=result.threshold_pass is False, title="QA Studio — Performance report", email=email)

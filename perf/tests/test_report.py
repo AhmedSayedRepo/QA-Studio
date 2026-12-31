@@ -48,7 +48,7 @@ class TestRenderHtml(unittest.TestCase):
             FailureGroup(label="POST /login", code="403", message="Forbidden", count=5)]))
         self.assertIn("Why requests failed", h)
         self.assertIn("403", h)
-        self.assertIn("Forbidden", h)
+        self.assertIn("no permission", h)
 
     def test_no_failures_section_when_clean(self):
         h = report.render_html(_res(failures=[]))

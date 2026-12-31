@@ -26,7 +26,8 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
 from ..models import (AssertionKind, DataSource, FailureGroup, LoadProfile,
-                      PerfCapability, PerfRequest, PerfResult, PerfScenario, RequestStat)
+                      PerfCapability, PerfRequest, PerfResult, PerfScenario, RequestStat,
+                      TimePoint)
 from ..ports import (CancelCheck, OnEvent, PerfRunCancelled, PerfTarget,
                      ProjectPaths, never_cancel, noop_event)
 
@@ -65,6 +66,10 @@ def _xn(s: str) -> str:
     return escape(_neutralize_jm(s or ""))
 
 
+def _attr(s: str) -> str:
+    return escape(_neutralize_jm(s or ""), {'"': "&quot;"})
+
+
 def _split_url(url: str):
     """(protocol, domain, port, path). Relative paths default to https + ${host}."""
     u = _to_jm(url or "")
@@ -91,17 +96,20 @@ def _testplan(title: str) -> str:
 
 
 def _threadgroup(profile: LoadProfile) -> str:
+    # JMeter counts its duration from the first user, so the ramp-up is added:
+    # duration_s is the time at FULL load.
+    rounds = int(profile.iterations or 0)
     return (
         '<ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Load" enabled="true">'
         '<stringProp name="ThreadGroup.on_sample_error">continue</stringProp>'
         '<elementProp name="ThreadGroup.main_controller" elementType="LoopController" '
         'guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">'
         '<boolProp name="LoopController.continue_forever">false</boolProp>'
-        '<stringProp name="LoopController.loops">-1</stringProp></elementProp>'
+        f'<stringProp name="LoopController.loops">{rounds or -1}</stringProp></elementProp>'
         f'<stringProp name="ThreadGroup.num_threads">{int(profile.users)}</stringProp>'
         f'<stringProp name="ThreadGroup.ramp_time">{int(profile.ramp_up_s)}</stringProp>'
-        '<boolProp name="ThreadGroup.scheduler">true</boolProp>'
-        f'<stringProp name="ThreadGroup.duration">{int(profile.duration_s)}</stringProp>'
+        f'<boolProp name="ThreadGroup.scheduler">{"false" if rounds else "true"}</boolProp>'
+        f'<stringProp name="ThreadGroup.duration">{"" if rounds else profile.total_s}</stringProp>'
         '<stringProp name="ThreadGroup.delay"></stringProp>'
         '</ThreadGroup>'
     )
@@ -149,7 +157,14 @@ def _transaction(name: str) -> str:
     )
 
 
+def _expected_status(req: PerfRequest) -> str:
+    return next((a.value for a in req.assertions if a.kind == AssertionKind.STATUS), "")
+
+
 def _sampler(req: PerfRequest) -> str:
+    # A recording holds a redirect AND the page it leads to as two requests, so a
+    # recorded 3xx is checked as it is; following it would ask for that page twice.
+    follow = "false" if _expected_status(req).startswith("3") else "true"
     proto, domain, port, path = _split_url(req.url)
     name = f"{_neutralize_jm(req.method)} {path}"
     body_arg = ""
@@ -174,10 +189,58 @@ def _sampler(req: PerfRequest) -> str:
         f'<stringProp name="HTTPSampler.path">{escape(path)}</stringProp>'
         f'<stringProp name="HTTPSampler.method">{_xn(req.method)}</stringProp>'
         f'<boolProp name="HTTPSampler.postBodyRaw">{raw}</boolProp>'
-        '<boolProp name="HTTPSampler.follow_redirects">true</boolProp>'
+        f'<boolProp name="HTTPSampler.follow_redirects">{follow}</boolProp>'
         '<boolProp name="HTTPSampler.use_keepalive">true</boolProp>'
         '</HTTPSamplerProxy>'
     )
+
+
+def _cookiemanager(scenarios: List[PerfScenario]) -> Tuple[str, List[PerfScenario]]:
+    """A cookie jar per virtual user, emptied before each round, so the session a
+    user gets from the login is its own. Cookies the recording already had at the
+    start fill the jar and leave the request headers. A cookie holding a
+    {{variable}} stays a header: JMeter reads the jar's values only once."""
+    from dataclasses import replace
+    jar: dict = {}
+    out = []
+    for sc in scenarios:
+        reqs = []
+        for req in sc.requests:
+            key = next((k for k in req.headers if k.lower() == "cookie"), None)
+            _p, host, _port, _path = _split_url(req.url)
+            if key is None or "${" in host:
+                reqs.append(req)
+                continue
+            left = []
+            for part in req.headers[key].split(";"):
+                name, eq, value = part.strip().partition("=")
+                if not eq or not name:
+                    continue
+                if _VAR_RE.search(part) or "${" in part:
+                    left.append(part.strip())
+                else:
+                    jar.setdefault((host, name.strip()), value.strip())
+            headers = {k: v for k, v in req.headers.items() if k != key}
+            if left:
+                headers[key] = "; ".join(left)
+            reqs.append(replace(req, headers=headers))
+        out.append(replace(sc, requests=reqs))
+    rows = "".join(
+        f'<elementProp name="{_attr(name)}" elementType="Cookie" testname="{_attr(name)}">'
+        f'<stringProp name="Cookie.value">{_xn(value)}</stringProp>'
+        f'<stringProp name="Cookie.domain">{escape(host)}</stringProp>'
+        '<stringProp name="Cookie.path">/</stringProp>'
+        '<boolProp name="Cookie.secure">false</boolProp>'
+        '<longProp name="Cookie.expires">0</longProp>'
+        '<boolProp name="Cookie.path_specified">true</boolProp>'
+        '<boolProp name="Cookie.domain_specified">true</boolProp>'
+        '</elementProp>' for (host, name), value in jar.items())
+    return ('<CookieManager guiclass="CookiePanel" testclass="CookieManager" '
+            'testname="Cookies per user" enabled="true">'
+            f'<collectionProp name="CookieManager.cookies">{rows}</collectionProp>'
+            '<boolProp name="CookieManager.clearEachIteration">true</boolProp>'
+            '<boolProp name="CookieManager.controlledByThreadGroup">false</boolProp>'
+            '</CookieManager><hashTree/>'), out
 
 
 def _headermanager(req: PerfRequest) -> str:
@@ -208,12 +271,15 @@ def _assertion_children(req: PerfRequest) -> str:
     out = ""
     for a in req.assertions:
         if a.kind == AssertionKind.STATUS:
+            # JMeter calls every 4xx a failure before the check runs. One that the
+            # recording itself got is the expected answer, so only the check decides.
+            expected_4xx = "true" if a.value.startswith("4") else "false"
             out += (
                 '<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" '
                 'testname="Status" enabled="true"><collectionProp name="Asserion.test_strings">'
                 f'<stringProp name="0">{escape(a.value)}</stringProp></collectionProp>'
                 '<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>'
-                '<boolProp name="Assertion.assume_success">false</boolProp>'
+                f'<boolProp name="Assertion.assume_success">{expected_4xx}</boolProp>'
                 '<intProp name="Assertion.test_type">8</intProp></ResponseAssertion><hashTree/>'
             )
         elif a.kind == AssertionKind.BODY_CONTAINS:
@@ -281,6 +347,35 @@ def _pct(sorted_vals: List[float], p: float) -> float:
     return float(sorted_vals[min(k, len(sorted_vals) - 1)])
 
 
+_SLICES_S = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
+
+
+def _timeline(points: List[tuple], start_ms: float, duration_s: float) -> List[TimePoint]:
+    """At most 40 equal slices of the run, for the charts. points = (end ms,
+    elapsed ms, ok, active users) of every request."""
+    if not points or duration_s <= 0:
+        return []
+    width = next((w for w in _SLICES_S if duration_s / w <= 40), math.ceil(duration_s / 40))
+    count = max(1, int(duration_s // width))
+    if duration_s - count * width >= width / 2:
+        count += 1                              # a shorter rest joins the slice before it
+    slices: List[list] = [[] for _ in range(count)]
+    for p in points:
+        slices[min(count - 1, int((p[0] - start_ms) / 1000.0 // width))].append(p)
+    return [TimePoint(start_s=float(i * width),
+                      width_s=(width if i < count - 1 else max(duration_s - i * width, 0.001)),
+                      samples=len(ps), errors=sum(1 for p in ps if not p[2]),
+                      p95_ms=_pct(sorted(p[1] for p in ps), 95),
+                      users=max((p[3] for p in ps), default=0))
+            for i, ps in enumerate(slices)]
+
+
+def _is_transaction(row: dict) -> bool:
+    """The controller's own total for a whole journey, not a request."""
+    return ((row.get("responseMessage") or "").startswith("Number of samples in transaction :")
+            and not (row.get("URL") or "").strip("null"))
+
+
 def parse_jtl(jtl_path: str, scenario_id: str = "", report_dir: str = "") -> PerfResult:
     """Parse JMeter's default CSV .jtl into a normalized PerfResult. Pure + unit-tested.
 
@@ -297,6 +392,8 @@ def parse_jtl(jtl_path: str, scenario_id: str = "", report_dir: str = "") -> Per
     ts_max = None
     per: dict = {}
     failmap: dict = {}          # (label, code, message) -> count
+    points: List[tuple] = []    # (end, elapsed, ok, users) for the timeline
+    last: dict = {}             # thread -> (start, end, label) of its latest request
     failure_details: dict = {}  # first existing CSV row per group; no payload copy
     with open(jtl_path, "r", encoding="utf-8", newline="") as f:
         for row_number, row in enumerate(csv.DictReader(f), start=2):
@@ -304,14 +401,29 @@ def parse_jtl(jtl_path: str, scenario_id: str = "", report_dir: str = "") -> Per
                 e = float(row.get("elapsed", 0) or 0)
             except ValueError:
                 continue
+            if _is_transaction(row):
+                continue
             ok = str(row.get("success", "true")).strip().lower() == "true"
             label = row.get("label", "") or ""
             try:
                 ts = float(row.get("timeStamp", 0) or 0)
-                ts_min = ts if ts_min is None else min(ts_min, ts)
-                ts_max = ts if ts_max is None else max(ts_max, ts)
             except ValueError:
-                pass
+                ts = None
+            if ts is not None:
+                # The hops of a followed redirect come right after their request,
+                # inside its time and on its thread. They are already part of it.
+                span = last.get(row.get("threadName"))
+                if (span and span[2] != label and label.startswith(span[2] + "-")
+                        and ts >= span[0] and ts + e <= span[1] + 1):
+                    continue
+                last[row.get("threadName")] = (ts, ts + e, label)
+                ts_min = ts if ts_min is None else min(ts_min, ts)
+                ts_max = ts + e if ts_max is None else max(ts_max, ts + e)
+                try:
+                    users = int(row.get("allThreads") or 0)
+                except ValueError:
+                    users = 0
+                points.append((ts + e, e, ok, users))
             elapsed.append(e)
             if not ok:
                 errors += 1
@@ -350,7 +462,8 @@ def parse_jtl(jtl_path: str, scenario_id: str = "", report_dir: str = "") -> Per
         p50_ms=_pct(sv, 50), p90_ms=_pct(sv, 90), p95_ms=_pct(sv, 95), p99_ms=_pct(sv, 99),
         avg_ms=(sum(sv) / n) if n else 0.0,
         throughput_rps=(n / duration_s) if duration_s else 0.0,
-        per_request=per_request, failures=failures, raw_report_dir=report_dir)
+        per_request=per_request, failures=failures, raw_report_dir=report_dir,
+        timeline=_timeline(points, ts_min or 0.0, duration_s))
     if errors:
         try:
             from failure_analysis.integration import diagnose_jmeter
@@ -393,10 +506,13 @@ class JMeterTarget(PerfTarget):
         PerfCapability.THRESHOLDS, PerfCapability.CSV_DATA, PerfCapability.DISTRIBUTED,
     })
 
+    #: The jmeter to run, when the caller found one outside PATH.
+    jmeter_path = ""
+
     def emit(self, scenarios: List[PerfScenario], profile: LoadProfile,
              out_dir: str, data: Optional[DataSource] = None) -> ProjectPaths:
         os.makedirs(out_dir, exist_ok=True)
-        tg_children = ""
+        tg_children, scenarios = _cookiemanager(scenarios)
         for sc in scenarios:
             samplers = ""
             for req in sc.requests:
@@ -433,12 +549,28 @@ class JMeterTarget(PerfTarget):
         return ProjectPaths(root=out_dir, entry=entry, data_csv=data_csv,
                             report_dir=os.path.join(out_dir, "report"))
 
+    def _jmeter(self) -> Optional[str]:
+        # On Windows `jmeter` is jmeter.bat - subprocess won't resolve the .bat
+        # from the bare name (that's the WinError 2), so use the full resolved path.
+        return self.jmeter_path or shutil.which("jmeter") or shutil.which("jmeter.bat")
+
+    def _env(self) -> dict:
+        """jmeter.bat asks PATH for Java and trusts JMETER_HOME, so give it the Java
+        in JAVA_HOME when PATH has none, and our own copy's folder as its home."""
+        env = dict(os.environ)
+        java_home = env.get("JAVA_HOME") or ""
+        if java_home and not shutil.which("java"):
+            env["PATH"] = os.path.join(java_home, "bin") + os.pathsep + env.get("PATH", "")
+        if self.jmeter_path:
+            env["JMETER_HOME"] = os.path.dirname(os.path.dirname(self.jmeter_path))
+        return env
+
     def preflight(self) -> Tuple[bool, str]:
-        jm = shutil.which("jmeter") or shutil.which("jmeter.bat")
+        jm = self._jmeter()
         if not jm:
             return (False, "Apache JMeter was not found on PATH. Install it "
                            "(https://jmeter.apache.org) and ensure `jmeter` is runnable.")
-        if not shutil.which("java"):
+        if not shutil.which("java", path=self._env().get("PATH")):
             return (False, "A Java runtime (JRE) was not found; JMeter needs Java. "
                            "Install a JRE 8+ and re-check.")
         return (True, "JMeter and Java found.")
@@ -460,10 +592,12 @@ class JMeterTarget(PerfTarget):
         jtl = os.path.join(project.root, f"results-{stamp}.jtl")
         report = os.path.join(project.root, f"report-{stamp}")
         on_event({"type": "log", "msg": "Running JMeter (non-GUI)..."})
-        # On Windows `jmeter` is jmeter.bat - subprocess won't resolve the .bat
-        # from the bare name (that's the WinError 2), so use the full resolved path.
-        jm = shutil.which("jmeter") or shutil.which("jmeter.bat") or "jmeter"
-        cmd = [jm, "-n", "-t", project.entry, "-l", jtl, "-e", "-o", report]
+        jm = self._jmeter() or "jmeter"
+        cmd = [jm, "-n", "-t", project.entry, "-l", jtl]
+        if getattr(project, "report_dir", "report"):
+            cmd += ["-e", "-o", report]
+        else:                                   # the trial needs no dashboard
+            report = ""
         # Distributed load: hand the plan to remote jmeter-server engines with -R.
         _hosts = ",".join(h.strip() for h in re.split(r"[,\s]+", remote_hosts or "") if h.strip())
         if _hosts:
@@ -476,7 +610,9 @@ class JMeterTarget(PerfTarget):
         if os.name == "nt":
             flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
                      | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
-        proc = subprocess.Popen(cmd, cwd=project.root, stdout=subprocess.PIPE,
+        # No stdin: after an error jmeter.bat waits for a key press.
+        proc = subprocess.Popen(cmd, cwd=project.root, env=self._env(),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 creationflags=flags,
                                 start_new_session=(os.name != "nt"))
@@ -518,7 +654,10 @@ class JMeterTarget(PerfTarget):
         proc.wait()
         if not os.path.exists(jtl):
             raise RuntimeError("JMeter produced no results.jtl - see console output.")
-        return parse_jtl(jtl, report_dir=report)
+        result = parse_jtl(jtl, report_dir=report)
+        if not result.samples:
+            raise RuntimeError("JMeter finished without sending any request - see the activity log.")
+        return result
 
 
 def _terminate_process_tree(proc) -> None:

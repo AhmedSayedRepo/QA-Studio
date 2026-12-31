@@ -120,6 +120,53 @@ def with_auth(scenarios: List[PerfScenario], auth_value: str,
     return out
 
 
+_AUTH_HEADER = re.compile(r"(?i)^(authorization|x-auth-token|x-access-token|x-session-token)$")
+_SESSION_COOKIE = re.compile(r"(?i)sess|(^|[^a-z])sid|auth|token|jwt|remember|identity|login")
+
+
+def shared_login(scenarios: List[PerfScenario]) -> List[str]:
+    """Header names that carry one fixed person's sign-in from the recording, so
+    every virtual user would be that same person. Empty when each user has its own
+    (a {{variable}}) or nothing signs in."""
+    found = set()
+    for sc in scenarios:
+        last: dict = {}
+        for r in sc.requests:
+            for k, v in (r.headers or {}).items():
+                if _AUTH_HEADER.match(k) and v and "{{" not in v:
+                    found.add(k.title())
+            last[_abs_host(r.url)] = r
+        # The import removes a cookie from the moment the journey itself gets it,
+        # so one that is still sent at the end came from before the recording.
+        for r in last.values():
+            for k, v in (r.headers or {}).items():
+                if k.lower() == "cookie" and any(
+                        _SESSION_COOKIE.search(p.split("=", 1)[0]) and "csrf" not in p.lower()
+                        and "xsrf" not in p.lower() and "{{" not in p for p in v.split(";")):
+                    found.add("Cookie")
+    return sorted(found)
+
+
+def hosts(scenarios: List[PerfScenario]) -> List[str]:
+    """The sites the journey calls, the busiest first."""
+    counts = Counter(h for sc in scenarios for r in sc.requests if (h := _abs_host(r.url)))
+    return [h for h, _n in counts.most_common()]
+
+
+def trial(scenarios: List[PerfScenario], out_dir: str, target: PerfTarget,
+          data: Optional[DataSource] = None, on_event: OnEvent = noop_event,
+          cancel_check: CancelCheck = never_cancel) -> PerfResult:
+    """One user walks the journey once, before any load. It works when every
+    request got the answer the recording got (threshold_pass)."""
+    quick = [dataclasses.replace(sc, requests=[
+        dataclasses.replace(r, think_ms=min(r.think_ms, 500)) for r in sc.requests])
+        for sc in scenarios]
+    profile = LoadProfile(users=1, ramp_up_s=0, iterations=1, thresholds={"error_rate": 0.0})
+    paths = target.emit(quick, profile, out_dir, data=data)
+    paths.report_dir = ""
+    return run(target, paths, profile, on_event=on_event, cancel_check=cancel_check)
+
+
 def scenarios_from_cases(cases: List[dict],
                          ai_complete: Optional[AiComplete] = None) -> List[PerfScenario]:
     """Adapt plain test-case dicts -> PerfScenarios. Uses the AI extractor when a
@@ -287,4 +334,4 @@ def run(target: PerfTarget, paths: ProjectPaths, profile: LoadProfile,
 
 __all__ = ["scenarios_from_cases", "build_and_emit", "emit_scenarios",
            "rebase", "with_auth", "parameterize", "correlate", "with_login",
-           "apply_thresholds", "run"]
+           "apply_thresholds", "run", "trial", "hosts", "shared_login"]

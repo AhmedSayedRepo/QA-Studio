@@ -110,22 +110,29 @@ class LoadProfile:
     ramp_up_s: int = 30
     duration_s: int = 300
     pacing_ms: int = 0
+    iterations: int = 0              # > 0: each user does this many rounds, no clock (the trial)
     thresholds: Dict[str, float] = field(default_factory=dict)  # {"p95_ms":800,"error_rate":0.01}
 
     def passed(self, result: "PerfResult") -> Optional[bool]:
         """Evaluate thresholds against a result. None when no thresholds set."""
-        if not self.thresholds:
-            return None
-        ok = True
-        if "p95_ms" in self.thresholds:
-            ok = ok and result.p95_ms <= self.thresholds["p95_ms"]
-        if "p99_ms" in self.thresholds:
-            ok = ok and result.p99_ms <= self.thresholds["p99_ms"]
-        if "error_rate" in self.thresholds:
-            ok = ok and result.error_rate <= self.thresholds["error_rate"]
-        if "min_throughput_rps" in self.thresholds:
-            ok = ok and result.throughput_rps >= self.thresholds["min_throughput_rps"]
-        return ok
+        checks = self.checks(result)
+        return all(ok for _key, _limit, _got, ok in checks) if checks else None
+
+    def checks(self, result: "PerfResult") -> List[tuple]:
+        """Every budget that is set, as (key, limit, measured, ok). The verdict,
+        its sentence and the page all read this one list, so they can't disagree."""
+        got = {"p95_ms": result.p95_ms, "p99_ms": result.p99_ms,
+               "error_rate": result.error_rate,
+               "min_throughput_rps": result.throughput_rps}
+        return [(key, self.thresholds[key], value,
+                 value >= self.thresholds[key] if key.startswith("min_")
+                 else value <= self.thresholds[key])
+                for key, value in got.items() if key in self.thresholds]
+
+    @property
+    def total_s(self) -> int:
+        """Ramp-up plus the time at full load."""
+        return int(self.ramp_up_s) + int(self.duration_s)
 
 
 @dataclass(frozen=True)
@@ -154,6 +161,21 @@ class FailureGroup:
 
 
 @dataclass(frozen=True)
+class TimePoint:
+    """One slice of the run: what finished between start_s and start_s + width_s."""
+    start_s: float
+    width_s: float
+    samples: int = 0
+    errors: int = 0
+    p95_ms: float = 0.0
+    users: int = 0
+
+    @property
+    def rps(self) -> float:
+        return (self.samples / self.width_s) if self.width_s else 0.0
+
+
+@dataclass(frozen=True)
 class PerfResult:
     """Normalized run outcome - every tool's output is mapped onto this so
     reporting/export (report.py) is tool-agnostic."""
@@ -172,6 +194,7 @@ class PerfResult:
     failures: List[FailureGroup] = field(default_factory=list)
     threshold_pass: Optional[bool] = None
     raw_report_dir: str = ""
+    timeline: List[TimePoint] = field(default_factory=list)
     # Optional diagnostics; old constructors/history and all metrics remain valid.
     failure_analysis: tuple[FailureAnalysis, ...] = ()
 
@@ -183,6 +206,6 @@ class PerfResult:
 __all__ = [
     "WORKLOAD_PRESETS",
     "PerfCapability", "AssertionKind", "Assertion", "Extraction", "PerfRequest",
-    "PerfScenario", "DataSource", "LoadProfile", "RequestStat", "FailureGroup",
+    "PerfScenario", "DataSource", "LoadProfile", "RequestStat", "FailureGroup", "TimePoint",
     "PerfResult",
 ]

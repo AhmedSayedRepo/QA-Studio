@@ -211,7 +211,7 @@ class TestJtlParse(unittest.TestCase):
             self.assertAlmostEqual(res.error_rate, 1 / 3, places=3)
             self.assertEqual(res.p50_ms, 200.0)          # nearest-rank
             self.assertEqual(res.p95_ms, 300.0)
-            self.assertAlmostEqual(res.duration_s, 0.2, places=3)
+            self.assertAlmostEqual(res.duration_s, 0.5, places=3)   # until the last answer
             self.assertEqual(len(res.per_request), 2)     # two labels
             # threshold gate
             self.assertFalse(apply_thresholds(res, LoadProfile(thresholds={"p95_ms": 250})).threshold_pass)
