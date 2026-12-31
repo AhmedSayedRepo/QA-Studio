@@ -200,7 +200,7 @@ class Steering(unittest.TestCase):
         self.assertEqual(self.why(skipped)[:2], ("page", 1))
 
     def test_a_repeat_of_a_kept_case_covers_its_rule_too(self):
-        steps = (HOME, ('Click the "Orders" link', '"Your orders" is shown'))
+        steps = (HOME, ('Click the "Orders" link', '"Your orders" is shown, and "Needs approval" is shown'))
         self.assertIsNone(self.why({"cases": [dict(case("A", *steps), rule=1), dict(case("Other words", *steps), rule=2)]})[0])
 
     def test_the_notes_page_of_the_trial_covers_its_three_rules(self):
@@ -268,6 +268,137 @@ class Steering(unittest.TestCase):
                 rows = list(csv.DictReader(f))
             self.assertEqual(F.load_test_cases(path)[0]["title"], "Own orders")
         self.assertEqual(rows[0]["Business Rule"], "SHOP-1: " + RULES[0]["rule"])
+
+
+class ExploringAgain(unittest.TestCase):
+    """What the trial on the notes page showed: the PDF explored a second time."""
+    PAGE = Steering.NOTES
+    OPENED, ADD, HELP = Steering.OPENED, Steering.ADD, Steering.HELP
+    RULES = [{"rule": r, "from": "BRD.pdf"} for r in (
+        'The page must offer a "Help" button to every visitor, without signing in.',
+        'After the user presses "Help", the page must show "How can we help?".',
+        'Pressing "Help" after "Add note" must replace "Note saved" with "How can we help?".')]
+    BUTTON = dict(case("Help is there", (OPENED, '"Help" is shown')), rule=1)
+    ANSWER = dict(case("Help answers", (OPENED, '"Add note" button is visible'), (HELP, '"How can we help?" is shown')), rule=2)
+    HALF = dict(case("Help replaces the message", (OPENED, ""), (ADD, '"Note saved" is shown'), (HELP, '"Note saved" is not visible')), rule=3)
+    WHOLE = dict(case("Help replaces the message", (OPENED, ""), (ADD, '"Note saved" is shown'), (HELP, '"How can we help?" is shown'),
+                      ('Check that "Note saved" is not visible', '"Note saved" is not visible')), rule=3)
+
+    def write(self, *answers, rules=None, **kw):
+        self.prompts, answers = [], list(answers)
+
+        def ask(prompt):
+            self.prompts.append(prompt)
+            return json.dumps(answers.pop(0) if answers else {"cases": []}, ensure_ascii=False)
+        return X.write_cases([self.PAGE], ask, rules=rules or self.RULES, forms=True, **kw)
+
+    def saved(self, *cases):
+        """These cases saved by an exploration, and read again."""
+        out = self.write({"cases": list(cases)})
+        with tempfile.TemporaryDirectory() as d:
+            return X.cases_of(X.save(d, out["cases"]))
+
+    def left(self, out):
+        return [(self.RULES.index({k: r[k] for k in ("rule", "from")}) + 1, r["why"], r["what"]) for r in out["uncovered"]]
+
+    def test_rules_of_the_saved_file_stay_covered(self):
+        saved = self.saved(self.BUTTON, self.ANSWER, self.WHOLE)
+        out = self.write(saved=saved)                       # the AI repeats nothing, as it is told
+        self.assertEqual((self.left(out), out["cases"], out["in_file"], len(self.prompts)), ([], [], 3, 1))
+        self.assertNotIn("BUSINESS RULES", self.prompts[0])
+        self.assertIn("- Help answers", self.prompts[0])
+
+    def test_only_the_rule_that_is_missing_is_asked_for(self):
+        out = self.write({"cases": [self.BUTTON]}, saved=self.saved(self.ANSWER, self.WHOLE))
+        self.assertEqual((self.left(out), [c["title"] for c in out["cases"]], out["in_file"]), ([], ["Help is there"], 2))
+        self.assertTrue(out["add"])
+        self.assertNotIn("2. " + self.RULES[1]["rule"], self.prompts[0])
+        with tempfile.TemporaryDirectory() as d:            # the file has them all, with their rules
+            path = X.save(d, self.write({"cases": [self.ANSWER, self.WHOLE]})["cases"])
+            again = X.cases_of(X.add_to(path, out["cases"]))
+        self.assertEqual([(c["id"], c["title"]) for c in again], [("SITE-1", "Help answers"), ("SITE-2", "Help replaces the message"), ("SITE-3", "Help is there")])
+        self.assertEqual((self.left(self.write(saved=again))), [])
+
+    def test_a_rule_in_other_words_is_covered_when_the_ai_names_the_saved_case(self):
+        rules = [dict(self.RULES[1], rule='A press on "Help" brings up "How can we help?"')]
+        says = {"cases": [], "skipped": [{"rule": 1, "why": "exists", "case": "Help answers"}]}
+        self.assertEqual(self.write(says, rules=rules, saved=self.saved(self.ANSWER))["uncovered"], [])
+        # Named, but it doesn't check that rule; and a case nobody has.
+        for title, rule, why, what in (("Help is there", rules[0]["rule"], "part", '"How can we help?"'), ("Invented", rules[0]["rule"], "", "")):
+            says["skipped"][0]["case"] = title
+            out = self.write(says, says, rules=[{"rule": rule, "from": "BRD.pdf"}], saved=self.saved(self.BUTTON))
+            self.assertEqual([(r["why"], r["what"]) for r in out["uncovered"]], [(why, what)], title)
+        # Of a case in the tracker only the title is known.
+        says["skipped"][0]["case"] = "help answers"
+        out = self.write(says, rules=rules, existing=["Help answers"])
+        self.assertEqual([(r["why"], r["what"]) for r in out["uncovered"]], [("exists", "Help answers")])
+
+    def test_the_opposite_rule_is_another_rule(self):
+        shown, hidden = ({"rule": '"Help" is %sshown on the page of notes that every user of the product opens first' % n, "from": "BRD.pdf"} for n in ("", "not "))
+        out = self.write({"cases": [self.BUTTON]}, rules=[shown])
+        with tempfile.TemporaryDirectory() as d:
+            saved = X.cases_of(X.save(d, out["cases"]))
+        self.assertEqual(self.write(rules=[shown], saved=saved)["uncovered"], [])
+        self.assertEqual(len(self.write(rules=[hidden], saved=saved)["uncovered"]), 1)
+
+    def test_another_file_is_left_alone(self):
+        out = self.write({"cases": [self.BUTTON]}, saved=[{"title": "Mine", "steps": case("Mine", HOME)["steps"], "rule": "", "source": ""}])
+        self.assertEqual((out["in_file"], out["add"]), (0, False))
+
+    def test_a_rule_left_out_in_silence_is_asked_for_in_plain_words(self):
+        out = self.write({"cases": [self.ANSWER, self.WHOLE]}, {"cases": [self.BUTTON]}, saved=self.saved(self.ANSWER))
+        self.assertEqual(self.left(out), [])
+        self.assertIn("also when EXISTING has a similar title", self.prompts[1])
+        self.assertIn('Open <full URL>, and expect "Name" is shown', self.prompts[1])
+
+    def test_the_reason_the_ai_gives_is_told(self):
+        says = {"cases": [self.ANSWER, self.WHOLE], "skipped": [{"rule": 1, "why": "other", "reason": "The account is\nalready signed in."}]}
+        out = self.write(says, says)
+        self.assertEqual((self.left(out), len(self.prompts)), ([(1, "other", "The account is already signed in.")], 2))
+
+    def test_the_ai_knows_whether_anyone_is_signed_in(self):
+        self.write({"cases": []}, signed_in=False)
+        self.assertIn("Nobody is signed in", self.prompts[0])
+        self.assertNotIn("already signed in", self.prompts[0])
+        self.write({"cases": []})
+        self.assertIn("without signing in.", self.prompts[0])
+
+    def test_a_rule_is_covered_when_all_it_names_is_checked(self):
+        out = self.write({"cases": [self.BUTTON, self.ANSWER, self.HALF]})
+        self.assertEqual((self.left(out), len(out["cases"])), ([(3, "part", '"How can we help?"')], 3))     # the case is kept
+        self.assertIn('Your case for rule 3 leaves out "How can we help?"', self.prompts[1])
+        out = self.write({"cases": [self.BUTTON, self.ANSWER, self.HALF]}, {"cases": [self.WHOLE]})
+        self.assertEqual((self.left(out), len(out["cases"]), out["cases"][-1]["steps"]), ([], 3, self.WHOLE["steps"]))      # instead of the half one
+
+    def test_two_cases_may_check_a_rule_together(self):
+        rest = dict(case("Help asks after a note", (self.OPENED, ""), (self.ADD, ""), (self.HELP, '"How can we help?" is shown')), rule=3)
+        out = self.write({"cases": [self.BUTTON, self.ANSWER, self.HALF, dict(rest, rule=3)]})
+        self.assertEqual((self.left(out), len(out["cases"])), ([], 4))
+
+    def test_a_half_case_of_the_saved_file_is_replaced(self):
+        """In its place, so that the cases after it keep their id and script."""
+        with tempfile.TemporaryDirectory() as d:
+            path = X.save(d, self.write({"cases": [self.HALF, self.BUTTON, self.ANSWER]})["cases"])
+            out = self.write({"cases": [self.WHOLE]}, saved=X.cases_of(path))
+            self.assertEqual((self.left(out), out["in_file"], len(out["cases"])), ([], 2, 1))
+            after = X.cases_of(X.add_to(path, out["cases"]))
+            self.assertEqual(os.listdir(d), [os.path.basename(path)])
+        self.assertEqual([(c["id"], c["title"]) for c in after], [("SITE-1", self.HALF["title"]), ("SITE-2", "Help is there"), ("SITE-3", "Help answers")])
+        self.assertEqual([s["expected"] for s in after[0]["steps"]], [s["expected"] for s in self.WHOLE["steps"]])
+
+    def test_locators_added_to_the_file_by_hand_stay(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = X.save(d, self.write({"cases": [self.ANSWER]})["cases"])
+            with open(path, encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.reader(f))
+            for extra, fine in (("Preferred Locator", True), ("Owner", False)):         # nothing of a file may get lost
+                with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                    csv.writer(f).writerows([rows[0] + [extra], rows[1] + [""], rows[2] + ["#help"]])
+                self.assertEqual(X.can_add(path), fine)
+                if fine:
+                    steps = X.cases_of(X.add_to(path, self.write({"cases": [self.BUTTON]})["cases"]))[0]["steps"]
+                    self.assertEqual([s.get("preferred_locator") for s in steps], [None, "#help"])
+            self.assertFalse(X.can_add("") or X.can_add(path[:-3] + "xlsx"))
 
 
 if __name__ == "__main__":

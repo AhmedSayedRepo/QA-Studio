@@ -6810,11 +6810,13 @@ def email_footer_html(source=None, note="", meta_html="", logo=24):
 
 
 def _starts_rtl(s):
-    """Right-to-left only when the text's FIRST letter is Arabic. "Any Arabic
+    """Right-to-left only when the text's FIRST letter is Arabic (a quoted name
+    in front, '"Help" يظهر', doesn't count). "Any Arabic
     character anywhere" flipped English titles that merely quote an Arabic
     name (e.g. 'CX Channel … "Debt Certificate | شهادة مديونية"') to RTL,
     which scrambled their word order in the email."""
-    for c in str(s or ""):
+    s = str(s or "")
+    for c in re.sub('"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb', " ", s) + s:
         if c.isalpha():
             return '\u0600' <= c <= '\u06ff' or '\u0750' <= c <= '\u077f'
     return False
@@ -8787,6 +8789,34 @@ def _split_composite_positive_assertion(intent):
     return checks
 
 
+_KIND_WORD = r"(?:button|link|field|checkbox|heading|title|message|text|label|tab|option|icon|image|error)"
+_PLAIN_RESULT_RE = re.compile(
+    r"(?:^|[.;,]\s*|\band\s+)(?:the\s+)?(?:" + _KIND_WORD + r"\s+)?[\"\u201c]([^\"\u201d{}]+)[\"\u201d]\s*(?:(" + _KIND_WORD + r")\s+)?"
+    r"(?:is|are)\s+(?:(?:now|still)\s+)?(?:(not|no longer)\s+)?(?:shown|visible|displayed)(?:\s+on\s+the\s+page)?"
+    r"(?=\s*(?:$|[.;,]|and\b))", re.I)
+
+
+def _with_authored_results(intents, tc, story):
+    """The intents, plus a check for every plain result ('"Add note" button is
+    visible') that the compiler left out: it keeps one or two checks for a whole
+    case. Only for cases from a file, where the user chose every line."""
+    if not str((story or {}).get("id") or "").startswith("file-"):
+        return intents
+    out = list(intents)
+    for n, step in enumerate(tc.get("steps") or [], 1):
+        for name, kind, gone in _PLAIN_RESULT_RE.findall(str((step or {}).get("expected") or "")):
+            if any(it.get("role") == "assertion" and n in (it.get("from_steps") or []) and _norm(name) in _norm(
+                    " ".join([str(it.get(k) or "") for k in ("target", "expected", "value")] + [str(k) for k in it.get("keywords") or []]))
+                    for it in out):
+                continue
+            at = max((i + 1 for i, it in enumerate(out) if (it.get("from_steps") or [n + 1])[0] <= n), default=0)
+            out.insert(at, {"role": "assertion", "verb": "", "target": name, "keywords": [name],
+                            "kind": kind.lower() if kind.lower() in ("button", "link", "checkbox") else "text", "value": "",
+                            "check": "hidden" if gone else "visible", "expected": '"%s" is %s' % (name, "not visible" if gone else "visible"),
+                            "from_steps": [n]})
+    return out
+
+
 def compile_test_case(tc, story=None, log=None, case_type="interaction",
                       case_label="", meta_out=None):
     """STAGE 1 — turn a test case's raw steps into a normalized, deduplicated list
@@ -9034,6 +9064,7 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
         # Assertions pack: URL / title / count / sort / pattern checks and
         # remember steps, read from the authored wording.
         clean = _apply_assertion_pack(clean, raw_steps)
+        clean = _with_authored_results(clean, tc, story)
         # Preferred locators from a reviewed local file are verification aids
         # for *both* actions and assertions.  They are used only when Selenium
         # proves the selector exists in the current document/frame; unlike a
@@ -14551,7 +14582,8 @@ def split_cached_cases(stories_payload, out_dir, site_url, login_url, force=Fals
             # the site may have deleted since: inspect that case again, so it
             # gets a locator on the stable part of the text.
             if hit and _plan_fully_verified(hit.get("plan")) \
-                    and not _plan_has_volatile_locator(hit.get("plan")):
+                    and not _plan_has_volatile_locator(hit.get("plan")) \
+                    and _with_authored_results(hit["plan"].get("intents") or [], tc, pack.get("story")) == (hit["plan"].get("intents") or []):
                 tc["inspection_plan"] = json.loads(json.dumps(hit["plan"], ensure_ascii=False))
                 tc["inspection_reused"] = True
                 reused += 1
@@ -21992,6 +22024,14 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
     private static String esc(String v) {
         return v == null ? "" : v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&#39;");
     }
+    /** Escaped; Arabic text (its first letter outside quotes) runs from the right. */
+    private static String txt(String v) {
+        String s = v == null ? "" : v;
+        s = s.replaceAll("\\"[^\\"]*\\"|\\u201c[^\\u201d]*\\u201d|\\u00ab[^\\u00bb]*\\u00bb", " ") + s;
+        int c = s.codePoints().filter(Character::isLetter).findFirst().orElse(0);
+        return c >= 0x600 && c <= 0x6ff || c >= 0x750 && c <= 0x77f
+            ? "<span dir=\\"rtl\\" style=\\"display:block;direction:rtl;text-align:right\\">" + esc(v).replaceAll("&quot;.*?&quot;", "<bdi>$0</bdi>") + "</span>" : esc(v);
+    }
     private static String secs(long ms) {
         long s = Math.round(ms / 1000.0);
         return s >= 60 ? (s / 60) + "m " + (s % 60) + "s" : s + "s";
@@ -22072,15 +22112,15 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                     shots++;
                 }
                 fails.append("<div style=\\"").append(PANEL).append(";padding:14px 16px;margin-bottom:12px\\">")
-                     .append("<div style=\\"font-size:15px;font-weight:700;color:").append(INK).append("\\">").append(esc(t.title)).append("</div>")
-                     .append("<div style=\\"font-size:12px;color:").append(INK3).append(";margin-top:2px\\">").append(esc(s.getKey())).append("</div>");
+                     .append("<div style=\\"font-size:15px;font-weight:700;color:").append(INK).append("\\">").append(txt(t.title)).append("</div>")
+                     .append("<div style=\\"font-size:12px;color:").append(INK3).append(";margin-top:2px\\">").append(txt(s.getKey())).append("</div>");
                 if (t.verdict != null) fails.append(verdictPill(t.verdict));
                 if (!t.site.isEmpty()) fails.append("<div style=\\"font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:8px;padding:6px 9px;margin-top:8px\\">Site unavailable \\u2014 ")
                      .append(esc(t.site)).append("</div>");
                 fails.append("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"margin-top:8px\\">");
                 for (String[] r : whyRows(t)) fails.append("<tr><td width=\\"112\\" style=\\"padding:4px 10px 4px 0;font-size:13px;color:").append(INK3)
                      .append(";vertical-align:top\\">").append(r[0]).append("</td><td style=\\"padding:4px 0;font-size:13px;color:").append(INK)
-                     .append(";vertical-align:top;word-break:break-word\\">").append(esc(r[1])).append("</td></tr>");
+                     .append(";vertical-align:top;word-break:break-word\\">").append(txt(r[1])).append("</td></tr>");
                 fails.append("</table>");
                 fails.append(img).append("</div>");
             }
@@ -22091,7 +22131,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         for (Map.Entry<String, List<T>> s : stories.entrySet()) {
             int p = 0, f = 0, k = 0; long ms = 0;
             for (T t : s.getValue()) { ms += t.ms; if ("passed".equals(t.status)) p++; else if ("failed".equals(t.status)) f++; else k++; }
-            rows.append("<tr><td ").append(TD).append("><b>").append(esc(s.getKey())).append("</b></td>")
+            rows.append("<tr><td ").append(TD).append("><b>").append(txt(s.getKey())).append("</b></td>")
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(p).append("</td>")
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(f > 0 ? "<b style=\\"color:" + RED + "\\">" + f + "</b>" : "0").append("</td>")
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(k).append("</td>")
@@ -22105,7 +22145,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
             StringBuilder list = new StringBuilder();
             for (Map.Entry<String, List<T>> s : stories.entrySet()) {
                 list.append("<div style=\\"font-size:13px;font-weight:700;color:").append(INK).append(";margin:8px 0 4px\\">")
-                    .append(esc(s.getKey())).append("</div><div style=\\"").append(PANEL).append(";padding:4px 8px\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">");
+                    .append(txt(s.getKey())).append("</div><div style=\\"").append(PANEL).append(";padding:4px 8px\\"><table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\">");
                 for (T t : s.getValue()) {
                     // Passed tests: a small screenshot linked to the full one (failures show theirs above).
                     String thumb = "";
@@ -22114,7 +22154,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                         thumb = "<a href=\\"" + src + "\\" target=\\"_blank\\"><img src=\\"" + src
                             + "\\" alt=\\"Screenshot\\" style=\\"display:block;width:220px;max-width:100%;margin-top:6px;border:1px solid " + LINE + ";border-radius:5px\\"></a>";
                     }
-                    list.append("<tr><td ").append(TD).append(">").append(esc(t.title)).append(thumb).append("</td><td ")
+                    list.append("<tr><td ").append(TD).append(">").append(txt(t.title)).append(thumb).append("</td><td ")
                     .append(TD).append(" width=\\"80\\">").append(pill(t.status)).append("</td><td ").append(TD)
                     .append(" width=\\"60\\" align=\\"right\\" nowrap>").append(secs(t.ms)).append("</td></tr>");
                 }
@@ -22249,7 +22289,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         for (Map.Entry<String, List<T>> s : stories.entrySet()) {
             int p = 0, f = 0, k = 0; long ms = 0;
             for (T t : s.getValue()) { ms += t.ms; if ("passed".equals(t.status)) p++; else if ("failed".equals(t.status)) f++; else k++; }
-            b.append("<section class='story'><div class='sh'><h2>").append(esc(s.getKey())).append("</h2><div class='sc'>")
+            b.append("<section class='story'><div class='sh'><h2>").append(txt(s.getKey())).append("</h2><div class='sc'>")
              .append("<span class='c pass'>").append(p).append(" passed</span>");
             if (f > 0) b.append("<span class='c fail'>").append(f).append(" failed</span>");
             if (k > 0) b.append("<span class='c skip'>").append(k).append(" skipped</span>");
@@ -22259,7 +22299,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 b.append("<details class='t ").append(t.status).append("' data-s='").append(t.status)
                  .append("' data-q='").append(esc(search)).append("'").append("failed".equals(t.status) ? " open" : "").append(">")
                  .append("<summary><span class='dot'></span><span class='tt'>")
-                 .append(esc(t.dataSet.isEmpty() ? t.title : t.title.substring(0, Math.max(0, t.title.length() - t.dataSet.length() - 3))))
+                 .append(txt(t.dataSet.isEmpty() ? t.title : t.title.substring(0, Math.max(0, t.title.length() - t.dataSet.length() - 3))))
                  .append("</span>");
                 if (!t.dataSet.isEmpty()) b.append("<span class='badge data'>").append(esc(t.dataSet)).append("</span>");
                 if (t.flaky) b.append("<span class='badge flaky'>Passed on retry</span>");
@@ -22273,7 +22313,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                     if (t.verdict != null) b.append("<div class='vh'><span class='vp'>").append(esc(t.verdict.label)).append("</span>")
                         .append(t.verdict.ai ? " <span class='vai'>AI opinion</span>" : "").append("</div>");
                     b.append("<dl>");
-                    for (String[] r : whyRows(t)) b.append("<dt>").append(r[0]).append("</dt><dd>").append(esc(r[1])).append("</dd>");
+                    for (String[] r : whyRows(t)) b.append("<dt>").append(r[0]).append("</dt><dd>").append(txt(r[1])).append("</dd>");
                     b.append("</dl></div>");
                 }
                 if (!t.steps.isEmpty()) {
@@ -22286,7 +22326,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                         String text = dot > 5 ? line.substring(dot + 3) : line;
                         boolean bad = "failed".equals(t.status) && i == t.steps.size() - 1;
                         b.append("<li").append(bad ? " class='bad'" : "").append("><span class='n'>").append(esc(num))
-                         .append("</span><span class='x'>").append(esc(text)).append("</span>")
+                         .append("</span><span class='x'>").append(txt(text)).append("</span>")
                          .append(bad ? "<span class='here'>Failed here</span>" : "").append("</li>");
                     }
                     b.append("</ol>");
@@ -23088,7 +23128,7 @@ def run_automation_pipeline(project_dir, stories_payload, opts, cb=None, should_
     if should_stop():
         return {"status": "stopped", "summary": "Stopped.", "stats": stats}
     gen_login = {"url": login_url, "report_to": opts.get("report_to") or "", "smtp_user": GMAIL_SENDER}
-    cb("Generating self-healing automation for %d story(ies)…" % len(stories_payload), "info")
+    cb("Generating self-healing automation for %s…" % story_count(stories_payload)[2], "info")
     generated = generate_and_push_selfhealing(
         project_dir, stories_payload, site, login=gen_login, cb=cb, should_stop=should_stop,
         on_error=on_error, gate=gate, target=target, allow_unverified=bool(opts.get("allow_unverified")))
@@ -23102,7 +23142,7 @@ def run_automation_pipeline(project_dir, stories_payload, opts, cb=None, should_
         cb("Couldn't save the browser choice: %s" % exc, "warn")
     stats["Files"] = len(generated or [])
     return {"status": "generated", "stats": stats,
-            "summary": "Generated %s tests for %d story(ies)." % (target.capitalize(), len(stories_payload))}
+            "summary": "Generated %s tests for %s." % (target.capitalize(), story_count(stories_payload)[2])}
 
 
 def _api_collection_safe(out_dir, sequenced, base_url, cb):

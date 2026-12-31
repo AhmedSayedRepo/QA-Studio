@@ -1,11 +1,13 @@
 """The review dialog for the failed tests of the last run: each one with its
 verdict, a place to correct it, and a bug draft to copy or file."""
 import os
+import re
 
 import flet as ft
 
 import backend_setup
 import bug_report
+import engine as E
 import failed_tests
 import platform_caps
 import run_results
@@ -79,6 +81,9 @@ def _refresh(*controls):
 
 
 def _text(value, size=12.5, color=None, bold=False, **kw):
+    if kw.get("rtl") or E._starts_rtl(value):         # an Arabic title in an English window
+        kw = dict({"rtl": True, "text_align": ft.TextAlign.RIGHT}, **kw)
+        value = re.sub('"[^"]*"', "\u2068\\g<0>\u2069", value)       # keeps the "?" of a quoted English text at its end
     return ft.Text(value, size=size, color=color or T.INK_2,
                    weight=ft.FontWeight.W_700 if bold else ft.FontWeight.W_500, **kw)
 
@@ -183,7 +188,7 @@ class _Review:
             *([_text(strings.t("ft_at_step", step=steps[at]))] if at is not None and at < len(steps) else []),
             *([_text(item["next"])] if item["next"] else []),
             ft.Row(buttons, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        ], spacing=6))
+        ], spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
 
     def _filed_link(self, done):
         return ft.TextButton(strings.t("ft_filed", bug=done["key"]), icon=ft.Icons.CHECK_CIRCLE_OUTLINE,

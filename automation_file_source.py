@@ -212,9 +212,9 @@ def load_test_cases(path):
         step = {"index": len(case["steps"]) + 1,
                 "action": action, "expected": expected}
         step.update({key: value for key, value in metadata.items() if value})
-        source = _field(row, "rule source")
-        if source:
-            step["rule_source"] = source
+        for key_, column in _RULE_COLUMNS.items():
+            if _field(row, column):
+                step[key_] = _field(row, column)
         case["steps"].append(step)
     if not grouped:
         raise ValueError("No test-case steps were found in the selected file.")
@@ -228,9 +228,15 @@ def load_test_cases(path):
     return cases
 
 
+# Written by an exploration (site_explorer.save). Never part of a generated test.
+_RULE_COLUMNS = {"business_rule": "business rule", "rule_source": "rule source"}
+
+
 def _document_names(cases):
     """"BRD.docx" for cases an exploration wrote from that file; "" when any
     rule came from somewhere else (a tracker story)."""
+    for step in (st for c in cases for st in c["steps"]):
+        step.pop("business_rule", None)
     names = list(OrderedDict.fromkeys(st.pop("rule_source") for c in cases for st in c["steps"] if "rule_source" in st))
     if not names or len(names) > 3 or not all(re.search(r"\.\w{2,5}$", n) for n in names):
         return ""

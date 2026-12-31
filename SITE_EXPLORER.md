@@ -23,7 +23,9 @@ cases check its business rules.
 - **Stories**: the ones picked in the Source step (`app._auto_selected`), from any tracker. Title, description and acceptance criteria are read. Nothing in the tracker changes.
 - **Documents**: `.docx`, `.pdf`, `.txt` and `.md`, up to 25 MB. Not read: the old `.doc`, a scanned PDF (it has no text), a file with a password. `pypdf` is installed on the first PDF when it's missing.
 - The AI lists the rules that can be checked on the pages and the words to look for. Pages whose links match those words are opened first.
-- Each case says which rule it checks (also in the file, column "Business Rule"). The AI is asked for at least one case per rule, and once more about rules it left out without a reason. Rules still without a case are listed under the cases with the reason: the option for buttons and forms was off, nothing on the pages is about it, or its case used something that wasn't seen.
+- Each case says which rule it checks (also in the file, column "Business Rule"). The AI is asked for at least one case per rule, and once more about rules it left out or covered only in part. Rules still without a complete case are listed under the cases with the reason: the option for buttons and forms was off, nothing on the pages is about it, its case used something that wasn't seen, its case leaves out a text that the rule quotes, or the AI's own reason.
+- A rule counts as covered when its cases speak of every message or text that it quotes. How they check it is for you to judge: each case shows its rule.
+- **Exploring again**: rules that the selected file already covers stay covered and aren't asked for again. The AI may also name the case that covers a rule; for a case in the file that is checked, for one in the tracker (only its title is known) it is shown as what the AI says.
 - At most 60 rules and 120,000 characters. The dialog says when text was cut.
 - **Missing steps** aren't handled here: when Generate can't do a step on the live page, `step_review.py` suggests the steps that come first and you choose. What you choose is used for the scripts, never written to the tracker.
 
@@ -48,5 +50,7 @@ In the run's reports, cases from a file go by the file's name, or by the name of
 
 ## Saving
 
-- **File**: a new CSV in the project folder (Downloads when none is set), selected as the Automation source.
+- **File**: a new CSV in the project folder (Downloads when none is set), selected as the Automation source. When the selected
+  file already covers rules of the same document, the new cases are added to it: the others keep their place and id, and a
+  case that only half checked its rule is replaced by the complete one.
 - **Tracker**: under one story you pick, through `backend_setup.generation_ops`. Titles that are already there are skipped.

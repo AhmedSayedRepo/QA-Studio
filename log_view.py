@@ -95,7 +95,7 @@ def is_open(model, gid, running, toggles=None):
 
 def banner_tone(kind):
     """Tone of the end-of-run result banner."""
-    return {"generated": "ok", "nothing": "ok", "blocked": "err",
+    return {"generated": "ok", "generated_file": "ok", "nothing": "ok", "blocked": "err",
             "failed": "err", "stopped": "warn"}.get(kind, "dim")
 
 

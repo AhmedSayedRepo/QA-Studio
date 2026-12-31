@@ -11805,13 +11805,14 @@ class QAStudio:
         """Confirmation shown when some selected stories were already generated.
         Default-safe: keep existing methods; re-eval only on explicit choice."""
         already = list(grew_ids or []) + list(done_ids or [])
-        bits = [f"{len(already)} selected story(ies) already have generated tests"]
+        count = lambda ids: E.story_count([{"story": {"id": i}} for i in ids])[2]       # noqa: E731
+        bits = [f"Already generated: {count(already)}"]
         if grew_ids:
-            bits.append(f"{len(grew_ids)} of them have new test cases to add")
+            bits.append(f"With new test cases to add: {count(grew_ids)}")
         if new_ids:
-            bits.append(f"{len(new_ids)} brand-new story(ies) will be generated regardless")
+            bits.append(f"New, generated either way: {count(new_ids)}")
         msg = (". ".join(bits) + ".\n\nKeep the existing methods and only add the new "
-               "test cases, or re-evaluate the already-generated stories from scratch "
+               "test cases, or re-evaluate what was already generated from scratch "
                "with AI (this REPLACES their current methods)?")
         dlg = ft.AlertDialog(
             modal=True,
@@ -12552,8 +12553,7 @@ class QAStudio:
                 # user chose to re-evaluate. "Done" stories are kept untouched. (Was
                 # passing the full stories_payload, so the choice had no effect.)
                 if walk_payload:
-                    cb(f"Generating self-healing automation for {len(walk_payload)} "
-                       f"story(ies)…", "info")
+                    cb(f"Generating self-healing automation for {E.story_count(walk_payload)[2]}…", "info")
                     generated = E.generate_and_push_selfhealing(
                         project_dir, walk_payload, self.auto_site_url.strip(),
                         login=login, cb=cb, should_stop=lambda: self._auto_stop,
@@ -12591,14 +12591,15 @@ class QAStudio:
                     cb("Stopped.", "warn"); return
                 self._auto_built = True
                 if getattr(self, "_auto_result", None) is None:
-                    self._auto_result = ("generated", str(len(walk_payload or [])))
+                    _files, _n, _ = E.story_count(walk_payload)
+                    self._auto_result = ("generated_file" if _files == "Files" else "generated", str(_n))
                 _hprov = T.disp_name(getattr(self, "_provider_choice", "") or "")
                 _tgt = getattr(self, "_auto_target", "selenium")
                 cb(E.automation_done_message(_tgt, int(getattr(self, "_auto_todo", 0) or 0),
                                              _hprov), "ok")
                 _send_auto_report(stopped=bool(self._auto_stop))
                 if (getattr(self, "auto_run_push", False) and not self._auto_stop
-                        and (self._auto_result or ("",))[0] in ("generated", "nothing")):
+                        and (self._auto_result or ("",))[0] in ("generated", "generated_file", "nothing")):
                     self._save_git_creds()
                     E.run_and_push(project_dir, _tgt,
                                    {"url": (self.auto_git_url or "").strip(),
