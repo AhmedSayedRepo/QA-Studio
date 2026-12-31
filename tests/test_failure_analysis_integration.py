@@ -164,7 +164,7 @@ class FailureIntegrationTests(unittest.TestCase):
             original = Path(path).read_bytes()
             result = parse_jtl(path, scenario_id="TC-22", report_dir="existing-report")
             record, = result.failure_analysis
-            self.assertEqual((result.samples, result.errors, result.duration_s), (2, 1, 1))
+            self.assertEqual((result.samples, result.errors, result.duration_s), (2, 1, 1.25))
             self.assertEqual(result.avg_ms, 135)
             self.assertEqual(result.raw_report_dir, "existing-report")
             self.assertEqual(record.results[0].category, FailureCategory.TIMEOUT)

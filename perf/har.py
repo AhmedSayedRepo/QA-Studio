@@ -32,6 +32,8 @@ _DROP_HEADERS = {
     "keep-alive", "te", "transfer-encoding", "upgrade-insecure-requests",
     "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
     "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "dnt", "priority",
+    # A virtual user has no browser cache to ask about.
+    "if-none-match", "if-modified-since",
 }
 _STATIC_EXT = (".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg",
                ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".map",
@@ -57,6 +59,30 @@ def _clean_headers(entry_headers) -> dict:
         if name.lower() in _DROP_HEADERS:
             continue
         out[name] = str((h or {}).get("value", "") or "")
+    return out
+
+
+def _set_cookies(resp) -> set:
+    """Names of the cookies a recorded response set."""
+    names = {str((c or {}).get("name") or "") for c in resp.get("cookies") or []}
+    for h in resp.get("headers") or []:
+        if str((h or {}).get("name") or "").lower() == "set-cookie":
+            names.update(line.split("=", 1)[0].strip()
+                         for line in str(h.get("value") or "").split("\n"))
+    return names - {""}
+
+
+def _without_cookies(headers: dict, names: set) -> dict:
+    """The headers without the cookies in `names`: the server gives each virtual
+    user its own, and replaying the recorded one would put them all in one session."""
+    out = {}
+    for k, v in headers.items():
+        if k.lower() == "cookie":
+            v = "; ".join(p.strip() for p in v.split(";")
+                          if p.strip() and p.split("=", 1)[0].strip() not in names)
+            if not v:
+                continue
+        out[k] = v
     return out
 
 
@@ -103,6 +129,7 @@ def scenarios_from_har(har_path: str, include_domains: Optional[List[str]] = Non
     domains = [d.strip().lower() for d in (include_domains or []) if d and d.strip()]
 
     kept: List[Tuple[PerfRequest, Optional[float]]] = []
+    given: dict = {}                # host -> cookies the journey itself got so far
     for e in entries:
         req = (e or {}).get("request") or {}
         resp = (e or {}).get("response") or {}
@@ -123,14 +150,19 @@ def scenarios_from_har(har_path: str, include_domains: Optional[List[str]] = Non
             body = str(pd.get("text", "") or "")
         asserts: List[Assertion] = []
         status = resp.get("status")
+        if status == 304:           # "use your cached copy": without a cache it is a 200
+            status = 200
         if isinstance(status, int) and 100 <= status < 600:
             asserts.append(Assertion(AssertionKind.STATUS, str(status)))
 
         pr = PerfRequest(
-            method=method, url=url, headers=_clean_headers(req.get("headers")),
+            method=method, url=url,
+            headers=_without_cookies(_clean_headers(req.get("headers")),
+                                     set().union(*(given.values() or [()]))),
             body=body, assertions=asserts, think_ms=0,
             source_step=f"{method} {urlparse(url).path or '/'}"[:120])
         kept.append((pr, _parse_ts(e.get("startedDateTime"))))
+        given.setdefault(host, set()).update(_set_cookies(resp))
 
     if not kept:
         return []
