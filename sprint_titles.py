@@ -1239,7 +1239,7 @@ def screen(app):
             on_select=lambda e: _set_lang(e.control.value or app._st_lang),
             border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R,
             content_padding=ft.Padding.symmetric(vertical=8, horizontal=10),
-            text_size=12, filled=True, bgcolor=T.CARD, width=190)
+            text_size=12, filled=True, bgcolor=T.MENU, width=190)
         try:
             _lang_dd = ft.Dropdown(menu_height=280, **_lang_kwargs)
         except TypeError:

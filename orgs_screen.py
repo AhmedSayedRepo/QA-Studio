@@ -1305,7 +1305,7 @@ def screen(app):
         names = [people.get(uid) or uid[:8] for uid in member_ids]
         target = ft.Dropdown(
             value=(str(others[0].get("id")) if others else "__none__"), dense=True, filled=True,
-            bgcolor=T.CARD, border_color=T.BORDER, focused_border_color=T.VIOLET, text_size=12.5,
+            bgcolor=T.MENU, border_color=T.BORDER, focused_border_color=T.VIOLET, text_size=12.5,
             options=[*[ft.DropdownOption(key=str(t.get("id")), text=str(t.get("name") or t.get("id")))
                        for t in others],
                      ft.DropdownOption(key="__none__", text=strings.t("tenant_delete_team_none"))])

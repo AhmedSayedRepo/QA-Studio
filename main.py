@@ -97,6 +97,7 @@ import motion
 import performance
 import setup
 import dialogs
+import glass
 import mobile_update
 import updater_ui
 import window_chrome
@@ -128,6 +129,7 @@ from ui import (
     grad, _grad_button, _btn_shadow, _shadow_wrap, _wrap_btn, _logo_path,
     _logo_b64, logo_img, primary_btn, _disabled_wrap, green_btn, ghost_btn,
     danger_btn, searchable_dropdown, hover_field, progress_ring, stat_tile, badge,
+    outer_glow,
 )
 
 
@@ -2137,10 +2139,10 @@ class QAStudio:
                 continue
             st = self.nav_state.get(n["id"], "")
             is_active = (n["id"] == self.active)
-            color = "#FFFFFF" if is_active else ("#B8B5C2" if st == "done" else T.RAIL_DIM)
+            color = "#FFFFFF" if is_active else (T.RAIL_DONE if st == "done" else T.RAIL_DIM)
             bg = ft.Colors.with_opacity(0.16, T.VIOLET) if is_active else None
             leading_icon = getattr(ft.Icons, n.get("icon", "CIRCLE"), ft.Icons.CIRCLE)
-            icon_color = "#FFFFFF" if is_active else ("#B8B5C2" if st == "done" else T.RAIL_DIM)
+            icon_color = "#FFFFFF" if is_active else (T.RAIL_DONE if st == "done" else T.RAIL_DIM)
             # trailing: ✓ when this stage is done; Report shows ✓ once a report
             # exists (run finished), and keeps it until connection lost / new run.
             _report_done = (n["id"] == "report"
@@ -2148,7 +2150,7 @@ class QAStudio:
                             and getattr(self, "_run_finished", False))
             _is_done = (st == "done") or _report_done
             ix = "✓" if _is_done else n["ix"]
-            ixcolor = "#A99BFF" if is_active else (T.GREEN if _is_done else "#56535F")
+            ixcolor = "#A99BFF" if is_active else (T.GREEN if _is_done else T.RAIL_MUTE)
             clickable = (st == "done" or is_active
                          or (n["id"] == "report" and self.last_report is not None)
                          or (n["id"] == "setup")
@@ -2220,7 +2222,8 @@ class QAStudio:
         brand_logo = self._organization_logo(48)
         self._rail_brand_logo = brand_logo
         return ft.Container(
-            width=244, bgcolor=T.RAIL, gradient=grad(T.GRAD_RAIL, diagonal=False),
+            width=244, gradient=grad(T.RAIL_GLASS, diagonal=False),
+            border=ft.Border.only(right=ft.BorderSide(1, T.RAIL_LINE)),
             content=ft.Column([
                 # The native window actions belong on the top-right. A compact
                 # desktop identifier here replaces the macOS-style traffic
@@ -2251,7 +2254,7 @@ class QAStudio:
                     ], spacing=11, vertical_alignment=ft.CrossAxisAlignment.START),
                     padding=ft.Padding.symmetric(vertical=16, horizontal=6)),
                 ft.Container(ft.Text(strings.t("pipeline"), size=10, weight=ft.FontWeight.BOLD,
-                                     color="#615E6E"), padding=ft.Padding.only(left=18, top=14, bottom=6)),
+                                     color=T.RAIL_MUTE), padding=ft.Padding.only(left=18, top=14, bottom=6)),
                 # Only the nav list scrolls; the brand stays pinned above it.
                 ft.Container(self._rail_nav_column(nav_items),
                              padding=ft.Padding.symmetric(vertical=8, horizontal=12),
@@ -2268,10 +2271,10 @@ class QAStudio:
                     tooltip=strings.t("main_help_tip"),
                     ink=True, padding=ft.Padding.symmetric(vertical=10, horizontal=12),
                     margin=ft.Margin.only(left=10, right=10, bottom=4),
-                    border_radius=10, bgcolor=ft.Colors.with_opacity(0.04, "#FFFFFF"),
+                    border_radius=10, bgcolor=T.RAIL_BTN,
                     border=ft.Border.all(1, T.RAIL_LINE),
                     offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=self._rail_btn_hover(ft.Colors.with_opacity(0.04, "#FFFFFF"))),
+                    on_hover=self._rail_btn_hover(T.RAIL_BTN)),
                 # Settings entry — shown only to users permitted to open it.
                 (ft.Container(
                     ft.Row([
@@ -2287,10 +2290,10 @@ class QAStudio:
                     margin=ft.Margin.only(left=10, right=10, bottom=4),
                     border_radius=10,
                     bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if self.active == "settings"
-                             else ft.Colors.with_opacity(0.04, "#FFFFFF")),
+                             else T.RAIL_BTN),
                     border=ft.Border.all(1, T.RAIL_LINE),
                     offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=(self._rail_btn_hover(ft.Colors.with_opacity(0.04, "#FFFFFF"))
+                    on_hover=(self._rail_btn_hover(T.RAIL_BTN)
                               if self.active != "settings" else None))
                  if self.can("nav.settings") else ft.Container(height=0)),
                 # Remote Runs — GitHub-executed runs live status/activity viewer
@@ -2311,10 +2314,10 @@ class QAStudio:
                     margin=ft.Margin.only(left=10, right=10, bottom=4),
                     border_radius=10,
                     bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if self.active == "remote_runs"
-                             else ft.Colors.with_opacity(0.04, "#FFFFFF")),
+                             else T.RAIL_BTN),
                     border=ft.Border.all(1, T.RAIL_LINE),
                     offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=(self._rail_btn_hover(ft.Colors.with_opacity(0.04, "#FFFFFF"))
+                    on_hover=(self._rail_btn_hover(T.RAIL_BTN)
                               if self.active != "remote_runs" else None))
                  if auth.configured() and self.can(auth.CAP_RUN) else ft.Container(height=0)),
                 # theme toggle (light default · dark secondary)
@@ -2333,10 +2336,10 @@ class QAStudio:
                     tooltip=strings.t("main_theme_tip"),
                     ink=True, padding=ft.Padding.symmetric(vertical=10, horizontal=12),
                     margin=ft.Margin.only(left=10, right=10, bottom=4),
-                    border_radius=10, bgcolor=ft.Colors.with_opacity(0.04, "#FFFFFF"),
+                    border_radius=10, bgcolor=T.RAIL_BTN,
                     border=ft.Border.all(1, T.RAIL_LINE),
                     offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=self._rail_btn_hover(ft.Colors.with_opacity(0.04, "#FFFFFF"))),
+                    on_hover=self._rail_btn_hover(T.RAIL_BTN)),
                 self._new_rail_conn_card(),
             ], spacing=0, expand=True),
         )
@@ -2368,7 +2371,7 @@ class QAStudio:
     def _new_rail_conn_card(self):
         self._rail_conn_card = ft.Container(
             self._rail_conn_row(),
-            padding=14, margin=ft.Margin.all(10), bgcolor=ft.Colors.with_opacity(0.04, "#FFFFFF"),
+            padding=14, margin=ft.Margin.all(10), bgcolor=T.RAIL_BTN,
             border_radius=10, border=ft.Border.all(1, T.RAIL_LINE))
         return self._rail_conn_card
 
@@ -2478,7 +2481,7 @@ class QAStudio:
             return ft.PopupMenuButton(
                 content=ft.Container(avatar_wrap, border_radius=20, padding=3, tooltip=name),
                 items=menu_items, menu_position=ft.PopupMenuPosition.UNDER,
-                bgcolor=T.CARD, elevation=4, padding=0,
+                bgcolor=T.MENU, elevation=4, padding=0,
             )
 
         name_text = ft.Text(name, size=12.5, weight=ft.FontWeight.W_800, color=T.INK,
@@ -2500,8 +2503,7 @@ class QAStudio:
             ], spacing=10, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.only(left=7, right=5, top=5, bottom=5),
             bgcolor=T.CARD, border_radius=999, border=ft.Border.all(1, T.BORDER),
-            shadow=ft.BoxShadow(blur_radius=20, spread_radius=-8, offset=ft.Offset(0, 6),
-                                color=_op("#000000", 0.22)),
+            shadow=outer_glow(14, 0.16, "#000000"),
             animate=140)
 
         def _chip_hover(e, _c=chip):
@@ -2640,7 +2642,7 @@ class QAStudio:
                                      color=T.VIOLET, font_family=T.F_MONO),
                              padding=ft.Padding.symmetric(vertical=5, horizontal=10),
                              bgcolor=T.VIOLET_SOFT, border_radius=8,
-                             border=ft.Border.all(1, "#E0E5FF"))],
+                             border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)))],
                 spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         else:
             head = title_ctl
@@ -2728,16 +2730,7 @@ class QAStudio:
         # older Flet builds that lack ft.Blur.
         # Theme-aware surfaces (so the bar goes dark in dark mode).
         _has_blur = hasattr(ft, "Blur")
-        if _has_blur:
-            # More translucent so scrolled cards read through the frosted glass.
-            _g = ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                colors=[ft.Colors.with_opacity(0.72, T.CARD),
-                        ft.Colors.with_opacity(0.52, T.CARD_2)])
-        else:
-            _g = ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                colors=[T.CARD, T.CARD_2])
+        _g = grad(T.GRAD_BAR if _has_blur else [T.MENU, T.MENU], diagonal=False)
         bar = ft.Container(
             ft.Row(row, spacing=(8 if _mobile else 14),
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -2746,14 +2739,11 @@ class QAStudio:
             padding=ft.Padding.symmetric(vertical=0, horizontal=(12 if _mobile else 24)),
             alignment=ft.Alignment.CENTER_LEFT,
             border=ft.Border.only(
-                bottom=ft.BorderSide(1, ft.Colors.with_opacity(0.65, T.BORDER))),
-            gradient=_g,
-            shadow=ft.BoxShadow(
-                spread_radius=0, blur_radius=22, offset=ft.Offset(0, 7),
-                color=ft.Colors.with_opacity(0.08, "#2A3566")))
+                bottom=ft.BorderSide(1, T.BORDER_2)),
+            gradient=_g)
         if _has_blur:
             try:
-                bar.blur = ft.Blur(34, 34)
+                bar.blur = ft.Blur(24, 24)
             except Exception:
                 pass
         return bar
@@ -2908,7 +2898,7 @@ class QAStudio:
             active = (n["id"] == self.active)
             color = "#FFFFFF" if active else T.RAIL_INK
             icon_color = "#FFFFFF" if active else T.RAIL_DIM
-            ixcolor = "#FFFFFF" if active else "#615E6E"
+            ixcolor = "#FFFFFF" if active else T.RAIL_MUTE
             leading = getattr(ft.Icons, n.get("icon", "CIRCLE"), ft.Icons.CIRCLE)
             nav_tiles.append(ft.Container(
                 ft.Row([
@@ -2940,7 +2930,7 @@ class QAStudio:
                 margin=ft.Margin.only(left=10, right=10, bottom=6),
                 border_radius=10,
                 bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if active
-                         else ft.Colors.with_opacity(0.04, "#FFFFFF")),
+                         else T.RAIL_BTN),
                 border=ft.Border.all(1, T.RAIL_LINE))
 
         footer_btns = [_rail_btn(ft.Icons.HELP_OUTLINE, strings.t("help_guide"), False,
@@ -2976,13 +2966,13 @@ class QAStudio:
                 ], spacing=2, expand=True),
             ], spacing=9),
             padding=12, margin=ft.Margin.all(10),
-            bgcolor=ft.Colors.with_opacity(0.04, "#FFFFFF"),
+            bgcolor=T.RAIL_BTN,
             border_radius=10, border=ft.Border.all(1, T.RAIL_LINE))
 
         return ft.Container(
             ft.Column([
                 brand,
-                ft.Container(ft.Text(strings.t("pipeline"), size=10, weight=ft.FontWeight.BOLD, color="#615E6E"),
+                ft.Container(ft.Text(strings.t("pipeline"), size=10, weight=ft.FontWeight.BOLD, color=T.RAIL_MUTE),
                              padding=ft.Padding.only(left=18, top=8, bottom=6)),
                 ft.Column(nav_tiles, spacing=0, scroll=ft.ScrollMode.AUTO, expand=True),
                 *footer_btns,
@@ -3069,12 +3059,8 @@ class QAStudio:
                     clip_behavior=ft.ClipBehavior.HARD_EDGE),
                 header,
             ], expand=True)
-            return ft.Container(
-                self._body_holder(ft.SafeArea(self._content_stack, expand=True)),
-                expand=True,
-                gradient=ft.LinearGradient(
-                    begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                    colors=list(T.GRAD_PAGE)))
+            return glass.on_backdrop(
+                self._body_holder(ft.SafeArea(self._content_stack, expand=True)))
         content_stack = ft.Stack([
             ft.Container(
                 # Selection scoped to the content body only — the left nav
@@ -3106,32 +3092,19 @@ class QAStudio:
             self.rail()  # refresh active nav styling without replacing its Column
             # The mounted desktop shell is intentionally reused so navigation and
             # in-place updates do not reset the rail's native scroll position.
-            # Its page-wash gradient, however, was created with the PREVIOUS
-            # palette.  Theme changes therefore rebuilt dark/light cards inside a
-            # stale light/dark background. Refresh the host's gradient before
-            # replacing the content stack; this keeps the scroll-preserving path
-            # while making an in-app theme switch equivalent to a fresh login.
-            try:
-                self._desktop_content_host.gradient = ft.LinearGradient(
-                    begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                    colors=list(T.GRAD_PAGE))
-            except Exception:
-                pass
             self._desktop_content_host.content = self._body_holder(content_stack, reuse=True)
             self._desktop_shell_reused = True
             return self._desktop_shell
 
         content_host = ft.Container(
-            self._body_holder(content_stack),
-            expand=True,
-            gradient=ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER,
-                colors=list(T.GRAD_PAGE)))   # theme-aware page wash (dark in dark mode)
+            self._body_holder(content_stack), expand=True)
         rail = self.rail()
-        desktop_shell = ft.Row([rail, content_host], spacing=0, expand=True)
+        desktop_shell = glass.on_backdrop(
+            ft.Row([rail, content_host], spacing=0, expand=True))
         self._desktop_rail = rail
         self._desktop_content_host = content_host
         self._desktop_shell = desktop_shell
+        self._desktop_shell_mode = T.MODE
         return desktop_shell
 
     def _body_holder(self, content, reuse=False):
@@ -3664,7 +3637,10 @@ class QAStudio:
         self._preserve_desktop_rail = bool(
             not platform_caps.is_mobile()
             and getattr(self, "_desktop_shell", None) is not None
-            and getattr(self, "_desktop_content_host", None) is not None)
+            and getattr(self, "_desktop_content_host", None) is not None
+            # The mounted sidebar and backdrop carry the colours of the mode
+            # they were built in, so a theme switch builds them again.
+            and getattr(self, "_desktop_shell_mode", None) == T.MODE)
         # On a same-screen loading refresh, retain the real scrolling Column
         # rather than creating one at offset zero and trying to restore it later.
         self._preserve_body_scroll = bool(_same_screen and not platform_caps.is_mobile())
@@ -5046,7 +5022,7 @@ class QAStudio:
                         on_click=lambda e, u=url: self._open_url(u),
                         padding=ft.Padding.symmetric(vertical=10, horizontal=12),
                         bgcolor=T.VIOLET_SOFT, border_radius=T.R,
-                        border=ft.Border.all(1, "#E0DAFF")),
+                        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET))),
                 ] if url else []),
                 spacing=11, tight=True)),
             actions=[primary_btn(strings.t("main_got_it"), on_click=lambda e: self._close_dialog())],
@@ -5299,7 +5275,7 @@ class QAStudio:
             value=name, options=self._provider_options(), on_select=self._on_provider_change,
             border_color=T.BORDER, focused_border_color=T.VIOLET,
             border_radius=T.R, content_padding=ft.Padding.symmetric(vertical=12, horizontal=8),
-            text_size=13, filled=True, bgcolor=T.CARD, expand=True)
+            text_size=13, filled=True, bgcolor=T.MENU, expand=True)
         try:
             self.prov_dd = ft.Dropdown(menu_height=320, **_prov_kwargs)
         except TypeError:
@@ -5328,7 +5304,7 @@ class QAStudio:
             border_color=T.BORDER, focused_border_color=T.VIOLET,
             border_radius=T.R, content_padding=ft.Padding.symmetric(vertical=12, horizontal=12),
             text_size=13, filled=True,
-            bgcolor=(T.CARD_2 if _model_locked else T.CARD), expand=True)
+            bgcolor=T.MENU, expand=True)
         # Try the richest control first, then degrade gracefully on older Flet.
         try:
             self.model_dd = ft.Dropdown(editable=True, enable_filter=True,
@@ -5406,7 +5382,7 @@ class QAStudio:
                 on_select=self._on_org_email_target_change,
                 border_color=T.BORDER, focused_border_color=T.VIOLET,
                 border_radius=T.R, content_padding=ft.Padding.symmetric(vertical=12, horizontal=12),
-                text_size=13, filled=True, bgcolor=T.CARD, expand=True,
+                text_size=13, filled=True, bgcolor=T.MENU, expand=True,
                 tooltip=strings.t("org_sender_scope_hint"))
             try:
                 _scope_dd = ft.Dropdown(menu_height=320, **_scope_kwargs)
@@ -5591,14 +5567,12 @@ class QAStudio:
                 bgcolor=(T.VIOLET_SOFT if sel else None), border_radius=T.R_SM,
                 border=ft.Border.all(1, T.VIOLET if sel else ft.Colors.TRANSPARENT),
                 animate=140,
-                shadow=(ft.BoxShadow(blur_radius=10, spread_radius=-4,
-                                     color=ft.Colors.with_opacity(0.35, T.VIOLET),
-                                     offset=ft.Offset(0, 3)) if sel else None),
+                shadow=(outer_glow(10, 0.30) if sel else None),
                 on_click=lambda e, k=key: self._set_tool(k, persist=persist))
             if not sel:
                 def _h(e, _c=c):
                     try:
-                        _c.bgcolor = (ft.Colors.with_opacity(0.55, T.CARD)
+                        _c.bgcolor = (T.HOVER
                                       if e.data in (True, "true", "True") else None)
                         _c.update()
                     except Exception:
@@ -5777,10 +5751,7 @@ class QAStudio:
                 control.bgcolor = T.VIOLET_SOFT if selected else None
                 control.border = ft.Border.all(
                     1, T.VIOLET if selected else ft.Colors.TRANSPARENT)
-                control.shadow = (ft.BoxShadow(
-                    blur_radius=10, spread_radius=-4,
-                    color=ft.Colors.with_opacity(0.35, T.VIOLET),
-                    offset=ft.Offset(0, 3)) if selected else None)
+                control.shadow = (outer_glow(10, 0.30) if selected else None)
                 try:
                     control.content.controls[0].color = T.VIOLET_INK if selected else T.INK_2
                     control.content.controls[1].color = T.VIOLET_INK if selected else T.INK_2
@@ -5810,14 +5781,12 @@ class QAStudio:
                 bgcolor=(T.VIOLET_SOFT if sel else None), border_radius=T.R_SM,
                 border=ft.Border.all(1, T.VIOLET if sel else ft.Colors.TRANSPARENT),
                 animate=140,
-                shadow=(ft.BoxShadow(blur_radius=10, spread_radius=-4,
-                                     color=ft.Colors.with_opacity(0.35, T.VIOLET),
-                                     offset=ft.Offset(0, 3)) if sel else None),
+                shadow=(outer_glow(10, 0.30) if sel else None),
                 on_click=lambda e, k=key: self._set_lang(k, persist=persist))
             if not sel:
                 def _h(e, _c=c):
                     try:
-                        _c.bgcolor = (ft.Colors.with_opacity(0.55, T.CARD)
+                        _c.bgcolor = (T.HOVER
                                       if e.data in (True, "true", "True") else None)
                         _c.update()
                     except Exception:
@@ -5835,7 +5804,7 @@ class QAStudio:
             on_select=lambda e: self._set_lang(e.control.value or self.lang, persist=persist),
             border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R,
             content_padding=ft.Padding.symmetric(vertical=10, horizontal=10),
-            text_size=13, filled=True, bgcolor=T.CARD, width=200)
+            text_size=13, filled=True, bgcolor=T.MENU, width=200)
         try:
             _lang_dd = ft.Dropdown(menu_height=300, **_lang_kwargs)
         except TypeError:
@@ -5897,7 +5866,7 @@ class QAStudio:
             on_select=lambda e: self._set_ui_lang(e.control.value or "en"),
             border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R,
             content_padding=ft.Padding.symmetric(vertical=10, horizontal=10),
-            text_size=13, filled=True, bgcolor=T.CARD, width=200)
+            text_size=13, filled=True, bgcolor=T.MENU, width=200)
         try:
             _dd = ft.Dropdown(menu_height=300, **_kwargs)
         except TypeError:
@@ -6710,7 +6679,7 @@ class QAStudio:
             border_color=(T.RED if "project" in _inv0 else T.BORDER),
             focused_border_color=T.VIOLET, border_radius=T.R,
             content_padding=ft.Padding.symmetric(vertical=12, horizontal=8), text_size=13, filled=True,
-            bgcolor=T.CARD, expand=True)
+            bgcolor=T.MENU, expand=True)
 
         # Matches Task Manager's searchable pickers (report_user_dd/ct_user_dd
         # in task_manager.py) exactly — same searchable_dropdown() helper,
@@ -6749,7 +6718,7 @@ class QAStudio:
                     ], spacing=5, tight=True),
                     padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
                     bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-                    border=ft.Border.all(1, "#D9D2FF"),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
                     on_hover=regression._chip_hover, animate_scale=120))
             if len(self.story_ids) > 1:
                 chips.append(regression._clear_chip(_clear_all_stories))
@@ -7189,7 +7158,7 @@ class QAStudio:
                                      plan=(getattr(e, "data", None) or getattr(e.control, "value", "") or "")),
                                  border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R,
                                  content_padding=ft.Padding.symmetric(vertical=12, horizontal=8),
-                                 text_size=13, filled=True, bgcolor=T.CARD, expand=True)
+                                 text_size=13, filled=True, bgcolor=T.MENU, expand=True)
         return ft.Column([head, ft.Container(
             ft.Column([field_label(strings.t("zcycle_plan_label"), hint="optional", req=False),
                        ft.Container(picker, padding=ft.Padding.only(top=4))], spacing=0),
@@ -9128,7 +9097,7 @@ class QAStudio:
                         weight=ft.FontWeight.BOLD, color=T.INK),
                 ft.Text(counts, size=12, color=T.INK_2),
             ], spacing=10, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.Padding.symmetric(vertical=24, horizontal=40), bgcolor=T.CARD,
+            padding=ft.Padding.symmetric(vertical=24, horizontal=40), bgcolor=T.MENU,
             border=ft.Border.all(1, T.BORDER), border_radius=T.R_DLG,
             scale=0.9, animate_scale=motion.anim(motion.ENTER_MS))
         veil = ft.Container(
@@ -12898,8 +12867,12 @@ def main(page: ft.Page):
         "Space Grotesk": "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf",
     }
     try:
-        page.theme = ft.Theme(font_family=T.F_UI, color_scheme_seed=T.VIOLET)
-        page.dark_theme = ft.Theme(font_family=T.F_UI, color_scheme_seed=T.VIOLET)
+        # surface_container_highest is what Material fills dropdowns with.
+        page.theme, page.dark_theme = (
+            ft.Theme(font_family=T.F_UI, color_scheme_seed=T.VIOLET,
+                     color_scheme=ft.ColorScheme(
+                         surface_container_highest=T._PALETTES[m]["CARD_2"]))
+            for m in ("light", "dark"))
     except Exception:
         page.theme = ft.Theme(font_family=T.F_UI)
     QAStudio(page)

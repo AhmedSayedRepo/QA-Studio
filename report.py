@@ -213,7 +213,7 @@ def screen(app):
                        spacing=8),
                 padding=ft.Padding.symmetric(vertical=11, horizontal=13),
                 bgcolor=T.GREEN_SOFT, border_radius=T.R,
-                border=ft.Border.all(1, "#CFEAD9"), margin=ft.Margin.only(top=10))
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.GREEN)), margin=ft.Margin.only(top=10))
 
         # Header (+ optional subtitle), then scrollable list that expands,
         # then the email chip pinned at the bottom of the card.
@@ -251,6 +251,6 @@ def screen(app):
             ft.Row([ft.Icon(ft.Icons.CHECK, size=13, color=T.GREEN),
                     ft.Text(strings.t("report_completed"), size=11, color=T.GREEN, weight=ft.FontWeight.BOLD)], spacing=5, tight=True),
             padding=ft.Padding.symmetric(vertical=10, horizontal=5), bgcolor=T.GREEN_SOFT, border_radius=20,
-            border=ft.Border.all(1, "#CFEAD9"))
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.GREEN)))
         return app.shell(strings.t("report_title"), app._relative_time(), body, tag)
 

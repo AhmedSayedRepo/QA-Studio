@@ -407,7 +407,7 @@ def screen(app):
                     for n in names]
             kw = dict(value=base, options=opts, on_select=_pick, border_color=T.BORDER,
                       focused_border_color=T.VIOLET, border_radius=T.R, text_size=12, filled=True,
-                      bgcolor=T.CARD, width=240,
+                      bgcolor=T.MENU, width=240,
                       content_padding=ft.Padding.symmetric(vertical=6, horizontal=10))
             try:
                 dd = ft.Dropdown(menu_height=320, **kw)

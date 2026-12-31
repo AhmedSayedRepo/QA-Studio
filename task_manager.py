@@ -944,7 +944,7 @@ def _tm_email(app, res):
 def screen(app):
     _init(app)
     import regression as R
-    from main import (card, sec_head, field_label, primary_btn, green_btn, hover_field,
+    from main import (card, outer_glow, sec_head, field_label, primary_btn, green_btn, hover_field,
                       searchable_dropdown)
 
     if not app.readonly and not (app.connected and app.project):
@@ -1203,15 +1203,13 @@ def screen(app):
                 bgcolor=(T.VIOLET_SOFT if active else None), border_radius=T.R_SM,
                 border=ft.Border.all(1, T.VIOLET if active else ft.Colors.TRANSPARENT),
                 animate=140,
-                shadow=(ft.BoxShadow(blur_radius=10, spread_radius=-4,
-                                     color=ft.Colors.with_opacity(0.35, T.VIOLET),
-                                     offset=ft.Offset(0, 3)) if active else None),
+                shadow=(outer_glow(10, 0.30) if active else None),
                 opacity=(0.55 if _ro else 1.0),
                 on_click=(None if _ro else _set_scope_mode(key)))
             if not active and not _ro:
                 def _h(e, _c=c):
                     try:
-                        _c.bgcolor = (ft.Colors.with_opacity(0.55, T.CARD)
+                        _c.bgcolor = (T.HOVER
                                       if e.data in (True, "true", "True") else None)
                         _c.update()
                     except Exception:

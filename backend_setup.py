@@ -1883,7 +1883,7 @@ def picker_rows(app, field_label, hover_field):
         options=[ft.DropdownOption(key=key, text=label) for key, label, _ in _pick],
         on_select=lambda e: _on_pick(app, e),
         border_color=T.BORDER, focused_border_color=T.VIOLET,
-        border_radius=T.R, text_size=13, filled=True, bgcolor=T.CARD,
+        border_radius=T.R, text_size=13, filled=True, bgcolor=T.MENU,
         content_padding=ft.Padding.symmetric(vertical=12, horizontal=8),
         disabled=not bool(_pick), expand=True)
 

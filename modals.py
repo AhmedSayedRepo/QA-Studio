@@ -147,14 +147,14 @@ def open_onboarding(app):
             # centrally in dialogs.show_dialog) so this gradient header's top
             # corners align seamlessly with the dialog's outer edge instead of
             # leaving a visible seam/notch.
-            border_radius=ft.BorderRadius.only(top_left=T.R_DLG, top_right=T.R_DLG))
+            border_radius=T.R_LG)
         content = ft.Container(
             build(), padding=ft.Padding.only(left=22, right=22, top=18, bottom=8))
         body.content = ft.Column([header, content], spacing=0,
                                  scroll=ft.ScrollMode.AUTO, tight=True)
         dots.controls = [
             ft.Container(width=(20 if j == i else 7), height=7,
-                         bgcolor=(T.VIOLET if j == i else T.BORDER),
+                         bgcolor=(T.VIOLET if j == i else ft.Colors.with_opacity(0.2, T.INK)),
                          border_radius=4,
                          animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT))
             for j in range(len(steps))]
@@ -282,7 +282,7 @@ def open_create_plan(app):
         hint_text=strings.t("mdl_loading_sprints"), options=[],
         border_color=T.BORDER, focused_border_color=T.VIOLET, border_radius=T.R,
         content_padding=ft.Padding.symmetric(vertical=12, horizontal=8),
-        text_size=13, filled=True, bgcolor=T.CARD, expand=True)
+        text_size=13, filled=True, bgcolor=T.MENU, expand=True)
     path_box = ft.Text("—", size=12.5, color=T.VIOLET_INK, weight=ft.FontWeight.BOLD, font_family=T.F_MONO)
     modal_err = ft.Text("", size=12, color=T.RED, weight=ft.FontWeight.BOLD)
 
@@ -428,7 +428,7 @@ def open_create_plan(app):
     prog_label = ft.Text("", size=12, color=T.INK_2, weight=ft.FontWeight.BOLD)
     prog_pct = ft.Text("", size=12, color=T.VIOLET_INK, weight=ft.FontWeight.BOLD)
     prog_spin = ft.ProgressRing(width=14, height=14, stroke_width=2, color=T.VIOLET)
-    prog_bar = ft.ProgressBar(value=0, color=T.VIOLET, bgcolor="#E9E8F0",
+    prog_bar = ft.ProgressBar(value=0, color=T.VIOLET, bgcolor=T.TRACK,
                               bar_height=8, border_radius=99)
     prog_box = ft.Container(
         ft.Column([
@@ -631,7 +631,7 @@ def open_create_plan(app):
                     path_box,
                     padding=ft.Padding.symmetric(vertical=11, horizontal=13),
                     bgcolor=T.VIOLET_SOFT, border_radius=T.R,
-                    border=ft.Border.all(1, "#E0DAFF"),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
                     margin=ft.Margin.only(top=5), width=9999),
                 ft.Container(
                     ft.Row([
@@ -1452,7 +1452,7 @@ def open_existing_steps_modal(app, have, total, on_choice):
         box = ft.Container(
             ft.Row([
                 ft.Container(width=16, height=16, border_radius=10,
-                             border=ft.Border.all(2, (T.VIOLET if sel else T.BORDER)),
+                             border=ft.Border.all(2, (T.VIOLET if sel else T.INK_3)),
                              bgcolor=(T.VIOLET if sel else None)),
                 ft.Column([ft.Row(head, spacing=7),
                            ft.Text(desc, size=11.5, color=T.INK_2, weight=ft.FontWeight.W_500)],

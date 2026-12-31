@@ -98,11 +98,11 @@ class PhoneLayouts(unittest.TestCase):
             platform_caps._FLET_PLATFORM = "android"
             page = types.SimpleNamespace(width=360, height=740, show_dialog=lambda d: None)
             app = types.SimpleNamespace(page=page, _close_dropdowns=None)
-            c = types.SimpleNamespace(width=480); d = types.SimpleNamespace(content=c, actions=[1])
+            c = types.SimpleNamespace(width=480); d = types.SimpleNamespace(title=None, scrollable=False, content=c, actions=[1])
             dialogs.show_dialog(app, d)
             w, h = updater_ui._mobile_dialog_box(app, 3000)
             platform_caps._FLET_PLATFORM = "windows"
-            c2 = types.SimpleNamespace(width=480); d2 = types.SimpleNamespace(content=c2, actions=[1])
+            c2 = types.SimpleNamespace(width=480); d2 = types.SimpleNamespace(title=None, scrollable=False, content=c2, actions=[1])
             dialogs.show_dialog(app, d2)
             print("R", c.width, hasattr(d, "inset_padding"), w, h, c2.width)
         """)

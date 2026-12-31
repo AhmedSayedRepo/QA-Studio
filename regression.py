@@ -54,7 +54,7 @@ import engine as E
 import backend_setup
 import image_assets
 import motion
-from ui import hover_field
+from ui import hover_field, outer_glow
 
 # ── Effort model (HARDCODED — change here if your team's numbers differ) ───────
 AVG_MINUTES_PER_CASE = 8          # manual execution time per existing test case
@@ -2156,8 +2156,7 @@ def _feature_header(app, label, count, collapsed, on_toggle):
                     ft.Colors.with_opacity(0.04, T.VIOLET)]),
         border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.VIOLET)),
         border_radius=12,
-        shadow=ft.BoxShadow(blur_radius=12, spread_radius=-5, offset=ft.Offset(0, 5),
-                            color=ft.Colors.with_opacity(0.16, T.VIOLET)))
+        shadow=outer_glow(12, 0.16))
 
 
 def _avatar(name, size=26):
@@ -2200,8 +2199,7 @@ def _kpi_tile(label, value, accent=None, sub=None):
         ft.Column(_col, spacing=4),
         expand=True, padding=14, bgcolor=T.CARD,
         border_radius=T.R, border=ft.Border.all(1, T.BORDER_2),
-        shadow=ft.BoxShadow(blur_radius=16, spread_radius=-10, offset=ft.Offset(0, 6),
-                            color=ft.Colors.with_opacity(0.08, "#1B1F3A")))
+        shadow=outer_glow(12, 0.08, "#1B1F3A"))
 
 
 def kpi_tiles_mobile(tiles, width=152):
@@ -2320,17 +2318,17 @@ def locked_state(app, title, sub, msg, icon=None, steps=None):
     pill = ft.Container(
         ft.Row([ft.Container(width=7, height=7, border_radius=7, bgcolor=T.STORY),
                 ft.Text(strings.t("reg_awaiting_conn"), size=11, weight=ft.FontWeight.BOLD,
-                        color=T.STORY)], spacing=7, tight=True),
+                        color=T.VIOLET_INK)], spacing=7, tight=True),
         padding=ft.Padding.symmetric(vertical=6, horizontal=12),
         bgcolor=T.VIOLET_SOFT, border_radius=999,
-        border=ft.Border.all(1, "#E0E5FF"))
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)))
 
     def _step(ic, label):
         return ft.Container(ft.Column([
             ft.Container(ft.Icon(ic, size=18, color=T.VIOLET), width=44, height=44,
                          bgcolor=T.VIOLET_SOFT, border_radius=13,
                          alignment=ft.Alignment.CENTER,
-                         border=ft.Border.all(1, "#E0E5FF")),
+                         border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET))),
             ft.Text(label, size=12, weight=ft.FontWeight.BOLD, color=T.INK_2),
         ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER), width=110)
 
@@ -2798,7 +2796,7 @@ def automation_source_card(app):
                    spacing=5, tight=True),
             padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
             bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-            border=ft.Border.all(1, "#D9D2FF"),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
             on_hover=_chip_hover, animate_scale=120)
 
     def _plan_chip_label(p):
@@ -3416,7 +3414,7 @@ def _email_recipient_picker_body(app, state_key, *, is_open_key, sync_key, heigh
                 ], spacing=5, tight=True),
                 padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
                 bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-                border=ft.Border.all(1, "#D9D2FF"), tooltip=em,
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)), tooltip=em,
                 on_hover=_chip_hover, animate_scale=120))
         if len(cur) > 1:
             chips.append(_clear_chip(_clear_all))
@@ -4299,7 +4297,7 @@ def _create_screen(app):
                 ], spacing=5, tight=True),
                 padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
                 bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-                border=ft.Border.all(1, "#D9D2FF"),
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
                 on_hover=_chip_hover, animate_scale=120)
         _sp_chips = []
         for _p in app._cp_sprint_paths:
@@ -4403,7 +4401,7 @@ def _create_screen(app):
                 ], spacing=5, tight=True),
                 padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
                 bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-                border=ft.Border.all(1, "#D9D2FF"),
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
                 on_hover=_chip_hover, animate_scale=120)
 
         _CP_STORY_CHIP_CAP = 40
@@ -4506,7 +4504,7 @@ def _create_screen(app):
                     ft.Text(strings.t("reg_mismatch", count=count, names=len(names), more=more), size=12, color=T.AMBER,
                             weight=ft.FontWeight.W_500, expand=True)], spacing=8),
             padding=10, bgcolor=T.AMBER_SOFT, border_radius=T.R,
-            border=ft.Border.all(1, "#EAD9A8"), margin=ft.Margin.only(top=10))
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.AMBER)), margin=ft.Margin.only(top=10))
 
     def _num(v, on_change):
         return hover_field(ft.TextField(value=str(v), on_change=on_change, width=92, text_size=13,
@@ -4526,7 +4524,7 @@ def _create_screen(app):
         ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
         expand=True, padding=12,
         bgcolor=getattr(T, "VIOLET_SOFT", T.CARD_2), border_radius=T.R,
-        border=ft.Border.all(1, "#D9D2FF"))
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)))
     _min_max_row = ft.Row([
         ft.Column([field_label(strings.t("reg_min_h")), _num(app._cp_est_min, _on_min)],
                   spacing=6),
@@ -4566,7 +4564,7 @@ def _create_screen(app):
         ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=15, color=T.AMBER), cp_calc_note_text],
                spacing=8),
         padding=10, bgcolor=T.AMBER_SOFT, border_radius=T.R,
-        border=ft.Border.all(1, "#EAD9A8"), margin=ft.Margin.only(top=10),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.AMBER)), margin=ft.Margin.only(top=10),
         visible=bool(app._cp_calc_msg))
     if app._cp_calc_msg:
         cp_calc_note_text.value = app._cp_calc_msg
@@ -5593,7 +5591,7 @@ def screen(app):
         ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=15, color=T.AMBER), calc_note_text],
                spacing=8),
         padding=10, bgcolor=T.AMBER_SOFT, border_radius=T.R,
-        border=ft.Border.all(1, "#EAD9A8"), margin=ft.Margin.only(top=10),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.AMBER)), margin=ft.Margin.only(top=10),
         visible=bool(app._reg_calc_msg))
     if app._reg_calc_msg:
         calc_note_text.value = app._reg_calc_msg
@@ -6132,7 +6130,7 @@ def screen(app):
                    spacing=5, tight=True),
             padding=ft.Padding.only(left=10, right=7, top=5, bottom=5),
             bgcolor=T.VIOLET_SOFT, border_radius=T.R_SM,
-            border=ft.Border.all(1, "#D9D2FF"),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)),
             on_hover=_chip_hover, animate_scale=120)
 
     def _plan_chip_label(p):
@@ -6269,7 +6267,7 @@ def screen(app):
                             size=12, color=T.AMBER, weight=ft.FontWeight.W_500,
                             expand=True)], spacing=8),
             padding=10, bgcolor=T.AMBER_SOFT, border_radius=T.R,
-            border=ft.Border.all(1, "#EAD9A8"), margin=ft.Margin.only(top=10))
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.40, T.AMBER)), margin=ft.Margin.only(top=10))
 
     card2 = card(ft.Column([
         sec_head("2", strings.t("reg_resources")),
@@ -6327,7 +6325,7 @@ def screen(app):
             ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
             expand=True, padding=12,
             bgcolor=getattr(T, "VIOLET_SOFT", T.CARD_2), border_radius=T.R,
-            border=ft.Border.all(1, "#D9D2FF"))
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, T.VIOLET)))
 
         if app._reg_effort_mode:
             return [
@@ -6453,7 +6451,7 @@ def screen(app):
         _reg_row_cache = {}
 
         def _story_row(s, i):
-            bg = T.CARD if i % 2 == 0 else ft.Colors.with_opacity(0.5, T.BG)
+            bg = T.CARD if i % 2 == 0 else T.CARD_2
             asg = s.get("assignee")
             asg_ctl = (ft.Row([_avatar(asg, 24),
                                _txt(asg, color=T.INK, weight=ft.FontWeight.W_500)],
@@ -6498,7 +6496,7 @@ def screen(app):
                 _reg_row_cache[s["id"]] = c
             else:
                 c.bgcolor = (T.CARD if i % 2 == 0
-                             else ft.Colors.with_opacity(0.5, T.BG))   # keep zebra
+                             else T.CARD_2)   # keep zebra
             return c
 
         _PAGE = 25  # small page -> fast page.update() -> no event-loop freeze

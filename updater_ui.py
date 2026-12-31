@@ -78,7 +78,7 @@ def banner(app):
     # Floating card that pops OVER the app: theme surface (white in light, dark navy
     # in dark), soft border, and an elevation shadow so it reads as an overlay.
     return ft.Container(
-        inner, bgcolor=T.CARD, border_radius=T.R_LG,
+        inner, bgcolor=T.MENU, border_radius=T.R_LG,
         border=ft.Border.all(1, T.BORDER),
         padding=ft.Padding.only(left=13, right=7, top=9, bottom=9),
         shadow=ft.BoxShadow(blur_radius=34, spread_radius=-8, offset=ft.Offset(0, 14),

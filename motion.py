@@ -265,7 +265,7 @@ def hover_lift(card, expand=False):
             on = e.data in (True, "true", "True")
             _c.offset = ft.Offset(0, -0.05 if on else 0)
             _c.border = ft.Border.all(1, ft.Colors.with_opacity(0.5, T.VIOLET)) if on else rest_border
-            _c.shadow = (ft.BoxShadow(blur_radius=22, spread_radius=-8, offset=ft.Offset(0, 10),
+            _c.shadow = (ft.BoxShadow(blur_radius=22, blur_style=ft.BlurStyle.OUTER,
                                       color=ft.Colors.with_opacity(0.24, T.VIOLET_INK))
                          if on else rest_shadow)
             try:
