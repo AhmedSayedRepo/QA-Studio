@@ -1,11 +1,14 @@
 """The "Explore the site" dialog: where to look, what was found, and the test
 cases to keep, as a file for the Automation screen or in the tracker."""
 import os
+from urllib.parse import quote
 
 import flet as ft
 
 import backend_setup
 import business_rules
+import claude_link
+import claude_writer
 import engine as E
 import image_assets
 import site_explorer as X
@@ -46,6 +49,7 @@ class _Explorer:
         self.title = _text("", 16, T.INK, True, expand=True)
         self.body = ft.Container(width=720)
         self.running = self.stopping = False
+        self.claude = False             # Claude's app writes the cases, not the AI key
         self.limit, self.forms = 25, False
         self.found = None
         self.compared = ""              # the test-case file that the result knows about
@@ -137,7 +141,7 @@ class _Explorer:
         pages = _dropdown(str(self.limit), [(str(n), strings.t("sx_pages_n", n=n)) for n in LIMITS], pick, 200)
         forms = ft.Checkbox(value=self.forms, label=strings.t("sx_forms"), active_color=T.VIOLET, on_change=allow)
 
-        def start(e):
+        def start(e, claude=False):
             if self.running:
                 return
             app.auto_site_url, app.auto_login_url = (site.value or "").strip(), (login.value or "").strip()
@@ -150,12 +154,12 @@ class _Explorer:
                 password.error = strings.t("sx_need_password")
                 _refresh(password)
                 return
-            if not app._apply_saved_ai_creds():
+            if not claude and not app._apply_saved_ai_creds():
                 self._setup(problem=strings.t("sx_need_ai"))
                 return
             app._save_git_creds()
             self.picked_stories, self.read_docs = self._stories(), list(self.documents)
-            self.running, self.stopping = True, False
+            self.running, self.stopping, self.claude = True, False, claude
             self._progress()
             app._bg(self._work)
         self._put(strings.t("sx_title"),
@@ -165,8 +169,11 @@ class _Explorer:
                   _text(strings.t("sx_login_note"), 11.5),
                   self._rules_box(),
                   ft.Row([pages], spacing=12), forms,
-                  ft.Row([primary_btn(strings.t("sx_start"), icon=ft.Icons.TRAVEL_EXPLORE, on_click=start)],
-                         alignment=ft.MainAxisAlignment.END))
+                  *([_text(strings.t("sx_claude_note"), 11.5)] if claude_link.available() else []),
+                  ft.Row([*([ghost_btn(strings.t("sx_claude_start"), icon=ft.Icons.FORUM_OUTLINED, on_click=lambda e: start(e, True))]
+                            if claude_link.available() else []),
+                          primary_btn(strings.t("sx_start"), icon=ft.Icons.TRAVEL_EXPLORE, on_click=start)],
+                         spacing=8, alignment=ft.MainAxisAlignment.END))
 
     # ── the run ───────────────────────────────────────────────────────────
     def _progress(self):
@@ -177,8 +184,20 @@ class _Explorer:
             self.stopping = True
             self.now.value = strings.t("sx_stopping")
             _refresh(self.now)
-        self._put(strings.t("sx_title"), self.now, ft.ProgressBar(color=T.VIOLET, bgcolor=T.VIOLET_SOFT),
+        self._put(strings.t("sx_title"), *([self._send_box()] if self.claude else []),
+                  self.now, ft.ProgressBar(color=T.VIOLET, bgcolor=T.VIOLET_SOFT),
                   ft.Row([stop], alignment=ft.MainAxisAlignment.END))
+
+    def _send_box(self):
+        """Claude's app can't be started from here: the user sends it one message."""
+        app, message = self.app, strings.t("sx_claude_message")
+        return _box(ft.Column([
+            _text(strings.t("sx_claude_send"), color=T.INK), _text(message, 13, T.INK, True, selectable=True),
+            ft.Row([ghost_btn(strings.t("sx_claude_open"), icon=ft.Icons.OPEN_IN_NEW,
+                              on_click=lambda e: app._open_url("claude://claude.ai/new?q=" + quote(message, safe=""))),
+                    ghost_btn(strings.t("sx_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED,
+                              on_click=lambda e: app._copy_text_to_clipboard(message, strings.t("sx_claude_copied")))], spacing=8)],
+            spacing=8, tight=True))
 
     def _say(self, text):
         if not self.stopping:
@@ -193,7 +212,7 @@ class _Explorer:
         return bool(self.compared) and self.compared != self._file()
 
     def _work(self):
-        app, problem = self.app, ""
+        app, problem, writer = self.app, "", None
 
         def step(kind, n, more):
             self._say(strings.t("sx_page", n=n, limit=self.limit, path=str(more)[:70]) if kind == "page"
@@ -202,6 +221,12 @@ class _Explorer:
         def ask(prompt):
             return E.ai_complete(prompt, max_tokens=8000, want_json=True, usage_tag="site_explore", on_retry=lambda m: self._say(str(m)))
         try:
+            if self.claude:
+                doing = []
+                writer = claude_writer.Writer(
+                    lambda: self.stopping, on_ask=lambda: doing.append(self.now.value) or self._say(strings.t("sx_claude_wait")),
+                    on_seen=lambda: self._say(doing[-1]))
+                ask = writer.ask
             login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass}
             stopped = lambda: self.stopping     # noqa: E731
             # As picked now: E.OUTPUT_LANG follows only when a run starts.
@@ -229,6 +254,12 @@ class _Explorer:
             problem = self._cannot_read(exc)
         except Exception as exc:
             problem = strings.t("sx_failed", err=str(exc)[:300] or type(exc).__name__)
+        if writer:
+            try:
+                writer.finish("It stopped. %s" % problem if problem else "QA Studio has %d test cases. They aren't saved yet: "
+                              "the user reviews them in QA Studio and chooses what to keep." % len(self.found["cases"]))
+            except OSError:
+                pass
         self.running = False
         app.ui_safe(lambda: self._setup(problem=problem) if problem else self._results())
 

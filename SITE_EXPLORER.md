@@ -10,6 +10,7 @@ cases check its business rules.
 | `site_explorer.py` | the crawl, the AI question, the checks on its answer, saving |
 | `business_rules.py` | reading stories and documents, and finding their rules |
 | `site_explorer_ui.py` | the dialog |
+| `claude_writer.py` | the AI questions, answered by Claude's desktop app instead |
 
 ## What it does on the site
 
@@ -30,6 +31,18 @@ cases check its business rules.
 - Titles are written in the output language that is picked in Setup at that moment. Steps are always in English.
 - At most 60 rules and 120,000 characters. The dialog says when text was cut.
 - **Missing steps** aren't handled here: when Generate can't do a step on the live page, `step_review.py` suggests the steps that come first and you choose. What you choose is used for the scripts, never written to the tracker.
+
+## With Claude instead of an AI key
+
+"Write with Claude" does the same exploration, but its questions go to Claude's desktop app, on the user's Claude plan.
+Settings > Connect to Claude is needed once. The dialog gives a message to send there ("Open Claude" fills it in through
+`claude://claude.ai/new?q=`); Claude then calls `explore_question` and `explore_answer` (`mcp_server.py`) until it is done.
+
+- The questions, the masking, the checks and the saving are the same code. Claude never gets the test account and can't choose the site.
+- About one question per 8 pages, one per 24,000 characters of documents, and up to two more for rules that are left.
+- Question and answer pass through two files next to the account's saved settings, in plain text, and are emptied once used. If
+  QA Studio is closed in the middle, the last question stays there until the next exploration with Claude.
+- MCP sampling would do this without the message, but it is deprecated since 2026-07-28.
 
 ## What the AI gets
 
