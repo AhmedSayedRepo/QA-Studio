@@ -2766,6 +2766,13 @@ function openFile(file) {
   } catch (e) { console.log('[report] could not open the report: ' + e.message); }
 }
 
+// Escaped; Arabic text (its first letter outside quotes) runs from the right.
+function txt(v) {
+  const s = String(v == null ? '' : v);
+  const c = (s.replace(/"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb/g, ' ') + s).match(/\\p{L}/u);
+  return c && /[\u0600-\u06ff\u0750-\u077f]/.test(c[0])
+    ? '<span dir="rtl" style="display:block;direction:rtl;text-align:right">' + esc(s).replace(/&quot;.*?&quot;/g, '<bdi>$&</bdi>') + '</span>' : esc(v);
+}
 function esc(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -2807,6 +2814,8 @@ function verdict(total, failed, skipped) {
 
 // Cases from a test-case file aren't a story's: "1 file", "2 stories" or both.
 const isStory = (s) => /^Story /.test(s.name);
+// Its script is named after an id the app made up.
+const scriptName = (s) => isStory(s) || !/(^|[\\\\/])story-file[0-9a-f]+\.(spec|cy)\.js$/.test(s.file || '') ? s.file : '';
 function groups(run) {
   const n = run.stories.filter(isStory).length, f = run.stories.length - n;
   return [n || !f ? n + (n === 1 ? ' story' : ' stories') : '', f ? f + (f === 1 ? ' file' : ' files') : ''].filter(Boolean).join(', ');
@@ -2952,8 +2961,8 @@ function buildHtml(run, mode, detailName) {
     + kpi('Skipped', t.skipped) + kpi('Flaky', t.flaky, t.flaky ? C.amber : C.ink)
     + kpi('Duration', secs(run.duration)) + '</tr></table></td></tr>';
 
-  const storyRows = run.stories.map((s) => '<tr><td ' + TD + '><b>' + esc(s.name) + '</b>'
-    + '<div style="font-size:11px;color:' + C.ink3 + '">' + esc(s.file) + (s.site ? ' · ' + esc(s.site) : '') + '</div></td>'
+  const storyRows = run.stories.map((s) => '<tr><td ' + TD + '><b>' + txt(s.name) + '</b>'
+    + '<div style="font-size:11px;color:' + C.ink3 + '">' + [scriptName(s), s.site].filter(Boolean).map(esc).join(' · ') + '</div></td>'
     + '<td ' + TD + ' align="center" style="color:' + C.green + '">' + s.counts.passed + '</td>'
     + '<td ' + TD + ' align="center">' + (s.counts.failed ? '<b style="color:' + C.red + '">' + s.counts.failed + '</b>' : '0') + '</td>'
     + '<td ' + TD + ' align="center">' + s.counts.skipped + '</td>'
@@ -2972,20 +2981,20 @@ function buildHtml(run, mode, detailName) {
       if (src) { img = '<img src="' + src + '" alt="Screenshot" style="display:block;width:100%;max-width:' + shotWidth + 'px;margin-top:10px;border:1px solid ' + C.line + ';border-radius:10px">'; shots++; x._cid = 'shot' + i; }
     }
     return '<div style="' + PANEL + ';padding:14px 16px;margin-bottom:12px">'
-      + '<div style="font-size:15px;font-weight:700;color:' + C.ink + '">' + esc(x.title) + '</div>'
-      + '<div style="font-size:12px;color:' + C.ink3 + ';margin-top:2px">' + esc(s.name) + '</div>'
+      + '<div style="font-size:15px;font-weight:700;color:' + C.ink + '">' + txt(x.title) + '</div>'
+      + '<div style="font-size:12px;color:' + C.ink3 + ';margin-top:2px">' + txt(s.name) + '</div>'
       + (x.verdict ? verdictPill(x.verdict) : '')
       + (x.site ? '<div style="font-size:12px;font-weight:700;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:8px;padding:6px 9px;margin-top:8px">Site unavailable \u2014 ' + esc(x.site) + '</div>' : '')
       + '<table width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px">' + whyRows(x).map((r) =>
         '<tr><td width="112" style="padding:4px 10px 4px 0;font-size:13px;color:' + C.ink3 + ';vertical-align:top">' + r[0]
-        + '</td><td style="padding:4px 0;font-size:13px;color:' + C.ink + ';vertical-align:top;word-break:break-word">' + esc(r[1]) + '</td></tr>').join('') + '</table>'
+        + '</td><td style="padding:4px 0;font-size:13px;color:' + C.ink + ';vertical-align:top;word-break:break-word">' + txt(r[1]) + '</td></tr>').join('') + '</table>'
       + img + '</div>';
   }).join('')) : '';
 
   const allTests = mode === 'file' ? section('All tests', run.stories.map((s) =>
-    '<div style="font-size:13px;font-weight:700;color:' + C.ink + ';margin:8px 0 4px">' + esc(s.name) + '</div>'
+    '<div style="font-size:13px;font-weight:700;color:' + C.ink + ';margin:8px 0 4px">' + txt(s.name) + '</div>'
     + '<div style="' + PANEL + ';padding:4px 8px"><table width="100%" cellpadding="0" cellspacing="0">' + s.tests.map((x) =>
-      '<tr><td ' + TD + '>' + esc(x.title) + '</td><td ' + TD + ' width="80">' + pill(x.status) + '</td>'
+      '<tr><td ' + TD + '>' + txt(x.title) + '</td><td ' + TD + ' width="80">' + pill(x.status) + '</td>'
       + '<td ' + TD + ' width="60" align="right" nowrap>' + secs(x.duration) + '</td></tr>').join('') + '</table></div>').join('')) : '';
 
   const e = run.env || {};
@@ -3153,7 +3162,7 @@ function detectIde() {
   return 'Terminal';
 }
 
-module.exports = { openFile, mailReport, writeReport, writeResults, awaitVerdicts, plainError, buildHtml, siteOf, stripAnsi, detectIde };
+module.exports = { openFile, mailReport, writeReport, writeResults, awaitVerdicts, plainError, txt, buildHtml, siteOf, stripAnsi, detectIde };
 
 // `node report-mailer.js --open <file>` opens a report on demand (npm run report).
 if (require.main === module) {
@@ -3308,7 +3317,7 @@ function detailedHtml(run, frameworkReport, dir) {
     "<button class='ghost' id='xp' type='button'>Expand all</button></div>");
   for (const s of run.stories) {
     const c = s.counts || {};
-    out.push("<section class='story'><div class='sh'><h2>" + esc(s.name) + "</h2><div class='sc'>"
+    out.push("<section class='story'><div class='sh'><h2>" + txt(s.name) + "</h2><div class='sc'>"
       + "<span class='c pass'>" + (c.passed || 0) + ' passed</span>'
       + (c.failed ? "<span class='c fail'>" + c.failed + ' failed</span>' : '')
       + (c.skipped ? "<span class='c skip'>" + c.skipped + ' skipped</span>' : '')
@@ -3318,7 +3327,7 @@ function detailedHtml(run, frameworkReport, dir) {
       const steps = x.steps || [];
       const search = (x.title + ' ' + steps.join(' ') + ' ' + (x.fullError || x.error || '')).toLowerCase();
       out.push("<details class='t " + status + "' data-s='" + status + "' data-q='" + esc(search) + "'" + (status === 'failed' ? ' open' : '') + '>'
-        + "<summary><span class='dot'></span><span class='tt'>" + esc(x.title) + '</span>'
+        + "<summary><span class='dot'></span><span class='tt'>" + txt(x.title) + '</span>'
         + (x.status === 'flaky' ? "<span class='badge flaky'>Passed on retry</span>" : '')
         + (x.site ? "<span class='badge site'>Site unavailable</span>" : '')
         + "<span class='st " + status + "'>" + status.charAt(0).toUpperCase() + status.slice(1) + '</span>'
@@ -3328,7 +3337,7 @@ function detailedHtml(run, frameworkReport, dir) {
         const v = x.verdict;
         out.push("<div class='why" + (v ? ' ' + esc(v.verdict) : '') + "'>"
           + (v ? "<div class='vh'><span class='vp'>" + esc(v.label) + '</span>' + (v.ai ? " <span class='vai'>AI opinion</span>" : '') + '</div>' : '')
-          + '<dl>' + whyRows(x).map((r) => '<dt>' + r[0] + '</dt><dd>' + esc(r[1]) + '</dd>').join('') + '</dl></div>');
+          + '<dl>' + whyRows(x).map((r) => '<dt>' + r[0] + '</dt><dd>' + txt(r[1]) + '</dd>').join('') + '</dl></div>');
       }
       if (steps.length) {
         const bad = status === 'failed' ? (x.failIdx != null && x.failIdx >= 0 ? x.failIdx : steps.length - 1) : -1;
@@ -3336,7 +3345,7 @@ function detailedHtml(run, frameworkReport, dir) {
         steps.forEach((line, i) => {
           const m = /^Step (\d+) · (.*)$/.exec(line);
           out.push('<li' + (i === bad ? " class='bad'" : '') + "><span class='n'>" + esc(m ? m[1] : String(i + 1))
-            + "</span><span class='x'>" + esc(m ? m[2] : line) + '</span>'
+            + "</span><span class='x'>" + txt(m ? m[2] : line) + '</span>'
             + (i === bad ? "<span class='here'>Failed here</span>" : '') + '</li>');
         });
         out.push('</ol>');

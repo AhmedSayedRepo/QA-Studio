@@ -47,6 +47,17 @@ class Names(unittest.TestCase):
         self.assertIn("1 file automated", mail)
         self.assertNotIn("No stories", mail)
 
+    def test_the_banner_counts_files_as_files(self):
+        import automation, flet as ft, strings, types
+        for kind, word in (("generated", "Stories: 1"), ("generated_file", "Files: 1")):
+            box = automation._result_banner_content(types.SimpleNamespace(_auto_result=(kind, "1"), _auto_running=False))
+            self.assertIn(word, box.content.controls[1].value)
+            self.assertEqual(box.content.controls[0].icon, ft.Icons.CHECK_CIRCLE)
+        for lang in ("en", "ar", "fr", "tr", "es", "de", "nl"):
+            for key in ("auto_result_generated", "auto_result_generated_file", "auto_keep_log", "auto_regen_log"):
+                self.assertNotIn("(s)", strings._STRINGS[lang][key])
+                self.assertNotIn("(ies)", strings._STRINGS[lang][key])
+
     def test_the_generated_tests_carry_the_name(self):
         story = saved("BRD.pdf")[1][0]["story"]
         case = {"title": "Help", "bucket": 3, "intents": [], "tc": {}, "ctype": "interaction", "page_context": "app"}
@@ -75,6 +86,20 @@ class Report(_Report):
             for html in (page, mail):
                 self.assertIn(by + "<", html)
         self.assertNotIn("tory", self.pages("BRD.pdf")[0])
+
+    def test_the_script_of_a_file_is_not_named(self):
+        """The small line under the BRD's name was "story-file73d6f41adac5.spec.js"."""
+        for name, file, shown in (("BRD.pdf", "story-file73d6f41adac5.spec.js", False), ("BRD.pdf", "cypress/e2e/story-file73d6f41adac5.cy.js", False),
+                                  ("BRD.pdf", "tests\\story-file73d6f41adac5.spec.js", False),
+                                  ("Story 12 — A", "story-12.spec.js", True), ("Mine", "login.spec.js", True)):
+            run = ("const run = { framework: 'Playwright', duration: 9, env: {}, stories: [{ name: %s, file: %s, site: 'x.test', tests: [{ title: 'ok', status: 'passed' }] }] };"
+                   % (json.dumps(name), json.dumps(file)))
+            for page in ("m.buildHtml(run, 'file', 'd.html')", "m.buildHtml(run, 'email')", "require('fs').readFileSync(m.writeDetailed(run, 'out', ''), 'utf8')"):
+                html = self.node(run + "console.log(%s)" % page)
+                self.assertIn("x.test", self.node(run + "console.log(m.buildHtml(run, 'file', 'd.html'))"))
+                self.assertEqual("story-file" in html, False)
+                if "buildHtml" in page:
+                    self.assertEqual(file in html, shown, page)
 
     def test_one_test_reads_right(self):
         for status, want in (("passed", "The test passed"), ("failed", "The test failed"), ("skipped", "The test didn't run")):

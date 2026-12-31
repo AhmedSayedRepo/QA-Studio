@@ -211,7 +211,7 @@ class Cases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = X.save(d, out["cases"])
             loaded = F.load_test_cases(path)
-            self.assertEqual(X.titles_of(path), ["Orders, open"])
+            self.assertEqual([c["title"] for c in X.cases_of(path)], ["Orders, open"])
             self.assertNotEqual(X.save(d, out["cases"]), path)          # never over an older file
         self.assertEqual((loaded[0]["title"], len(loaded[0]["steps"])), ("Orders, open", 2))
         self.assertEqual(loaded[0]["steps"][1]["action"], 'Click the "Orders" link')

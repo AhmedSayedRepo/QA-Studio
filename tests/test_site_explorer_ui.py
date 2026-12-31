@@ -32,11 +32,13 @@ class Dialog(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.explored, self.wrote, self.look, self.asked, self.uncovered, self.misfits = [], [], [], [], [], []
+        self.add = False
         cases = [dict(case("One", HOME), check=False), dict(case("Two", HOME), check=True)]
         site = {"pages": [PAGE], "broken": [], "timed_out": False}
         for where, name, fn in (
                 (X, "explore", lambda *a, **k: self.explored.append(a) or self.look.append(k["look_for"]) or site),
-                (X, "write_cases", lambda *a, **k: self.asked.append(k) or {"cases": cases, "repeated": 0, "dropped": 0, "error": "", "uncovered": self.uncovered, "misfits": self.misfits}),
+                (X, "write_cases", lambda *a, **k: self.asked.append(k) or {"cases": cases, "repeated": 0, "dropped": 0, "error": "", "uncovered": self.uncovered, "misfits": self.misfits,
+                                                                                "in_file": int(self.add), "add": self.add}),
                 (X, "save_to_tracker", lambda ops, p, plan, story, c: self.wrote.append((plan, story, [x["title"] for x in c]))
                  or {"created": ["T-1"], "existed": 0, "failed": []}),
                 (B, "generation_ops", lambda app: None), (B, "fetch_plans", lambda app, p: [{"id": 7, "name": "P"}]),
@@ -70,6 +72,9 @@ class Dialog(unittest.TestCase):
                 return c.on_click(types.SimpleNamespace(control=c))
         self.fail("no button %r" % label)
 
+    def titles(self, n):
+        return [c["title"] for c in X.cases_of(self.app.files[n])]
+
     def test_it_explores_only_when_started_and_with_an_ai_key(self):
         self.open()
         self.assertEqual(self.explored, [])
@@ -83,7 +88,7 @@ class Dialog(unittest.TestCase):
         self.press("sx_start")
         self.assertEqual(self.app.files, [])
         self.press("sx_to_file")
-        self.assertEqual(X.titles_of(self.app.files[0]), ["One"])       # "Two" needs a look first
+        self.assertEqual(self.titles(0), ["One"])       # "Two" needs a look first
 
     def test_a_result_is_still_there_when_the_dialog_opens_again(self):
         self.open()
@@ -159,8 +164,33 @@ class Dialog(unittest.TestCase):
         self.open()
         self.press("sx_start")
         for text in (strings.t("sx_why_unknown", what='"Refund"'), strings.t("sx_why_step", what="Wait an hour"), strings.t("sx_why_none"),
-                     "Export\n" + strings.t("sx_why_unknown", what=S + "/export")):
+                     "Export " + strings.t("sx_why_unknown", what=S + "/export")):
             self.assertIn(text, self.texts())
+
+    def test_exploring_again_keeps_the_cases_of_the_selected_file(self):
+        rule = {"rule": "r", "from": "12"}
+        self.rules(rule, dict(rule, rule="s"))
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.app.auto_source_mode = "file"
+        self.app.auto_test_case_file = X.save(self.dir.name, [dict(case("Old", HOME), rule="12: r", source="12")])
+        self.open()
+        self.add, path = True, self.app.auto_test_case_file
+        self.press("sx_start")
+        self.assertEqual(([c["title"] for c in self.asked[0]["saved"]], self.asked[0]["existing"], self.asked[0]["signed_in"]), (["Old"], ["Already there"], True))
+        self.assertIn(strings.t("sx_in_file", n=1), self.texts())
+        self.assertIn(strings.t("sx_add", file=os.path.basename(path)), self.texts())
+        self.press("sx_to_file")
+        self.assertEqual((self.app.files, self.titles(0)), ([path], ["Old", "One"]))
+
+    def test_each_reason_has_its_words(self):
+        self.rules({"rule": "r", "from": "12"})
+        self.uncovered += [{"rule": w, "from": "BRD", "why": w, "what": "W-%s" % w} for w in ("part", "exists", "other")]
+        self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]
+        self.open()
+        self.press("sx_start")
+        for w in ("part", "exists", "other"):
+            self.assertIn("W-" + w, strings.t("sx_why_" + w, what="W-" + w))
+            self.assertIn(strings.t("sx_why_" + w, what="W-" + w), self.texts())
 
     def test_a_story_can_be_left_out(self):
         self.rules()

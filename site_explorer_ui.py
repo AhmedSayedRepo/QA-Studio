@@ -194,8 +194,7 @@ class _Explorer:
             login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass}
             stopped = lambda: self.stopping     # noqa: E731
             rules, existing = {"rules": [], "look_for": [], "cut": False}, []
-            if backend_setup.automation_uses_file_source(app):
-                existing = X.titles_of(app.auto_test_case_file)
+            saved = X.cases_of(app.auto_test_case_file) if backend_setup.automation_uses_file_source(app) else []
             if self.picked_stories or self.read_docs:
                 self._say(strings.t("sx_reading"))
                 texts = business_rules.read_stories(app, self.picked_stories) if self.picked_stories else []
@@ -207,7 +206,8 @@ class _Explorer:
             if not site["pages"]:
                 raise X.CannotExplore(strings.t("sx_no_pages"))
             cases = X.write_cases(site["pages"], ask, existing=existing, forms=self.forms,
-                                  language=E.out_lang_name(), should_stop=stopped, cb=step, rules=rules["rules"])
+                                  language=E.out_lang_name(), should_stop=stopped, cb=step, rules=rules["rules"], saved=saved,
+                                  signed_in=bool(app.auto_login_user))
             self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"],
                               asked=bool(self.picked_stories or self.read_docs), **cases)
             self.picked = [not c["check"] for c in cases["cases"]]
@@ -224,6 +224,8 @@ class _Explorer:
         notes = [strings.t("sx_found", pages=len(found["pages"]), cases=len(cases))]
         if found["rules"]:
             notes.append(strings.t("sx_covered", n=found["rules"] - len(found["uncovered"]), total=found["rules"]))
+        if found["in_file"]:
+            notes.append(strings.t("sx_in_file", n=found["in_file"]))
         if found["repeated"]:
             notes.append(strings.t("sx_repeated", n=found["repeated"]))
         if found["dropped"]:
@@ -238,15 +240,16 @@ class _Explorer:
             warn.append(strings.t("sx_rules_cut"))
         rows = [self._row(i, c) for i, c in enumerate(cases)]
         if found["uncovered"]:
-            left = [_text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": ") + "\n" + _why(r), 12)
-                    for r in found["uncovered"]]
+            left = [t for r in found["uncovered"] for t in (
+                _text("• " + ("%s: %s" % (r["from"], r["rule"])).lstrip(": "), 12, rtl=E._starts_rtl(r["rule"]) or None), _text(_why(r), 12))]
             if any(r["why"] == "form" for r in found["uncovered"]):
                 left.append(ft.Row([ghost_btn(strings.t("sx_with_forms"), icon=ft.Icons.REFRESH, on_click=self._with_forms)]))
             rows.append(_box(ft.Column([
-                _text(strings.t("sx_uncovered", n=len(found["uncovered"])), 12.5, T.INK, True), *left], spacing=4, tight=True)))
+                _text(strings.t("sx_uncovered", n=len(found["uncovered"])), 12.5, T.INK, True), *left], spacing=4, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)))
         if found["misfits"]:
             rows.append(_box(ft.Column([_text(strings.t("sx_misfits"), 12.5, T.INK, True)] + [
-                _text("• %s\n%s" % (m["title"], _why(m)), 12) for m in found["misfits"][:5]], spacing=4, tight=True)))
+                t for m in found["misfits"][:5] for t in (_text("• " + m["title"], 12), _text(_why(m), 12))], spacing=4, tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH)))
         self.keep = _text("", 12)
         self._count()
         app = self.app
@@ -256,6 +259,8 @@ class _Explorer:
                 actions.append(ghost_btn(strings.t("sx_to_tracker", where=backend_setup.case_store_label(app)),
                                          icon=ft.Icons.CLOUD_UPLOAD_OUTLINED, on_click=self._tracker))
             actions.append(primary_btn(strings.t("sx_to_file"), icon=ft.Icons.SAVE_ALT, on_click=self._to_file))
+        if cases and self._same_file():
+            notes.append(strings.t("sx_add", file=os.path.basename(self.app.auto_test_case_file)))
         self._put(strings.t("sx_results"), _text(" ".join(notes), color=T.INK),
                   *([_box(ft.Column([_text(w, color=T.INK) for w in warn], spacing=4, tight=True), T.AMBER_SOFT, T.AMBER)] if warn else []),
                   ft.Column(rows, spacing=8, height=360 if len(rows) > 3 or len(found["uncovered"]) > 5 else None,
@@ -280,8 +285,10 @@ class _Explorer:
         return _box(ft.Column([
             ft.Row([ft.Checkbox(value=self.picked[i], active_color=T.VIOLET, on_change=tick),
                     _text(case["title"], 13, T.INK, True, expand=True)], spacing=4),
-            *([_text(strings.t("sx_rule", rule=case["rule"]), 11.5, T.VIOLET_INK)] if case.get("rule") else []),
-            *([_text(strings.t("sx_check"), 11.5, T.AMBER)] if case["check"] else []), *steps], spacing=4, tight=True))
+            *([_text(strings.t("sx_rule", rule=case["rule"]), 11.5, T.VIOLET_INK,
+                     rtl=E._starts_rtl(case["rule"].partition(": ")[2]) or None)] if case.get("rule") else []),
+            *([_text(strings.t("sx_check"), 11.5, T.AMBER)] if case["check"] else []), *steps], spacing=4, tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
 
     def _chosen(self):
         chosen = [c for c, keep in zip(self.found["cases"], self.picked) if keep]
@@ -289,13 +296,19 @@ class _Explorer:
             self.app._toast(strings.t("sx_none_picked"))
         return chosen
 
+    def _same_file(self):
+        """The selected file holds cases for these rules: the new ones go in it.
+        In a file of their own they would leave the others out of the next run."""
+        return (self.found["add"] and backend_setup.automation_uses_file_source(self.app)
+                and X.can_add(self.app.auto_test_case_file))
+
     def _to_file(self, e=None):
         chosen, app = self._chosen(), self.app
         if not chosen:
             return
         folder = app._auto_project_dir() or os.path.join(os.path.expanduser("~"), "Downloads")
         try:
-            path = X.save(folder, chosen)
+            path = X.add_to(app.auto_test_case_file, chosen) if self._same_file() else X.save(folder, chosen)
         except OSError as exc:
             app._toast(strings.t("sx_failed", err=exc))
             return
