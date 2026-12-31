@@ -370,6 +370,45 @@ class ExploringAgain(unittest.TestCase):
         out = self.write({"cases": [self.BUTTON, self.ANSWER, self.HALF]}, {"cases": [self.WHOLE]})
         self.assertEqual((self.left(out), len(out["cases"]), out["cases"][-1]["steps"]), ([], 3, self.WHOLE["steps"]))      # instead of the half one
 
+    SHOWS = dict(case("Help replaces the message", (OPENED, ""), (ADD, '"Note saved" is shown'), (HELP, '"How can we help?" is shown')), rule=3)
+
+    def test_a_message_that_goes_away_must_be_checked_as_gone(self):
+        """Showing both messages says nothing about the first one being replaced."""
+        out = self.write({"cases": [self.BUTTON, self.ANSWER, self.SHOWS]})
+        self.assertEqual((self.left(out), len(out["cases"])), ([(3, "gone", '"Note saved"')], 3))       # the case is kept
+        self.assertIn('Your case for rule 3 never checks that "Note saved" is gone', self.prompts[1])
+        out = self.write({"cases": [self.BUTTON, self.ANSWER, self.SHOWS]}, {"cases": [self.WHOLE]})
+        self.assertEqual((self.left(out), len(out["cases"]), out["cases"][-1]["steps"]), ([], 3, self.WHOLE["steps"]))
+        with tempfile.TemporaryDirectory() as d:            # also for a file saved before this was checked
+            path = X.save(d, self.write({"cases": [self.SHOWS, self.BUTTON, self.ANSWER]})["cases"])
+            out = self.write({"cases": [self.WHOLE]}, saved=X.cases_of(path))
+            self.assertEqual((self.left(out), out["in_file"], len(X.cases_of(X.add_to(path, out["cases"])))), ([], 2, 3))
+
+    def test_which_rules_say_that_something_goes_away(self):
+        names = X._Names([self.PAGE])
+        for rule in ('Pressing "Help" must replace the message "Saved" with "Hi".', '"Hi" replaces "Saved".', '"Saved" is replaced by "Hi".',
+                     'After "Help", "Saved" disappears.', '"Saved" must no longer be visible.', '"Saved" is not shown before "Help" is pressed.',
+                     'The "Saved" message should not appear.', 'The page must never show "Saved".', "The page doesn't show \u201cSaved\u201d.",
+                     'The page must hide "Saved".', 'The page offers no "Saved" button.', 'The page shows "Hi" instead of "Saved".',
+                     'تختفي رسالة "Saved" بعد الضغط على "Help".', 'رسالة "Saved" لا تظهر للزائر.', 'يجب ألا تظهر رسالة "Saved".',
+                     'يتم استبدال "Saved" بـ "Hi".', 'تظهر "Hi" بدلاً من "Saved".'):
+            self.assertEqual(names.goes(rule), ["Saved"], rule)
+        for rule in ('After "Help", the page must show "Saved".', 'The page must not show an error after "Saved" is pressed.',
+                     '"Saved" is shown and the page must not reload.', 'The user presses "Yes" instead of "Saved".', 'The user must not leave "Saved" empty.',
+                     '"Save" is replaced by "Saved".', 'Only "Saved" is shown.', 'يجب أن تظهر رسالة "Saved" بعد الضغط على "Help".',
+                     'لا تتم إعادة تحميل الصفحة وتظهر "Saved".'):
+            self.assertEqual(names.goes(rule), [], rule)
+
+    def test_how_a_case_may_say_that_it_is_gone(self):
+        names, rule = X._Names([self.PAGE]), self.RULES[2]["rule"]
+        for said in ('"Note saved" is not visible', '"Note saved" is no longer shown', '"Note saved" disappears', "\"Note saved\" isn't displayed",
+                     '"Note saved" is hidden', '"Note saved" is replaced with "How can we help?"', '"How can we help?" is shown instead of "Note saved"',
+                     'رسالة "Note saved" لا تظهر', 'اختفاء رسالة "Note saved"', 'رسالة "Note saved" غير ظاهرة'):
+            self.assertEqual(names.missing(rule, [case("C", (self.OPENED, ""), (self.HELP, '"How can we help?" is shown'), ("Look", said))]), None, said)
+        for said in ('"Note saved" is shown', '"How can we help?" is not visible', 'The page shows "Note saved" and "How can we help?"'):
+            self.assertEqual(names.missing(rule, [case("C", (self.ADD, '"Note saved" is shown'), (self.HELP, '"How can we help?" is shown'), ("Look", said))]),
+                             ("gone", ['"Note saved"']), said)
+
     def test_two_cases_may_check_a_rule_together(self):
         rest = dict(case("Help asks after a note", (self.OPENED, ""), (self.ADD, ""), (self.HELP, '"How can we help?" is shown')), rule=3)
         out = self.write({"cases": [self.BUTTON, self.ANSWER, self.HALF, dict(rest, rule=3)]})

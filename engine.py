@@ -17467,7 +17467,7 @@ def run_and_push(project_dir, target, git, cb=None, should_stop=None, ai_triage=
     url, token = (git or {}).get("url", "").strip(), (git or {}).get("token", "").strip()
     branch = (git or {}).get("branch", "").strip() or "main"
     if not url or not token:
-        cb("Not pushed: fill in the Git repository URL and token (section E) to push automatically.", "warn")
+        cb("Not pushed: fill in the Git repository URL and token (section C) to push automatically.", "warn")
         return result
     cb("Pushing to %s…" % url, "info")
     ok, msg = push_to_git(project_dir, url, token, branch=branch, cb=cb, public=bool((git or {}).get("public")))

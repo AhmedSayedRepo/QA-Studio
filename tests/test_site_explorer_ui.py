@@ -192,6 +192,56 @@ class Dialog(unittest.TestCase):
             self.assertIn("W-" + w, strings.t("sx_why_" + w, what="W-" + w))
             self.assertIn(strings.t("sx_why_" + w, what="W-" + w), self.texts())
 
+    def file(self, name, *cases):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            X._write(f, [dict(c, rule="R", source="BRD.pdf") for c in cases])
+        return path
+
+    def test_the_cases_are_written_in_the_language_picked_now(self):
+        """Setup changes the language for the session; the engine hears of it only when a run starts."""
+        with mock.patch.object(U.E, "OUTPUT_LANG", "en"):
+            for lang, name in (("ar", "Arabic"), ("fr", "French"), ("en", "English")):
+                self.app.lang, self.app.run_lang = "en", lang
+                self.app._site_explorer = None
+                self.open()
+                self.press("sx_start")
+                self.assertEqual(self.asked[-1]["language"], name)
+            self.assertEqual(U.E.OUTPUT_LANG, "en")         # a run that is going keeps its own
+
+    def test_another_file_is_not_said_to_have_the_rules(self):
+        self.app.auto_source_mode, self.add = "file", True
+        self.app.auto_test_case_file = first = self.file("first.csv", case("One", HOME))
+        self.app._auto_selected, self.uncovered = [], []
+        self.open()
+        self.press("sx_start")
+        self.app._site_explorer.found["rules"] = 3
+        self.app._site_explorer._results()
+        claims = [strings.t("sx_in_file", n=1), strings.t("sx_add", file="first.csv"), strings.t("sx_covered", n=3, total=3)]
+        other = strings.t("sx_other_file", file="first.csv")
+        self.open()
+        for text in claims:
+            self.assertIn(text, self.texts())
+        self.assertNotIn(other, self.texts())
+
+        self.app.auto_test_case_file = second = self.file("second.csv", case("Mine", HOME))
+        self.open()                                         # the cases aren't saved yet: they stay
+        for text in claims + ["second.csv"]:
+            self.assertNotIn(text, self.texts())
+        self.assertIn(other, self.texts())
+        self.assertTrue(self.app._site_explorer.found["cases"])
+        self.press("sx_to_file")
+        self.assertEqual([c["title"] for c in X.cases_of(second)], ["Mine"])
+        self.assertNotIn(self.app.files[-1], (first, second))
+
+        self.app.auto_test_case_file = first
+        self.open()
+        self.assertIn(claims[0], self.texts())
+        self.app.auto_test_case_file = second
+        self.app._site_explorer.found["cases"] = []         # nothing to lose: from the start
+        self.open()
+        self.assertIn(strings.t("sx_intro"), self.texts())
+
     def test_a_story_can_be_left_out(self):
         self.rules()
         self.app._auto_selected = [{"id": 12, "title": "Orders", "plan_id": 7}]

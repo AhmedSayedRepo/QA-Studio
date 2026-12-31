@@ -10997,7 +10997,7 @@ class QAStudio:
                 ok, res = auth.enqueue_remote_run(
                     self.tool, self.project, self.plan_id, self.story_ids,
                     existing_mode=getattr(self, "existing_mode", "skip"),
-                    output_lang=E.OUTPUT_LANG,
+                    output_lang=getattr(self, "run_lang", self.lang),
                     case_style=getattr(self, "case_style", "manual"),
                     email_recipients=[e.strip() for e in
                                       (getattr(self, "emails", "") or "").split(",")
@@ -11878,6 +11878,7 @@ class QAStudio:
         if platform_caps.automation_is_remote():
             self._start_remote_automation()
             return
+        E.set_output_lang(getattr(self, "run_lang", self.lang))     # as picked now, like _launch_run
         # Field-level validation: red borders + inline helpers on the required
         # fields, while keeping the toast (per the rest of the app's pattern).
         self._auto_invalid = set()

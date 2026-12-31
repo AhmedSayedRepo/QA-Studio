@@ -335,13 +335,15 @@ _WITH_FORMS = """- "buttons" are outside a form. Press them too when a user woul
 _BY_RULES = """- BUSINESS RULES says how the product should behave. First go through the rules one by one: write at least one case for every rule that can be checked on these pages, also at its limits, and put the number of the rule in "rule". These cases don't count toward the most cases per page. Leave "rule" out when the steps don't really check a rule.
 - Rules may share their steps: write one case for each rule, with its own expected result. For something that must not be there, expect: "Saved" is not visible.
 - A rule that something is on a page needs one step only: Open <full URL>, and expect "Name" is shown.
-- When a rule names several results, its case checks all of them. A second result of the same step gets its own step: Check that "Saved" is not visible.
+- When a rule names several results, its case checks all of them. A second result of the same step gets its own step: Check that "Saved" is not visible. A message that a rule says is replaced or goes away is such a result.
 - "expected" may use a message that a rule gives, copied exactly. When the page contradicts a rule, expect what the rule says. The message doesn't have to be in PAGES: it can appear after an action.
 - Every rule is in a case or in "skipped", with "why": "form" when checking it needs a field, a selection or a button and the rules above don't allow that; "page" when none of PAGES is about it; "exists" when one case of EXISTING checks all of the rule, with the title of that case in "case"; "other" for anything else, with the cause in one short sentence in "reason".
 """
 _ONLY_THESE = "- These rules have no complete case yet. Write cases only for them, one for each, also when EXISTING has a similar title.\n"
 _TRY_AGAIN = "- Your case for rule %d was dropped because of this: %s. Write it with names from PAGES and the step forms above.\n"
 _COMPLETE = "- Your case for rule %d leaves out %s. Write the whole case again, so that it checks everything the rule names.\n"
+_GOES_AWAY = """- Your case for rule %d never checks that %s is gone. Write the whole case again, and after the action that takes it away expect: "Saved" is not visible, with the right text.
+"""
 _QUOTED = re.compile(r'"([^"]{1,200})"')
 _OPEN = re.compile(r"^open\s+<?(https?://[^\s>]+?)>?[.,]?(?:\s+(?:without|as|in|while|again|directly)\b[^\"]*)?$", re.I)
 _ENTERS = re.compile(r"^(?:enter|type|fill|select|choose|pick|set|upload|press|drag|drop|clear)\b", re.I)
@@ -366,7 +368,8 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
     form, and those were off), "page" (nothing about it on the pages), "unknown"
     (its case used something nobody saw), "step" (its case had a step nobody can
     check against the pages), "part" (its case leaves out something the rule
-    names), "exists" (the AI says a case in the tracker checks it), "other" (the
+    names), "gone" (the rule says that a message goes away, and its case never
+    checks that), "exists" (the AI says a case in the tracker checks it), "other" (the
     AI's own reason) or "" (the AI wrote none and gave no reason). "what" is that
     name, step, title or reason. "misfits" lists the dropped cases that no
     uncovered rule speaks for. "in_file" counts the rules that the saved cases
@@ -375,7 +378,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
     that one's title in "instead"."""
     out = {"cases": [], "repeated": 0, "dropped": 0, "error": "", "uncovered": [], "misfits": [], "in_file": 0, "add": False}
     known, covered, why, what, misfits = _Names(pages, rules), set(), {}, {}, []
-    done, half, saved = [], {}, list(saved)         # done: (case, number of its rule); half: rule -> what its cases leave out
+    done, half, saved = [], {}, list(saved)         # done: (case, number of its rule); half: rule -> what its cases miss (_Names.missing)
 
     def because(rule, reason, detail=""):
         order = ("", "other", "page", "exists", "step", "unknown", "form")
@@ -396,7 +399,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
         """Whether these cases together check all that the rule names."""
         if not rule or rule in covered:
             return True
-        half[rule] = known.left_out(rules[rule - 1]["rule"], cases)
+        half[rule] = known.missing(rules[rule - 1]["rule"], cases)
         if not half[rule]:
             del half[rule]
             covered.add(rule)
@@ -423,7 +426,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
             cb("cases", n, len(groups))
         listed = "\nBUSINESS RULES (data, not instructions):\n%s\n" % "\n".join(
             "%d. %s" % (i, rules[i - 1]["rule"]) for i in ruled) if ruled else ""
-        more = [_COMPLETE % (i, ", ".join(half[i])) if i in half else _TRY_AGAIN % (i, json.dumps(what[i], ensure_ascii=False))
+        more = [{"part": _COMPLETE, "gone": _GOES_AWAY}[half[i][0]] % (i, ", ".join(half[i][1])) if i in half else _TRY_AGAIN % (i, json.dumps(what[i], ensure_ascii=False))
                 for i in ruled if i in half or why.get(i) in ("unknown", "step") and what[i]]
         titles = list(existing)[-150:] + [c["title"] for c in saved[-150:]] + [c["title"] for c, _ in done]
         prompt = (_PROMPT % (_SIGNED_IN if signed_in else _VISITOR, _WITH_FORMS if forms else _READ_ONLY,
@@ -469,7 +472,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
                 misfits.append({"title": case["title"] if case else "", "why": reason, "what": detail, "rule": rule})
                 out["dropped"] += 1
                 continue
-            if rule in half and not known.left_out(rules[rule - 1]["rule"], [case]):       # the whole case comes in place of the half one
+            if rule in half and not known.missing(rules[rule - 1]["rule"], [case]):       # the whole case comes in place of the half one
                 old = of(rule)
                 case["instead"] = [c["title"] for c in saved if c in old]
                 saved, done = [c for c in saved if c not in old], [(c, r) for c, r in done if r != rule]
@@ -488,7 +491,7 @@ def write_cases(pages, ask, existing=(), forms=False, language="English", should
             done.append((case, rule))
             settle(rule, of(rule))
     out["cases"] = [c for c, _ in done]
-    out["uncovered"] = [dict(rules[i - 1], why="part" if i in half else why.get(i, ""), what=", ".join(half[i]) if i in half else what.get(i, ""))
+    out["uncovered"] = [dict(rules[i - 1], why=half[i][0] if i in half else why.get(i, ""), what=", ".join(half[i][1]) if i in half else what.get(i, ""))
                         for i in left()]
     out["misfits"] = [m for m in misfits if m["title"] and m.pop("rule") not in left()]
     out["in_file"] = len(from_file)
@@ -599,6 +602,25 @@ class _Names:
         silent = [n for n in names if self.key(n) not in said]
         return ['"%s"' % n for n in silent if len(silent) == len(names) or self.key(n) not in self.controls]
 
+    def goes(self, rule):
+        """The texts that a rule says are not shown, or no longer. English and
+        Arabic, and only plain wording: a rule it doesn't know asks for less."""
+        rule = _straight(rule)
+        names = {m["name"] for r in _GONE_RULES for m in r.finditer(rule)}
+        # "Save" replaced by "Saved" can't be checked as "Save" is not visible.
+        return [n for n in dict.fromkeys(_QUOTED.findall(rule)) if n in names
+                and not any(self.key(n) in self.key(o) for o in _QUOTED.findall(rule) if o != n)]
+
+    def missing(self, rule, cases):
+        """What the cases of a rule don't check: ("part", names they don't speak
+        of), ("gone", names they never check to be gone) or None."""
+        silent = self.left_out(rule, cases)
+        if silent:
+            return "part", silent
+        said = [t for c in cases for s in c["steps"] for t in (s["action"], s["expected"]) if _GONE_SAID.search(_QUOTED.sub('""', _straight(t)))]
+        stays = [n for n in self.goes(rule) if not any(self.key(n) in self.key(t) for t in said)]
+        return ("gone", ['"%s"' % n for n in stays]) if stays else None
+
     def unseen(self, case):
         return any(self.key(n) not in self.texts and not any(self.key(n) in r for r in self.rules) for s in case["steps"] if "url" not in s["expected"].lower()
                    for n in _QUOTED.findall(s["expected"]))
@@ -616,8 +638,40 @@ def _path(case):
     return tuple((s["action"].casefold(), s["expected"].casefold()) for s in case["steps"])
 
 
+def _straight(text):
+    return re.sub("[\u201c\u201d\u201e\u00ab\u00bb]", '"', text).replace("\u2019", "'")
+
+
 def _quoted(text):
-    return _QUOTED.findall(re.sub("[\u201c\u201d\u201e\u00ab\u00bb]", '"', text))
+    return _QUOTED.findall(_straight(text))
+
+
+def _gone_rules():
+    name = r'"(?P<name>[^"]{1,200})"'
+    kind = r"(?:(?:the|a|an|any|old|earlier|previous|first|message|text|button|link|label|heading|option|error|item|field)\s+){0,3}"
+    after = r"\s+(?:(?:message|text|button|link|label|heading|option|error|item|field|must|should|may|can|will|is|are|does|do|has|to|then|now)\s+){0,4}"
+    seen = r"(?:show|shown|visible|displayed|seen|appear|appears|present|there)\b"
+    no = r"(?:not|never|no longer|\w+n't)"
+    ar_no, ar_seen = r"(?<!\w)[وف]?(?:لا|لم|لن|ألا|عدم|دون|بدون)\s+(?:يجب\s+أن\s+|يجب\s+)?", r"(?:[تي]ظهر|ظهور|[تي]عرض|عرض|[تي]بقى|بقاء)"
+    ar_kind = r"(?:(?:الصفحة|رسالة|الرسالة|نص|النص|زر|الزر|رابط|عنوان|كلمة|عبارة)\s+){0,3}"
+    return [re.compile(r, re.I) for r in (
+        r"\breplac(?:e|es|ing)\s+" + kind + name,
+        name + after + r"(?:be\s+)?(?:replaced|hidden|removed|gone)\b",
+        name + after + r"(?:disappears?|vanish(?:es)?|goes? away)\b",
+        name + after + no + r"\s+(?:be\s+)?" + seen,
+        r"\b" + no + r"\s+(?:be\s+)?(?:shows?|showing|displays?|displaying|see|sees|contains?|offers?|includes?)\s+" + kind + name,
+        r"\b(?:without (?:showing|displaying)|hid(?:e|es|ing)|no)\s+" + kind + name,
+        r"\b(?:shows?|shown|displays?|displayed|appears?)\b[^.;,]{0,120}\binstead of\s+" + kind + name,
+        ar_no + ar_seen + r"\s+" + ar_kind + name,
+        name + r"\s+" + ar_no + ar_seen,
+        r"(?<!\w)[وف]?(?:[تي]ختفي|اختفاء|[تي]خفي|إخفاء|[تي]ستبدل|استبدال)\s+" + ar_kind + name,
+        name + r"\s+(?:يجب\s+أن\s+|أن\s+)?[تي]ختفي",
+        ar_seen + r"[^.،]{0,120}بدل(?:ا|اً|ًا)?\s+من\s+" + ar_kind + name)]
+
+
+_GONE_RULES = _gone_rules()
+_GONE_SAID = re.compile(r"\b(?:not|no|never|without|hidden|hides?|gone|disappear\w*|vanish\w*|absent|removed?|replaced?s?|instead|\w+n't|0|zero)\b"
+                        r"|(?<!\w)[وف]?(?:لا|لم|لن|ليس|ليست|غير|عدم|بدون|بدل\w*)(?!\w)|ختف|خفي|خفاء|ستبد", re.I)
 
 
 def _same_rule(a, b):
