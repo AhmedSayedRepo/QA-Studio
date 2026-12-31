@@ -617,7 +617,7 @@ def _ask_big_load(app, job):
 
     def show():
         app._show_dialog(ft.AlertDialog(
-            modal=True,
+            modal=True, rtl=strings.ui_is_rtl(),
             title=ft.Row([ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=20, color=T.AMBER),
                           ft.Text(strings.t("pfx_big_title"), size=16, weight=ft.FontWeight.W_800,
                                   color=T.INK)], spacing=9),
@@ -676,7 +676,7 @@ def _job_worker(app, job):
         _log_action_error(app, "run", ex)
         _end_run(app, "pfx_run_failed", str(ex)[:300])
         return
-    _run_worker(app)
+    _run_worker(app, job["engines"])
 
 
 # JMeter console noise we drop, and the bits we keep + colour, so the Activity
@@ -684,7 +684,7 @@ def _job_worker(app, job):
 _JM_NOISE = ("scanning to locate", "to view the results", "createdb", "creating summariser",
              "waiting for possible shutdown", "starting standalone test", "tidying up",
              "will be removed in a future release", "created the tree successfully",
-             "running jmeter (non-gui)")
+             "running jmeter (non-gui)", "picked up ", "... end of run", "stopping jmeter")
 
 _JM_SUMMARY_RE = re.compile(
     r"^summary\s+([+=])\s+(\d+)\s+in\s+([0-9:]+)\s+=\s+([0-9.]+)/s\s+"
@@ -755,12 +755,12 @@ def _jmeter_event(app, ev, errors_only=False):
         _logline(app, friendly[0], friendly[1])
 
 
-def _run_worker(app):
+def _run_worker(app, engines=None):
     """The load itself, from the plan that was just written."""
     notice = None
     try:
         _logline(app, strings.t("perf_log_run_started"), "info")
-        hosts = (_get(app, "_perf_remote_hosts", "") or "").strip()
+        hosts = ((_get(app, "_perf_remote_hosts", "") or "") if engines is None else engines).strip()
         cancel_event = _get(app, "_perf_cancel_event", None)
         res = service.run(app._perf_target, app._perf_paths, app._perf_profile,
                           on_event=lambda ev: _jmeter_event(app, ev), remote_hosts=hosts,
@@ -1025,9 +1025,14 @@ def _clock(seconds):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def _num(text):
+    """A number with a Latin unit, kept in its own order inside Arabic text."""
+    return "\u200e" + text
+
+
 def _run_chart(title, points, value, text):
-    """One measure over the run, a column for each moment. Time runs from left to
-    right in every language. A column is red when requests failed in it."""
+    """One measure over the run, a column for each moment. Time runs in the
+    reading direction. A column is red when requests failed in it."""
     values = [value(p) for p in points]
     top = max(values) or 1
     columns = []
@@ -1046,9 +1051,9 @@ def _run_chart(title, points, value, text):
                 ft.Text(strings.t("pfx_chart_top", value=text(top)), size=11, color=T.INK_3)],
                vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ft.Container(
-            ft.Row(columns, spacing=2, rtl=False, vertical_alignment=ft.CrossAxisAlignment.END),
+            ft.Row(columns, spacing=2, vertical_alignment=ft.CrossAxisAlignment.END),
             border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER))),
-        ft.Row([axis("0:00"), ft.Container(expand=True), axis(_clock(end))], rtl=False),
+        ft.Row([axis("0:00"), ft.Container(expand=True), axis(_clock(end))]),
     ], spacing=6), bgcolor=T.CARD_2, border=ft.Border.all(1, T.BORDER), border_radius=T.R,
         padding=ft.Padding.symmetric(vertical=10, horizontal=12))
 
@@ -1060,7 +1065,7 @@ def _failure_rows(failures, limit=6):
             ft.Row([
                 ft.Column([
                     ft.Text(mask_query_secrets(f.label), size=12, weight=ft.FontWeight.W_600,
-                            color=T.INK, selectable=True, max_lines=2, rtl=False),
+                            color=T.INK, max_lines=2),
                     ft.Text(_why(f), size=11.5, color=T.INK_2, selectable=True),
                 ], spacing=2, tight=True, expand=True),
                 ft.Text(f"× {f.count:,}", size=12, weight=ft.FontWeight.BOLD, color=T.RED),
@@ -1080,9 +1085,9 @@ def _slowest_rows(per_request, limit=5):
     for q in slow:
         rows.append(ft.Column([
             ft.Row([ft.Text(mask_query_secrets(q.label), size=12, color=T.INK, expand=True,
-                            weight=ft.FontWeight.W_600, no_wrap=True, max_lines=1, rtl=False,
+                            weight=ft.FontWeight.W_600, no_wrap=True, max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS, tooltip=mask_query_secrets(q.label)),
-                    ft.Text(f"{q.p95_ms:.0f} ms", size=12, color=T.INK_2,
+                    ft.Text(_num(f"{q.p95_ms:.0f} ms"), size=12, color=T.INK_2,
                             weight=ft.FontWeight.BOLD)], spacing=10),
             ft.ProgressBar(value=q.p95_ms / top, color=T.VIOLET, bgcolor=T.CARD_2,
                            bar_height=6, border_radius=3),
@@ -1100,13 +1105,13 @@ def _result_parts(r, profile):
         _note(strings.t(gate), tone, _verdict_text(r, profile)),
         ft.Container(height=12),
         ft.Row([
-            _stat(strings.t("perf_stat_p50"), f"{r.p50_ms:.0f} ms", strings.t("perf_stat_p50_tip")),
-            _stat("p95", f"{r.p95_ms:.0f} ms", strings.t("perf_stat_p95_tip"), T.VIOLET),
-            _stat("p99", f"{r.p99_ms:.0f} ms", strings.t("perf_stat_p99_tip")),
+            _stat(strings.t("perf_stat_p50"), _num(f"{r.p50_ms:.0f} ms"), strings.t("perf_stat_p50_tip")),
+            _stat("p95", _num(f"{r.p95_ms:.0f} ms"), strings.t("perf_stat_p95_tip"), T.VIOLET),
+            _stat("p99", _num(f"{r.p99_ms:.0f} ms"), strings.t("perf_stat_p99_tip")),
         ], spacing=10),
         ft.Container(height=10),
         ft.Row([
-            _stat(strings.t("perf_stat_throughput"), f"{r.throughput_rps:.1f}/s",
+            _stat(strings.t("perf_stat_throughput"), _num(f"{r.throughput_rps:.1f}/s"),
                   strings.t("perf_stat_throughput_tip")),
             _stat(strings.t("perf_stat_error_rate"), f"{r.error_rate * 100:.1f}%",
                   strings.t("perf_stat_error_rate_tip"), err_col),
@@ -1116,9 +1121,9 @@ def _result_parts(r, profile):
     if len(r.timeline or []) >= 3:
         parts += [
             ft.Container(height=14),
-            _run_chart(strings.t("pfx_chart_time"), r.timeline, lambda p: p.p95_ms, lambda v: f"{v:.0f} ms"),
+            _run_chart(strings.t("pfx_chart_time"), r.timeline, lambda p: p.p95_ms, lambda v: _num(f"{v:.0f} ms")),
             ft.Container(height=10),
-            _run_chart(strings.t("pfx_chart_rps"), r.timeline, lambda p: p.rps, lambda v: f"{v:.1f}/s"),
+            _run_chart(strings.t("pfx_chart_rps"), r.timeline, lambda p: p.rps, lambda v: _num(f"{v:.1f}/s")),
             ft.Container(height=5),
             ft.Text(strings.t("pfx_chart_note_red" if r.errors else "pfx_chart_note"),
                     size=11, color=T.INK_3),
@@ -2067,7 +2072,7 @@ def screen(app, _fragment=False):
                         expand=True, no_wrap=True),
                 ft.Text(f"err {h.get('err', 0):.1f}%", size=11.5, color=T.INK_3,
                         width=76, no_wrap=True),
-                ft.Text(f"{h.get('rps', 0):.1f}/s", size=11.5, color=T.INK_3,
+                ft.Text(_num(f"{h.get('rps', 0):.1f}/s"), size=11.5, color=T.INK_3,
                         width=64, no_wrap=True),
                 ft.IconButton(
                     icon=(ft.Icons.FLAG if is_baseline else ft.Icons.FLAG_OUTLINED),

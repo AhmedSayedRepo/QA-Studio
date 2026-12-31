@@ -501,11 +501,12 @@ FEATURES = [
          "method, URL, headers and body — so the test faithfully replays what the app "
          "actually does. 'Add to plan' lets you combine several captures into one plan.",
          "Set the load profile — virtual users, ramp-up, hold duration — and pass/fail "
-         "budgets (p95 and error rate, optionally p99 and minimum throughput). Generate "
-         "& Emit builds the JMeter project; Run JMeter executes it and streams live "
-         "progress. For thousands of users, list distributed engines (hosts running "
-         "jmeter-server) and the load is split across them, since one machine caps out "
-         "at a few hundred threads.",
+         "budgets (p95 and error rate, optionally p99 and minimum throughput). Then "
+         "select Run the test: QA Studio builds the JMeter plan, tries the journey with "
+         "one user, and starts the load only if that works. It asks you before a high "
+         "load. For thousands of users, list distributed engines (hosts running jmeter-"
+         "server) and the load is split across them, since one machine caps out at a few"
+         " hundred threads.",
          "For authenticated tests, three tools cover per-user credentials: an Auth "
          "header (use 'Bearer {{token}}' with a Data CSV so each user carries its own "
          "token), an in-test Login step (each virtual user logs in at run time and reuses "
@@ -532,8 +533,8 @@ FEATURES = [
          "Run locally, or across distributed jmeter-server engines for large loads.",
          "Two reports — QA Studio's plain-language summary (export/email) and JMeter's "
          "interactive dashboard — plus a failure breakdown and run history.",
-         "Needs Apache JMeter + a Java runtime installed; the preflight check confirms "
-         "both before you run.",
+         "Needs Java on this PC. JMeter downloads by itself the first time you run a "
+         "test.",
      ]},
 ]
 
