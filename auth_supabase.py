@@ -31,12 +31,15 @@ capabilities in PERMISSIONS below.
 See AUTH_EXTERNAL_PLAN.md for setup, the RBAC model, and the security notes.
 """
 import os
+import re
 import json
+import math
 import time
 import threading
 import hashlib
 import base64
-from urllib.parse import urlencode
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote, quote_plus, urlencode
 
 import requests
 
@@ -372,6 +375,55 @@ def _friendly(resp):
     return f"Request failed ({resp.status_code})."
 
 
+def _log_rejected_sign_in(resp, email, password):
+    """Keep who answered a refused sign-in and how: the gateway in front of
+    Supabase can refuse one that Supabase's own logs never see. The email, the
+    password and tokens are taken out first."""
+    if not _diag:
+        return
+    try:
+        forms = set()
+        for value in (email.strip(), password):
+            if value:
+                forms |= {value, quote(value), quote(value, safe=""), quote_plus(value),
+                          json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+
+        def clean(text):
+            for form in sorted(forms, key=len, reverse=True):
+                text = re.sub(re.escape(form), "***", text, flags=re.I)
+            text = re.sub(r"[^\s\"'<>:=,;]+(?:@|%40)[^\s\"'<>,;&]+", "***", text)
+            text = re.sub(r"(?i)((?:token|password|secret|apikey|api_key)[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&}]+",
+                          r"\1***", text)
+            text = re.sub(r"eyJ[\w.-]+|\bsb_[a-z]+_[\w-]+|[\w.+/-]{40,}", "***", text)
+            return " ".join(text.split())
+
+        kept = [f"{name.lower()}={clean(value)[:120]}" for name, value in resp.headers.items()
+                if name.lower() in ("server", "cf-ray", "retry-after") or name.lower().startswith("sb-")]
+        _diag.log_warn("auth_supabase.sign_in",
+                       f"rejected status={resp.status_code} {' '.join(kept)[:400]} "
+                       f"body={clean((resp.text or '')[:20000])[:240]}")
+    except Exception:
+        pass
+
+
+def _wait_message(resp):
+    """What to do about a 429, with the wait when Retry-After (seconds or a
+    date) gives one."""
+    import strings
+    value = (resp.headers.get("retry-after") or "").strip()
+    seconds = 0
+    try:
+        seconds = (int(value) if value.isdigit()
+                   else math.ceil(parsedate_to_datetime(value).timestamp() - time.time()))
+    except Exception:
+        pass
+    if not 0 < seconds <= 86400:
+        return strings.t("login_err_wait")
+    if seconds <= 90:
+        return strings.t("login_err_wait_seconds", n=max(5, seconds))
+    return strings.t("login_err_wait_minutes", n=math.ceil(seconds / 60))
+
+
 def _is_invalid_session_response(resp):
     """Whether a protected endpoint rejected the bearer before handling work."""
     if getattr(resp, "status_code", None) != 401:
@@ -614,6 +666,9 @@ def sign_in(email, password):
     except Exception as ex:
         return False, f"Network error: {ex}", None
     if r.status_code != 200:
+        _log_rejected_sign_in(r, email or "", password or "")
+        if r.status_code == 429:
+            return False, _wait_message(r), None
         msg = _friendly(r)
         low = msg.lower()
         if "not confirmed" in low or "email not confirmed" in low:
