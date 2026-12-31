@@ -21,9 +21,11 @@ def open_explorer(app):
     """A run that is going, or its result, is still there when the dialog opens again."""
     seen = app.__dict__.get("_site_explorer") or _Explorer(app)
     app._site_explorer = seen
-    if not seen.running and not seen.found:
+    if not seen.running and (not seen.found or seen._other_file() and not seen.found["cases"]):
         seen.without = set()
         seen._setup()           # with what the Automation screen says now
+    elif not seen.running and seen._other_file() != seen.said_other:
+        seen._results()         # another file was selected meanwhile
     seen.show()
 
 
@@ -46,6 +48,8 @@ class _Explorer:
         self.running = self.stopping = False
         self.limit, self.forms = 25, False
         self.found = None
+        self.compared = ""              # the test-case file that the result knows about
+        self.said_other = False
         self.documents = []             # [(file name, text)]
         self.without = set()            # ids of picked stories to leave out
         self._setup()
@@ -181,6 +185,13 @@ class _Explorer:
             self.now.value = text
             self.app.ui_safe(lambda: _refresh(self.now))
 
+    def _file(self):
+        return (self.app.auto_test_case_file or "") if backend_setup.automation_uses_file_source(self.app) else ""
+
+    def _other_file(self):
+        """The result speaks of a file that is no longer the selected one."""
+        return bool(self.compared) and self.compared != self._file()
+
     def _work(self):
         app, problem = self.app, ""
 
@@ -193,8 +204,11 @@ class _Explorer:
         try:
             login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass}
             stopped = lambda: self.stopping     # noqa: E731
+            # As picked now: E.OUTPUT_LANG follows only when a run starts.
+            language = E.LANGUAGES.get(getattr(app, "run_lang", ""), {}).get("name") or E.out_lang_name()
             rules, existing = {"rules": [], "look_for": [], "cut": False}, []
-            saved = X.cases_of(app.auto_test_case_file) if backend_setup.automation_uses_file_source(app) else []
+            compared = self._file()
+            saved = X.cases_of(compared)
             if self.picked_stories or self.read_docs:
                 self._say(strings.t("sx_reading"))
                 texts = business_rules.read_stories(app, self.picked_stories) if self.picked_stories else []
@@ -206,11 +220,11 @@ class _Explorer:
             if not site["pages"]:
                 raise X.CannotExplore(strings.t("sx_no_pages"))
             cases = X.write_cases(site["pages"], ask, existing=existing, forms=self.forms,
-                                  language=E.out_lang_name(), should_stop=stopped, cb=step, rules=rules["rules"], saved=saved,
+                                  language=language, should_stop=stopped, cb=step, rules=rules["rules"], saved=saved,
                                   signed_in=bool(app.auto_login_user))
             self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"],
                               asked=bool(self.picked_stories or self.read_docs), **cases)
-            self.picked = [not c["check"] for c in cases["cases"]]
+            self.picked, self.compared = [not c["check"] for c in cases["cases"]], compared if saved else ""
         except business_rules.CannotRead as exc:
             problem = self._cannot_read(exc)
         except Exception as exc:
@@ -222,9 +236,12 @@ class _Explorer:
     def _results(self, e=None):
         found, cases = self.found, self.found["cases"]
         notes = [strings.t("sx_found", pages=len(found["pages"]), cases=len(cases))]
-        if found["rules"]:
+        other = self.said_other = self._other_file()
+        if other:
+            notes.append(strings.t("sx_other_file", file=os.path.basename(self.compared)))
+        if found["rules"] and not other:
             notes.append(strings.t("sx_covered", n=found["rules"] - len(found["uncovered"]), total=found["rules"]))
-        if found["in_file"]:
+        if found["in_file"] and not other:
             notes.append(strings.t("sx_in_file", n=found["in_file"]))
         if found["repeated"]:
             notes.append(strings.t("sx_repeated", n=found["repeated"]))
@@ -299,7 +316,7 @@ class _Explorer:
     def _same_file(self):
         """The selected file holds cases for these rules: the new ones go in it.
         In a file of their own they would leave the others out of the next run."""
-        return (self.found["add"] and backend_setup.automation_uses_file_source(self.app)
+        return (self.found["add"] and not self._other_file() and backend_setup.automation_uses_file_source(self.app)
                 and X.can_add(self.app.auto_test_case_file))
 
     def _to_file(self, e=None):
