@@ -166,7 +166,7 @@ def _run_row(app, run):
 def _prog_controls(app, rid, prog):
     """Live run: a thin bar + 'NN% · x of y · n of m stories', registered so
     the list poller can update them in place (no render, no scroll jump)."""
-    bar = ft.ProgressBar(value=_prog_value(prog), color=T.VIOLET, bgcolor=T.CARD_2,
+    bar = ft.ProgressBar(value=_prog_value(prog), color=T.VIOLET, bgcolor=T.TRACK,
                          bar_height=4, border_radius=99)
     txt = ft.Text(_prog_text(prog) or strings.t("rr_row_waiting"), size=11,
                   color=T.VIOLET_INK, weight=ft.FontWeight.W_600,

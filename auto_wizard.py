@@ -434,7 +434,7 @@ def _footer(app):
         text, done = _countdown_values(app)
         ui = st["ui"]
         ui["cd_text"] = ft.Text(text, size=12, weight=ft.FontWeight.BOLD, color=T.INK)
-        ui["cd_bar"] = ft.ProgressBar(value=done, color=T.VIOLET, bgcolor=T.CARD_2, height=4)
+        ui["cd_bar"] = ft.ProgressBar(value=done, color=T.VIOLET, bgcolor=T.TRACK, height=4)
         return ft.Container(
             ft.Row([ft.Column([ui["cd_text"], ui["cd_bar"]], spacing=5, expand=True),
                 ghost_btn(strings.t("wz_stay"), on_click=stay)], spacing=10),

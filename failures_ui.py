@@ -81,9 +81,17 @@ def _refresh(*controls):
 
 
 def _text(value, size=12.5, color=None, bold=False, **kw):
-    if kw.get("rtl") or E._starts_rtl(value):         # an Arabic title in an English window
-        kw = dict({"rtl": True, "text_align": ft.TextAlign.RIGHT}, **kw)
+    rtl = kw.pop("rtl", None)
+    if rtl is None and E._starts_rtl(value):          # an Arabic title in an English window
+        rtl = True
+    elif rtl is None and strings.ui_is_rtl() and re.search("[A-Za-z]", value or "") and not re.search("[\u0590-\u08ff]", value):
+        rtl = False                                   # and an English one in an Arabic window
+    if rtl is not None:
+        kw = dict({"rtl": rtl, "text_align": ft.TextAlign.RIGHT if rtl else ft.TextAlign.LEFT}, **kw)
+    if rtl:
         value = re.sub('"[^"]*"', "\u2068\\g<0>\u2069", value)       # keeps the "?" of a quoted English text at its end
+    elif rtl is False and strings.ui_is_rtl():        # Flet doesn't send rtl=False, so the lines say it themselves
+        value = "\n".join("\u2066%s\u2069" % line for line in value.split("\n"))
     return ft.Text(value, size=size, color=color or T.INK_2,
                    weight=ft.FontWeight.W_700 if bold else ft.FontWeight.W_500, **kw)
 

@@ -1089,7 +1089,7 @@ def _slowest_rows(per_request, limit=5):
                             overflow=ft.TextOverflow.ELLIPSIS, tooltip=mask_query_secrets(q.label)),
                     ft.Text(_num(f"{q.p95_ms:.0f} ms"), size=12, color=T.INK_2,
                             weight=ft.FontWeight.BOLD)], spacing=10),
-            ft.ProgressBar(value=q.p95_ms / top, color=T.VIOLET, bgcolor=T.CARD_2,
+            ft.ProgressBar(value=q.p95_ms / top, color=T.VIOLET, bgcolor=T.TRACK,
                            bar_height=6, border_radius=3),
         ], spacing=4, tight=True))
     return ft.Column(rows, spacing=9)
@@ -1972,7 +1972,7 @@ def screen(app, _fragment=False):
         result_children = [
             ft.Row([ft.Text(text, size=12.5, color=T.INK, weight=ft.FontWeight.W_600, expand=True)]),
             ft.Container(height=10),
-            ft.ProgressBar(color=T.VIOLET, bgcolor=T.CARD_2, bar_height=6, border_radius=3),
+            ft.ProgressBar(color=T.VIOLET, bgcolor=T.TRACK, bar_height=6, border_radius=3),
         ]
     elif _res is not None:
         result_children = _result_parts(_res, _get(app, "_perf_profile", None))

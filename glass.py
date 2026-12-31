@@ -58,7 +58,7 @@ def frost(dlg, side=26, top=24, bottom=22):
         parts.append(ft.Container(
             actions[0] if len(actions) == 1 else ft.Row(
                 actions, spacing=10, tight=True, alignment=ft.MainAxisAlignment.END),
-            alignment=ft.Alignment.CENTER_RIGHT,
+            alignment=ft.Alignment.CENTER_LEFT if dlg.rtl else ft.Alignment.CENTER_RIGHT,
             padding=ft.Padding.only(left=side, right=side, top=16, bottom=bottom)))
     else:
         parts.append(ft.Container(height=bottom - 6))

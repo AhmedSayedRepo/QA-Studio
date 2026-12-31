@@ -59,6 +59,8 @@ def show_dialog(app, dlg):
                 content=ft.GestureDetector(content=c, on_tap=app._close_dropdowns))
     except Exception:
         pass
+    # Dialogs sit outside the page's own direction, so an Arabic one says it.
+    dlg.rtl = strings.ui_is_rtl()
     # ONE look for every dialog in the app: a frosted glass panel with the action
     # buttons on one right-aligned row (AlertDialog would stack them). Dialogs
     # keep control over their OWN title/content colours; this sets the panel.

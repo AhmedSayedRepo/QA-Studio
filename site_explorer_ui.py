@@ -329,11 +329,11 @@ class _Explorer:
             self._count()
             _refresh(self.keep)
         steps = [_text("%d. %s" % (n, s["action"]) + ("\n%s: %s" % (strings.t("ft_f_expected"), s["expected"]) if s["expected"] else ""),
-                       12, selectable=True) for n, s in enumerate(case["steps"], 1)]
+                       12, selectable=True, rtl=E._starts_rtl(s["action"])) for n, s in enumerate(case["steps"], 1)]
         return _box(ft.Column([
             ft.Row([ft.Checkbox(value=self.picked[i], active_color=T.VIOLET, on_change=tick),
                     _text(case["title"], 13, T.INK, True, expand=True)], spacing=4),
-            *([_text(strings.t("sx_rule", rule=case["rule"]), 11.5, T.VIOLET_INK,
+            *([_text(strings.t("sx_rule", rule="\u2068%s\u2069" % case["rule"] if strings.ui_is_rtl() else case["rule"]), 11.5, T.VIOLET_INK,
                      rtl=E._starts_rtl(case["rule"].partition(": ")[2]) or None)] if case.get("rule") else []),
             *([_text(strings.t("sx_check"), 11.5, T.AMBER)] if case["check"] else []), *steps], spacing=4, tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH))

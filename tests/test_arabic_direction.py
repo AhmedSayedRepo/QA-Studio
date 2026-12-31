@@ -5,11 +5,15 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace as NS
 
 import flet as ft
 
 import engine as E
+import strings
+from dialogs import show_dialog
 from failures_ui import _text
+from window_chrome import with_window_chrome
 from tests.test_report_verdicts import NODE, JavaScriptReport as _Report
 
 RIGHT = ("ظهور رسالة الحفظ بعد الضغط على Add note", '"Help" يظهر لكل زائر', "1. افتح الصفحة", "«Help» زر", "شهادة")
@@ -28,6 +32,29 @@ class Texts(unittest.TestCase):
             self.assertEqual((text.rtl, text.text_align, text.expand), (rtl, align, True))
         self.assertEqual(_text('رسالة "Why?"').value, 'رسالة \u2068"Why?"\u2069')
         self.assertEqual(_text("• BRD.pdf: يجب", rtl=True).text_align, ft.TextAlign.RIGHT)
+
+
+class ArabicInterface(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(strings.set_ui_lang, strings.UI_LANG)
+        strings.set_ui_lang("ar")
+
+    def test_an_english_text_still_runs_from_the_left(self):
+        text = _text('1. Open http://x/\nالمتوقع: "Hi" is shown', rtl=False)
+        self.assertEqual(text.text_align, ft.TextAlign.LEFT)
+        self.assertEqual(text.value, '\u20661. Open http://x/\u2069\n\u2066المتوقع: "Hi" is shown\u2069')
+        self.assertEqual(_text("Help opens").text_align, ft.TextAlign.LEFT)
+        self.assertEqual(_text("تم اختيار 2 من 2").text_align, ft.TextAlign.RIGHT)
+
+    def test_a_dialog_and_the_window_buttons_are_mirrored(self):
+        app = NS(_close_dropdowns=None, page=NS(show_dialog=lambda dlg: None, window=NS()))
+        for lang, rtl, side, free in (("ar", True, ft.Alignment.CENTER_LEFT, "right"), ("en", False, ft.Alignment.CENTER_RIGHT, "left")):
+            strings.set_ui_lang(lang)
+            dlg = ft.AlertDialog(content=ft.Text("x"), actions=[ft.TextButton("ok")])
+            show_dialog(app, dlg)
+            self.assertEqual((dlg.rtl, dlg.content.content.controls[-1].alignment), (rtl, side))
+            drag, buttons = with_window_chrome(app, ft.Text("x")).controls[1:]
+            self.assertEqual((getattr(drag, free), getattr(buttons, free)), (0, None))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

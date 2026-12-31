@@ -80,12 +80,13 @@ def with_window_chrome(app, root):
 
     drag = ft.WindowDragArea(ft.Container(bgcolor=ft.Colors.TRANSPARENT, expand=True),
                              expand=True)
+    # Top right, or top left in Arabic, where the sidebar is on the right.
+    here, there = ("left", "right") if strings.ui_is_rtl() else ("right", "left")
     return ft.Stack([
         root,
-        # draggable strip across the top (leaves room on the right for buttons)
-        ft.Container(drag, top=0, left=0, right=150, height=34),
-        # window controls, top-right
-        ft.Container(buttons, top=0, right=4),
+        # draggable strip across the top (leaves room for the buttons)
+        ft.Container(drag, top=0, height=34, **{there: 0, here: 150}),
+        ft.Container(buttons, top=0, **{here: 4}),
     ], expand=True)
 
 def force_close(app):

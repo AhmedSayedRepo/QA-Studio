@@ -6797,7 +6797,7 @@ def screen(app):
     _gen_lbl = ft.Text(strings.t("reg_generating_reading", store=backend_setup.case_store_label(app)),
                        size=12.5, color=T.INK_3, weight=ft.FontWeight.W_500,
                        no_wrap=False, expand=True)
-    _gen_bar = ft.ProgressBar(value=None, color=T.VIOLET, bgcolor=T.CARD_2,
+    _gen_bar = ft.ProgressBar(value=None, color=T.VIOLET, bgcolor=T.TRACK,
                               bar_height=6, border_radius=99)
     app._reg_gen_parts = (_gen_lbl, _gen_bar)
     gen_spinner = ft.Container(

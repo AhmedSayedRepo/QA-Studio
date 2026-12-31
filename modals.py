@@ -755,7 +755,7 @@ def open_sprint_summary(app):
     # Indeterminate bar until the backend reports real progress (Jira + Zephyr
     # fills it with the actual fraction); Azure keeps the moving bar.
     _sum_bar_box = ft.Container(
-        ft.ProgressBar(value=None, color=T.VIOLET, bgcolor=T.CARD_2, bar_height=6,
+        ft.ProgressBar(value=None, color=T.VIOLET, bgcolor=T.TRACK, bar_height=6,
                        border_radius=99),
         width=320)
     _sum_hint = ft.Text(strings.t("sum_may_take_time"), size=11, color=T.INK_3,
