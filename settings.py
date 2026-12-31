@@ -371,6 +371,7 @@ def screen(app):
         link = []
         if claude_link.available():
             import claude_link_ui
+            import claude_phone_ui
             link = [card(ft.Column([
                 ft.Text(strings.t("set_claude"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3),
                 ft.Container(height=4),
@@ -382,6 +383,10 @@ def screen(app):
                      ghost_btn(strings.t("set_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED, ignore_ro=True,
                                on_click=lambda e: app._copy_text_to_clipboard(
                                    claude_link.config(), strings.t("set_claude_copied")))),
+                divider(),
+                srow(strings.t("set_phone_title"), strings.t("set_phone_desc"),
+                     ghost_btn(strings.t("set_phone_manage"), icon=_ic("PHONE_ANDROID", "LINK"), ignore_ro=True,
+                               on_click=lambda e: claude_phone_ui.open_dialog(app))),
             ], spacing=0))]
 
         cards = ([profile, appearance, data, remote] + link + ([security] if security else [])

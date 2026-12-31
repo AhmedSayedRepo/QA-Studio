@@ -156,8 +156,7 @@ def _about(item):
     return facts
 
 
-def get_run():
-    run, items = _last_run()
+def run_summary(run, items):
     return {"framework": run["framework"], "started_at": run["started_at"], "duration_ms": run["duration_ms"],
             "totals": run["totals"], "environment": {k: run["env"].get(k, "") for k in ("browser", "os")},
             "failed_tests": [{"number": n, "test": a["test"], "story_id": i["story_id"], "browser": i["browser"],
@@ -165,14 +164,21 @@ def get_run():
                              for n, i in enumerate(items[:MAX_ROWS], 1) for a in (_about(i),)]}
 
 
+def failure_details(run, item, number):
+    return dict(_about(item), number=number, story_id=item["story_id"], browser=item["browser"],
+                framework=run["framework"], verdict=item["verdict"], verdict_by="AI opinion" if item["ai"] else "rules",
+                your_verdict=item["yours"], has_screenshot=bool(item["screenshot"]))
+
+
+def get_run():
+    return run_summary(*_last_run())
+
+
 def explain_failure(number):
     run, items = _last_run()
     if number > len(items):
         raise Refused("The last run has %d failed test(s), numbered from 1." % len(items))
-    item = items[number - 1]
-    return dict(_about(item), number=number, story_id=item["story_id"], browser=item["browser"],
-                framework=run["framework"], verdict=item["verdict"], verdict_by="AI opinion" if item["ai"] else "rules",
-                your_verdict=item["yours"], has_screenshot=bool(item["screenshot"]))
+    return failure_details(run, items[number - 1], number)
 
 
 def _check(tool, args):
@@ -194,6 +200,21 @@ def _check(tool, args):
     return args
 
 
+def hide_secrets(value, creds):
+    """value without any key, token or password saved in the credentials."""
+    secrets = sorted(set(_secrets(creds)), key=len, reverse=True)
+
+    def hide(v):
+        if isinstance(v, str):
+            for s in secrets:
+                v = v.replace(s, "[hidden]")
+            return v
+        if isinstance(v, dict):
+            return {k: hide(x) for k, x in v.items()}
+        return [hide(x) for x in v] if isinstance(v, list) else v
+    return hide(value)
+
+
 def call(name, args):
     """A tools/call result. A failure is an answer too, in words."""
     from failure_analysis.privacy import sanitize_text
@@ -206,19 +227,9 @@ def call(name, args):
         value, bad = "QA Studio couldn't do that: %s" % ((full() if callable(full) else str(exc)) or type(exc).__name__), True
     try:
         import store
-        secrets = sorted(set(_secrets(store.load())), key=len, reverse=True)
+        value = hide_secrets(value, store.load())
     except Exception:                           # noqa: BLE001 - no answer without the check
-        secrets, value, bad = [], "QA Studio couldn't read its saved settings.", True
-
-    def hide(v):
-        if isinstance(v, str):
-            for s in secrets:
-                v = v.replace(s, "[hidden]")
-            return v
-        if isinstance(v, dict):
-            return {k: hide(x) for k, x in v.items()}
-        return [hide(x) for x in v] if isinstance(v, list) else v
-    value = hide(value)
+        value, bad = "QA Studio couldn't read its saved settings.", True
     text = sanitize_text(value)[:2000] if bad else json.dumps(value, ensure_ascii=False)
     return {"content": [{"type": "text", "text": text}], "isError": bad}
 

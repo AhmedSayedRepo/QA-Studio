@@ -17214,6 +17214,8 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
         cb("Tests finished: %s" % text, "ok")
     else:
         cb("Tests finished with failures (exit %s): %s" % (proc.returncode, text), "warn")
+    import claude_phone
+    claude_phone.after_run(out_dir, cb)
     return {"ran": True, "code": proc.returncode, "summary": text, "results": results, "failures": failures}
 
 
