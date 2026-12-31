@@ -27,6 +27,13 @@ def _ic(name, fallback="CIRCLE"):
     return getattr(ft.Icons, name, None) or getattr(ft.Icons, fallback, ft.Icons.CIRCLE)
 
 
+def outer_glow(blur=18, alpha=0.14, color=None):
+    """Shadow drawn only OUTSIDE a surface. No offset or spread: either one would
+    put part of it under the see-through surface, where it shows as a dirty edge."""
+    return ft.BoxShadow(blur_radius=blur, color=ft.Colors.with_opacity(alpha, color or T.VIOLET),
+                        blur_style=ft.BlurStyle.OUTER)
+
+
 def card(content, padding=18, expand=False, bg=None, radius=T.R_LG):
     # bg read at CALL time (not as a default) so cards follow theme switches.
     return ft.Container(content=content, padding=padding,
@@ -34,9 +41,7 @@ def card(content, padding=18, expand=False, bg=None, radius=T.R_LG):
                         border=ft.Border.all(1, T.BORDER),
                         border_radius=radius, expand=expand,
                         # soft indigo-tinted elevation for depth
-                        shadow=ft.BoxShadow(blur_radius=22, spread_radius=-12,
-                                            offset=ft.Offset(0, 9),
-                                            color=ft.Colors.with_opacity(0.10, "#1B1F3A")))
+                        shadow=outer_glow(color="#1B1F3A"))
 
 
 def two_col_cards(cards, gap=14, card_width=300):
@@ -495,7 +500,7 @@ def progress_ring(pct, color, size=44, label=None):
     """A circular progress ring with a percentage in the center."""
     pct = max(0, min(100, int(pct)))
     ring = ft.ProgressRing(value=pct/100, width=size, height=size, stroke_width=4,
-                           color=color, bgcolor="#ECEAF2")
+                           color=color, bgcolor=T.TRACK)
     center = ft.Text(f"{label if label is not None else pct}%", size=12,
                      weight=ft.FontWeight.BOLD, color=color)
     stack = ft.Stack([ring, ft.Container(center, width=size, height=size,

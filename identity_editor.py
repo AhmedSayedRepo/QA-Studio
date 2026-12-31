@@ -13,6 +13,7 @@ import requests
 import image_assets
 import platform_caps
 import theme as T
+import glass
 
 
 def _payload_source(payload):
@@ -294,8 +295,8 @@ def open_editor(app, *, source, title, choose_label, save_label, close_label,
                 ft.TextButton(close_label, on_click=lambda e: app._close_all_dialogs()),
                 save_button,
             ]
-            dialog.actions_alignment = ft.MainAxisAlignment.END
             dialog.scrollable = False
+            glass.frost(dialog)
             dialog.update()
         app.ui_safe(apply_editor)
 

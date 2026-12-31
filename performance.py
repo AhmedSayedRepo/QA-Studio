@@ -928,7 +928,7 @@ def screen(app, _fragment=False):
         _refresh_performance(app)
 
     source = ft.Dropdown(
-        value=_get(app, "_perf_source", "har"), filled=True, bgcolor=T.CARD,
+        value=_get(app, "_perf_source", "har"), filled=True, bgcolor=T.MENU,
         border_color=T.BORDER, focused_border_color=T.VIOLET, expand=True,
         tooltip=strings.t("au_pf_source_info"),
         options=[ft.DropdownOption(key="har", text=strings.t("perf_opt_har")),
@@ -1412,7 +1412,7 @@ def screen(app, _fragment=False):
 
     # ── 2  Load profile ──────────────────────────────────────────────────────
     preset = ft.Dropdown(
-        value=_get(app, "_perf_preset", "custom"), filled=True, bgcolor=T.CARD,
+        value=_get(app, "_perf_preset", "custom"), filled=True, bgcolor=T.MENU,
         border_color=T.BORDER, focused_border_color=T.VIOLET, expand=True,
         options=[
             ft.DropdownOption(key="custom", text=strings.t("perf_preset_custom")),
@@ -1524,7 +1524,7 @@ def screen(app, _fragment=False):
 
     tok_format = ft.Dropdown(
         value=_get(app, "_perf_tok_format", "json"), filled=True,
-        bgcolor=(T.CARD if tok_editable else T.CARD_2), disabled=not tok_editable,
+        bgcolor=T.MENU, disabled=not tok_editable,
         border_color=T.BORDER, focused_border_color=T.VIOLET, expand=True,
         options=[ft.DropdownOption(key="json", text=strings.t("perf_opt_json_body")),
                  ft.DropdownOption(key="form", text=strings.t("perf_opt_form_encoded"))],

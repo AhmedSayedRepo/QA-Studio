@@ -77,7 +77,7 @@ def screen(app):
         _idle = _done or _finished  # no spinner when finished/stopped-and-done
         app._bar = ft.ProgressBar(value=(p["pct"]/100 if (p["pct"] > 0 or _finished) else None),
                                    color=(T.AMBER if (_stopping and not _finished) else T.VIOLET),
-                                   bgcolor="#EAE8F4", bar_height=7, border_radius=4)
+                                   bgcolor=T.TRACK, bar_height=7, border_radius=4)
         if _finished:
             app._bar.value = 1.0
         spinner = (ft.Container(width=14, height=14) if (_stopping or _idle)

@@ -6,6 +6,7 @@ many self._show_dialog / self._close_dialog call-sites keep working.
 """
 import flet as ft
 import theme as T
+import glass
 from ui import danger_btn, green_btn, ghost_btn
 import strings
 import platform_caps
@@ -58,38 +59,10 @@ def show_dialog(app, dlg):
                 content=ft.GestureDetector(content=c, on_tap=app._close_dropdowns))
     except Exception:
         pass
-    # Keep action buttons on ONE ROW. Flet's AlertDialog stacks multiple `actions`
-    # vertically (and often reverses them). Wrapping them in a single right-aligned
-    # Row fixes button layout for EVERY modal in one place.
-    try:
-        acts = getattr(dlg, "actions", None)
-        if acts and len(acts) > 1:
-            dlg.actions = [ft.Row(list(acts), alignment=ft.MainAxisAlignment.END,
-                                  spacing=10, tight=True)]
-    except Exception:
-        pass
-    # Refined popup chrome — ONE consistent look for every AlertDialog in the
-    # app (14 call sites across 8 files previously each set their own bgcolor/
-    # shape/padding ad hoc, some not at all, so panels drifted: different
-    # corner radii, no border on some, default Material grey scrim behind
-    # others). Applying it here means every dialog gets it automatically,
-    # with no per-call-site upkeep. Individual dialogs keep full control over
-    # their OWN title/content/icon colors — this only normalizes the outer
-    # card (surface, border, corner radius, shadow, backdrop scrim, spacing).
-    try:
-        dlg.bgcolor = T.CARD
-        dlg.shape = ft.RoundedRectangleBorder(
-            radius=T.R_DLG, side=ft.BorderSide(1, T.BORDER))
-        dlg.elevation = 0
-        dlg.shadow_color = ft.Colors.with_opacity(0.4, "#05060F")
-        dlg.surface_tint_color = ft.Colors.TRANSPARENT
-        dlg.barrier_color = ft.Colors.with_opacity(0.55, "#05060F")
-        side = MOBILE_PAD if mobile else 26
-        dlg.title_padding = ft.Padding.only(left=side, right=side, top=24 if not mobile else 18, bottom=6)
-        dlg.content_padding = ft.Padding.symmetric(horizontal=side, vertical=6)
-        dlg.actions_padding = ft.Padding.only(left=side, right=side, top=16, bottom=22 if not mobile else 16)
-    except Exception:
-        pass
+    # ONE look for every dialog in the app: a frosted glass panel with the action
+    # buttons on one right-aligned row (AlertDialog would stack them). Dialogs
+    # keep control over their OWN title/content colours; this sets the panel.
+    glass.frost(dlg, *((MOBILE_PAD, 18, 16) if mobile else (26, 24, 22)))
     if mobile:
         try:
             dlg.inset_padding = ft.Padding.symmetric(horizontal=MOBILE_INSET, vertical=24)
