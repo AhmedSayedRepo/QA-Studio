@@ -28,3 +28,21 @@ Extensions > Manage > Advanced settings > Install Extension…
   approval each time and don't belong in this read-only list.
 - The extension holds only the path of this copy of QA Studio. If the folder
   moves, connect again.
+
+## On the phone, with the PC off
+
+Settings > Claude on your phone (`claude_phone.py`) is off until the user turns
+it on. Then the summary of each run started from QA Studio goes to the
+`claude-phone` Edge Function and replaces the one before. Claude reads it through
+a custom connector: that function's address plus `/mcp`, with the API key sent as
+`Authorization: Bearer`. Connectors are added on claude.ai or in the desktop app,
+and then work in the phone app too.
+
+- Tools: `get_run` and `explain_failure` only. Projects and stories need the
+  tracker's key, which stays on the PC.
+- What leaves is what the two tools answer on the PC, after the same filters.
+- One row per user in `public.claude_phone`; clients have no access to the table.
+  The key is stored as a SHA-256 hash. Turning it off deletes the row.
+- A suspended or expired account, or one without `nav.automation`, gets no answer.
+- Runs started from an IDE are sent with "Send the last run".
+- `supabase functions deploy claude-phone --no-verify-jwt`

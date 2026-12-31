@@ -12,3 +12,10 @@ entrypoint = "./functions/tenant-admin/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/tenant-admin/*.html" ]
+
+[functions.claude-phone]
+enabled = true
+# Claude signs in with the key from QA Studio, which is not a JWT. The function
+# checks that key, and the app's own token, itself.
+verify_jwt = false
+entrypoint = "./functions/claude-phone/index.ts"
