@@ -52,7 +52,8 @@ def frost(dlg, side=26, top=24, bottom=22):
         # flex; otherwise the body gives way when the window is short.
         flex = {} if dlg.scrollable else dict(expand=True, expand_loose=True)
         parts.append(ft.Container(
-            body, padding=ft.Padding.symmetric(horizontal=side, vertical=6), **flex))
+            body, padding=ft.Padding.only(
+                left=side, right=side, top=(6 if parts else top), bottom=6), **flex))
     if actions:
         parts.append(ft.Container(
             actions[0] if len(actions) == 1 else ft.Row(

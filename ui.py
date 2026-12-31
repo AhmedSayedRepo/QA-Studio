@@ -417,7 +417,7 @@ def ghost_btn(text, icon=None, on_click=None, expand=False, disabled=False,
         text, icon=icon, on_click=(None if disabled else on_click), height=46,
         tooltip=tooltip,
         style=ft.ButtonStyle(color=(T.INK_3 if disabled else T.INK_2),
-            side=ft.BorderSide(1, T.BORDER),
+            side=ft.BorderSide(1, ft.Colors.with_opacity(0.2, T.INK)),
             shape=ft.RoundedRectangleBorder(radius=T.R),
             padding=ft.Padding.symmetric(horizontal=16, vertical=0)))
     return _disabled_wrap(_wrap_btn(btn, expand), disabled, op=0.55)

@@ -147,14 +147,14 @@ def open_onboarding(app):
             # centrally in dialogs.show_dialog) so this gradient header's top
             # corners align seamlessly with the dialog's outer edge instead of
             # leaving a visible seam/notch.
-            border_radius=ft.BorderRadius.only(top_left=T.R_DLG, top_right=T.R_DLG))
+            border_radius=T.R_LG)
         content = ft.Container(
             build(), padding=ft.Padding.only(left=22, right=22, top=18, bottom=8))
         body.content = ft.Column([header, content], spacing=0,
                                  scroll=ft.ScrollMode.AUTO, tight=True)
         dots.controls = [
             ft.Container(width=(20 if j == i else 7), height=7,
-                         bgcolor=(T.VIOLET if j == i else T.BORDER),
+                         bgcolor=(T.VIOLET if j == i else ft.Colors.with_opacity(0.2, T.INK)),
                          border_radius=4,
                          animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT))
             for j in range(len(steps))]
@@ -1452,7 +1452,7 @@ def open_existing_steps_modal(app, have, total, on_choice):
         box = ft.Container(
             ft.Row([
                 ft.Container(width=16, height=16, border_radius=10,
-                             border=ft.Border.all(2, (T.VIOLET if sel else T.BORDER)),
+                             border=ft.Border.all(2, (T.VIOLET if sel else T.INK_3)),
                              bgcolor=(T.VIOLET if sel else None)),
                 ft.Column([ft.Row(head, spacing=7),
                            ft.Text(desc, size=11.5, color=T.INK_2, weight=ft.FontWeight.W_500)],
