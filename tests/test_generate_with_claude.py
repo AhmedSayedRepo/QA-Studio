@@ -100,7 +100,8 @@ class Together(Bridge):
         """A test step can spell out the account. Claude sees a stand-in, and the script still types the real one."""
         threads, got = self.ask_all(self.writer(), ["%sSTEPS: %s" % (RULES, json.dumps('Type tester and pa"ss\\1, the latesters'))],
                                     hide={'pa"ss\\1': "TEST_PASSWORD", "tester": "TEST_USER"})
-        q = self.call("explore_question")
+        with mock.patch.object(W, "WAIT", 5):       # longer than GATHER
+            q = self.call("explore_question")
         self.assertIn("Type {TEST_USER} and {TEST_PASSWORD}, the latesters", q["question"])
         self.call("explore_answer", question_id=q["question_id"], answer={"intents": [{"value": "{TEST_PASSWORD}"}, {"value": "{TEST_USER}"}]})
         threads[0].join(5)
@@ -108,7 +109,8 @@ class Together(Bridge):
 
     def test_a_name_that_claude_makes_up_is_not_turned_into_the_password(self):
         threads, got = self.ask_all(self.writer(), [compile_prompt(1)], hide={"s3cret": "TEST_PASSWORD"})
-        q = self.call("explore_question")
+        with mock.patch.object(W, "WAIT", 5):       # longer than GATHER
+            q = self.call("explore_question")
         self.call("explore_answer", question_id=q["question_id"], answer={"intents": ["{TEST_PASSWORD}"]})
         threads[0].join(5)
         self.assertNotIn("s3cret", list(got.values())[0])
@@ -119,7 +121,8 @@ class Together(Bridge):
             w = self.writer(on_idle=told.append)
             threads, _ = self.ask_all(w, [compile_prompt(1)])
             self.assertTrue(wait_for(lambda: told == [True]))
-            q = self.call("explore_question")
+            with mock.patch.object(W, "WAIT", 5):       # longer than GATHER
+                q = self.call("explore_question")
             self.assertTrue(wait_for(lambda: told == [True, False]))
             self.assertTrue(wait_for(lambda: told == [True, False, True]))        # read, then nothing: the plan's limit, a closed chat
             self.call("explore_answer", question_id=q["question_id"], answer={"intents": []})

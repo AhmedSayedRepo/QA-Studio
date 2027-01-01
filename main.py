@@ -1540,6 +1540,7 @@ class QAStudio:
             uid = (getattr(self, "user", None) or {}).get("id")
         except Exception:
             uid = None
+        performance.forget_account(self)
         try:
             store.set_user(uid)
             E.set_current_user(uid)   # per-user local AI-usage ledger, same split
