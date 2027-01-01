@@ -248,14 +248,16 @@ def _explain(app, res, profile, trial=False):
     language = engine.LANGUAGES.get(_get(app, "run_lang", None) or _get(app, "lang", None)) or engine.LANGUAGES["en"]
     say({"state": "asking"})
 
-    def gone():
-        return res is not _get(app, "_perf_result", None) and res is not _get(app, "_perf_trial", None)
+    creds = getattr(app, "creds", None)
+
+    def gone():                             # a new run, or another account
+        return getattr(app, "creds", None) is not creds or res is not _get(app, "_perf_result", None) and res is not _get(app, "_perf_trial", None)
 
     def work():
         try:
             said = engine._run_stopaware(lambda: engine.ai_complete(
                 explain.question(res, profile, language["name"], trial), max_tokens=1500, want_json=True,
-                usage_tag="perf_explain"), should_stop=gone)
+                usage_tag="perf_explain"), should_stop=gone, own_stop=True)
             say(dict(explain.answer(engine.parse_json_robust(said)), state="done", rtl=language["rtl"]))
             _logline(app, strings.t("pfx_ai_done"), "ok")
         except engine.StopRequested:

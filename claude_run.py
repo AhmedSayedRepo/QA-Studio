@@ -69,8 +69,8 @@ class Route:
     def _stop_of(self, tag):
         """Stop ends the wait for an answer: of the run that asks, not one pressed before."""
         import engine as E
-        app, gone, before = self.app, E.asking_gone(), E._STOP_EVENT.is_set()
-        return lambda: bool(gone and gone.is_set() or not before and E._STOP_EVENT.is_set()
+        app, gone, apart = self.app, E.asking_gone(), E.stop_is_own() or E._STOP_EVENT.is_set()
+        return lambda: bool(gone and gone.is_set() or not apart and E._STOP_EVENT.is_set()
                             or app._auto_running and app._auto_stop and tag not in _APART)
 
     def _open(self):

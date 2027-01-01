@@ -100,6 +100,32 @@ class AfterARun(_Run):
         gate.set()
         self.done(app._perf_result)
 
+    def test_a_stop_pressed_elsewhere_does_not_end_it(self):
+        """Signing in, and Stop in Automation, leave the stop flag of runs set."""
+        self.addCleanup(E.clear_stop)
+        E.request_stop()
+        self.ai.side_effect = lambda *a, **k: time.sleep(.4) or json.dumps(SAID)
+        self.done(self.start()._perf_result)
+
+    def test_a_busy_provider_is_still_waited_for(self):
+        self.addCleanup(E.clear_stop)
+        E.request_stop()
+        def slept():
+            start = time.monotonic()
+            E._interruptible_sleep(.3)
+            return time.monotonic() - start
+        self.assertLess(slept(), .1)
+        self.assertGreater(E._run_stopaware(slept, own_stop=True), .25)
+
+    def test_another_account_ends_it(self):
+        import threading
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.ai.side_effect = lambda *a, **k: gate.wait(5) and json.dumps(SAID)
+        app = self.start()
+        app.creds = dict(app.creds)
+        self.assertTrue(wait_for(lambda: app._perf_result.explanation == {}))
+
     def test_a_failed_try_is_explained_too(self):
         self.trial.return_value = _result(**SLOW)
         app = self.start()
@@ -170,6 +196,10 @@ class ThroughClaude(Base_):
             self.assertTrue(wait_for(lambda: res.explanation.get("state") == "done"))
         self.key.assert_not_called()
         self.assertEqual(res.explanation["causes"], SAID["causes"])
+
+    def test_after_a_stop_elsewhere(self):
+        E.request_stop()
+        self.test_claude_explains_it()
 
     def test_a_new_run_ends_the_question_of_the_old_one(self):
         app, res = self.app, _result(**SLOW)

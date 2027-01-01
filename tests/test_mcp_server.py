@@ -186,5 +186,45 @@ class Extension(unittest.TestCase):
 
 del Folder
 
+class AfterAnUpdate(unittest.TestCase):
+    """Claude's app keeps the server running while QA Studio is updated."""
+
+    def test_it_uses_the_new_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            def put(name, text):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            with open(os.path.join(ROOT, "mcp_server.py"), encoding="utf-8") as f:
+                code = f.read() + "\n"
+            # a small tool in place of the real ones, which need an account
+            fake = "def call(name, args):\n    import claude_writer\n    return {'said': claude_writer.SAID, 'server': %r}\n"
+            end = 'if __name__ == "__main__":'
+            put("mcp_server.py", code.replace(end, fake % "old" + end))
+            put("claude_writer.py", "SAID = 'old'\n")
+            put("start.py", claude_link._LAUNCHER % (repr(os.path.join(d, "mcp_server.py")), repr(d)))
+            p = subprocess.Popen([sys.executable, "-B", os.path.join(d, "start.py")], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+            def said():
+                p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_run"}}).encode() + b"\n")
+                p.stdin.flush()
+                r = json.loads(p.stdout.readline())["result"]
+                return r["said"], r["server"]
+            try:
+                self.assertEqual(said(), ("old", "old"))
+                put("claude_writer.py", "SAID = 'newer'\n")
+                self.assertEqual(said(), ("newer", "old"))
+                put("mcp_server.py", "half a fi le")            # the update is still writing
+                self.assertEqual(said(), ("newer", "old"))
+                put("mcp_server.py", code.replace(end, fake % "newer" + end))
+                self.assertEqual(said(), ("newer", "newer"))
+                put("claude_writer.py", "SAID = 'the newest'\n")
+                self.assertEqual(said(), ("the newest", "newer"))
+            finally:
+                p.stdin.close()
+                p.wait(10)
+                p.stdout.close()
+
+
 if __name__ == "__main__":
     unittest.main()
