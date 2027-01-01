@@ -322,7 +322,7 @@ def open_create_plan(app):
 
     def _refresh_count():
         n, m = len(stories_state["sel"]), len(stories_state["rows"])
-        stories_count.value = (f"{n} of {m} stories selected" if m
+        stories_count.value = (strings.t("reg_stories_of_selected", n=n, total=m) if m
                                else strings.t("m2_no_stories_sprint"))
         sel_all_cb.value = (m > 0 and n == m)
         try:

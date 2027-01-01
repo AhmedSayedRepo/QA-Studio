@@ -1,4 +1,6 @@
 """The shared drop-down list and its "clear all" pill speak the app's language."""
+import pathlib
+import re
 import types
 import unittest
 from unittest import mock
@@ -8,6 +10,7 @@ import flet as ft
 import regression as R
 import strings
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 OPTIONS = [("a", "1"), ("b", "2")]
 ENGLISH = ("selected", "clear all", "select all")
 
@@ -65,6 +68,12 @@ class DropdownLanguage(unittest.TestCase):
         strings.set_ui_lang("en")
         self.assertIn("1 selected", list(texts(self.dropdown())))
         self.assertIn("Clear all", list(texts(R._clear_chip(lambda e: None))))
+
+    def test_no_screen_writes_the_count_in_english_itself(self):
+        found = [f"{name}:{n}" for name in ("regression.py", "modals.py", "main.py", "sprint_titles.py", "task_manager.py")
+                 for n, line in enumerate((ROOT / name).read_text(encoding="utf-8").splitlines(), 1)
+                 if re.search(r'f"[^"]*\}[^"{]* selected"', line)]
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

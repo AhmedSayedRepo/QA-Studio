@@ -6191,7 +6191,7 @@ def screen(app):
         ft.Column([field_label(strings.t("reg_test_plans"), req=True), plan_picker], spacing=6),
         ft.Container(plan_chips, padding=ft.Padding.only(top=10),
                      visible=bool(app._reg_plans_selected)),
-        ft.Text(f"{len(app._reg_plans_selected)} plan(s) selected", size=11,
+        ft.Text(strings.t("reg_plans_selected", n=len(app._reg_plans_selected)), size=11,
                 color=T.INK_3, weight=ft.FontWeight.BOLD,
                 visible=bool(app._reg_plans_selected)),
         ft.Container(height=14),
