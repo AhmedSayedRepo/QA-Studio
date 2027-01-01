@@ -197,6 +197,9 @@ class Dialog(unittest.TestCase):
             self.assertEqual(self.app.page.overlay, [])
             self.app._site_explorer._close()
             self.assertEqual(len(self.app.page.overlay), 1)
+            self.open()                                             # and back into the dialog
+            self.assertIn(strings.t("cg_message"), self.texts())
+            self.assertEqual(self.app.page.overlay, [])
             raise RuntimeError("enough")
         self.with_claude(write)
         self.press("sx_start")

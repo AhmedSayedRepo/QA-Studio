@@ -238,11 +238,14 @@ class Route(Base_):
         self.assertEqual((got_a, got_b), (['{"cases": []}'], ["[]"]))
 
     def test_the_talk_ends_a_while_after_the_last_question(self):
-        with mock.patch.object(R, "LINGER", 1):
-            t, _ = self.background(lambda: E.ai_complete("Sprint", usage_tag="sprint_plan_complexity"))
-            self.reply({"list": []})
-            t.join(5)
-            self.assertEqual(self.call("explore_question")["status"], "working")
+        for linger in (30, .2):                 # not one short limit for both: a slow PC needs over a second to look
+            with mock.patch.object(R, "LINGER", linger):
+                t, _ = self.background(lambda: E.ai_complete("Sprint", usage_tag="sprint_plan_complexity"))
+                self.reply({"list": []})
+                t.join(5)
+            if linger == 30:
+                self.assertEqual(self.call("explore_question")["status"], "working")
+        with mock.patch.object(R, "LINGER", .2):
             self.assertTrue(wait_for(lambda: self.call("explore_question")["status"] == "done"))
         t, got = self.background(lambda: E.ai_complete("Again", usage_tag="sprint_plan_complexity"))        # and starts again
         self.reply({"list": []})
@@ -279,6 +282,14 @@ class Route(Base_):
             self.reply({"list": []})
             t.join(5)
             self.assertEqual(self.page.overlay, [])
+
+    def test_it_says_how_to_get_the_message_back(self):
+        """Claude forgets the filled-in message when its new chat is left before sending."""
+        self.addCleanup(strings.set_ui_lang, strings.UI_LANG)
+        for lang in ("en", "ar", "fr", "tr", "es", "de", "nl"):
+            strings.set_ui_lang(lang)
+            self.assertEqual(strings.t("cg_send").count(strings.t("sx_claude_open")), 2, lang)
+            self.assertIn("Enter", strings.t("cg_send"))
 
     def test_the_user_can_go_on_without_an_answer(self):
         """The sprint plan then uses its own estimate. A run has its Stop button instead."""

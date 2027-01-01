@@ -188,26 +188,43 @@ class ResultOnThePage(unittest.TestCase):
         self.assertIn("\u2066GET /\u2069", _texts(P._failure_rows([FailureGroup("GET /", "500", "", 1)])))
 
 
-class LoadBar(unittest.TestCase):
-    """Nothing on the page animates during the load: the bar moves once a second."""
-    def test_it_follows_the_planned_time(self):
-        app = mock.Mock(spec=["_perf_ends", "_perf_load_s"], _perf_ends=1060, _perf_load_s=80)
-        for now, share in ((980, 0), (1040, .75), (1060, None), (1090, None)):
+class RunBar(unittest.TestCase):
+    """Nothing on the page animates during a run: the bar and the time move once a second."""
+    def test_the_bar_follows_the_planned_time_of_the_load(self):
+        for stage, now, share in (("prepare", 1040, 0), ("trial", 1040, 0), ("load", 980, 0), ("load", 1040, .75), ("load", 1060, 1),
+                                  ("load", 1090, 1)):       # longer than planned: full, never an animated bar
+            app = mock.Mock(spec=["_perf_ends", "_perf_load_s", "_perf_stage"], _perf_ends=1060, _perf_load_s=80, _perf_stage=stage)
             with mock.patch.object(P.time, "time", return_value=now):
                 self.assertEqual(P._load_share(app), share)
 
-    def test_it_moves_until_the_load_ends(self):
+    def test_they_move_from_the_first_stage_to_the_end_of_the_run(self):
         with tempfile.TemporaryDirectory() as d:
-            app, seen = App(d, _perf_stage="load", _perf_load_s=10, _perf_ends=P.time.time() + 5), []
-            app._perf_bar = mock.Mock()
+            app, seen = App(d, _perf_running=True, _perf_stage="prepare", _perf_load_s=10, _perf_ends=0), []
+            app._perf_bar, app._perf_clock = mock.Mock(), mock.Mock()
+            now = [1000.0]
 
             def sleep(seconds):
-                seen.append((seconds, round(app._perf_bar.value, 1)))
-                app._perf_running = len(seen) < 3
+                seen.append((app._perf_stage, app._perf_clock.value, round(app._perf_bar.value, 1)))
+                now[0] += seconds
+                if len(seen) == 2:
+                    app._perf_stage, app._perf_ends = "load", now[0] + 1
+                app._perf_running = len(seen) < 5
+            with mock.patch.multiple(P.time, sleep=sleep, time=lambda: now[0]):
+                P._move_run_bar(app)
+        self.assertEqual(seen, [("prepare", "0:00", 0), ("prepare", "0:01", 0), ("load", "0:02", .9), ("load", "0:03", 1), ("load", "0:04", 1)])
+        self.assertEqual(app._perf_bar.update.call_count, 5)
+
+    def test_a_second_run_ends_the_first_ones_timer(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, naps = App(d, _perf_running=True, _perf_stage="prepare"), []
+            app._perf_bar, app._perf_clock = mock.Mock(), mock.Mock()
+
+            def sleep(seconds):
+                naps.append(seconds)
+                app._perf_began = -1.0
             with mock.patch.object(P.time, "sleep", sleep):
-                P._move_load_bar(app)
-        self.assertEqual(seen, [(1, .5)] * 3)
-        self.assertEqual(app._perf_bar.update.call_count, 3)
+                P._move_run_bar(app)
+        self.assertEqual(naps, [1])
 
 
 if __name__ == "__main__":

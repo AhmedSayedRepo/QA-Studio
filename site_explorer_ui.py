@@ -95,6 +95,8 @@ class _Explorer:
             title=ft.Row([ft.Icon(ft.Icons.TRAVEL_EXPLORE, size=20, color=T.VIOLET), self.title,
                           ft.IconButton(ft.Icons.CLOSE, icon_size=18, icon_color=T.INK_3, tooltip=strings.t("ft_close"),
                                         on_click=self._close)], spacing=10)))
+        if self.claude:
+            claude_run.paint(self.app)          # the dialog has the message now, not the corner of the screen
 
     def _put(self, title, *controls):
         self.look = (T.MODE, strings.UI_LANG)

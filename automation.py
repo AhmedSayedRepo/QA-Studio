@@ -706,7 +706,7 @@ def screen(app):
                     confirm_box,
                     ft.Text(strings.t("auto_inspection_confirm"), size=11.5,
                             color=T.INK_2, expand=True),
-                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START),
+                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Container(confirm_error, padding=ft.Padding.only(top=3, left=2)),
                 ft.Container(height=8),
                 app._auto_field(strings.t("auto_lbl_test_user"), "auto_login_user",
@@ -737,14 +737,14 @@ def screen(app):
                                 active_color=T.VIOLET, on_change=_flip_allow_unverified),
                     ft.Text(strings.t("auto_allow_unverified"), size=11.5,
                             color=T.INK_2, expand=True),
-                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START),
+                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 # The generated project's .env stays on the runner: no use on a phone.
                 *([] if remote else [ft.Container(height=6), ft.Row([
                     ft.Checkbox(value=bool(getattr(app, "auto_env_creds", False)),
                                 active_color=T.VIOLET, on_change=_flip_env_creds),
                     ft.Text(strings.t("auto_env_creds"), size=11.5,
                             color=T.INK_2, expand=True),
-                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
+                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)]),
             ], spacing=0, visible=inspection_enabled)
         inspection_controls.append(inspection_details)
         inspection_card = card(ft.Column([
@@ -775,17 +775,17 @@ def screen(app):
                 ft.Checkbox(value=bool(getattr(app, "auto_run_push", False)),
                             active_color=T.VIOLET, on_change=_flip_run_push),
                 ft.Text(strings.t("auto_run_push"), size=11.5, color=T.INK_2, expand=True),
-            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)]),
             *([] if remote else [ft.Container(height=4), ft.Row([
                 ft.Checkbox(value=bool(getattr(app, "auto_ai_triage", False)),
                             active_color=T.VIOLET, on_change=_flip_ai_triage),
                 ft.Text(strings.t("auto_ai_triage"), size=11.5, color=T.INK_2, expand=True),
-            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)]),
             *([] if remote else [ft.Container(height=4), ft.Row([
                 ft.Checkbox(value=bool(getattr(app, "auto_git_public", False)),
                             active_color=T.VIOLET, on_change=_flip_git_public),
                 ft.Text(strings.t("auto_git_public"), size=11.5, color=T.INK_2, expand=True),
-            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START)]),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)]),
         ], spacing=0))
 
         local_card = card(ft.Column([

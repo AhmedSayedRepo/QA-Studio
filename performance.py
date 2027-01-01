@@ -552,28 +552,39 @@ def _set_stage(app, stage):
 
 
 def _load_share(app):
-    """How much of the load's planned time has passed; None when it takes longer."""
+    """How much of the load's planned time has passed: 0 before it, 1 when it takes longer."""
+    if _get(app, "_perf_stage", "") != "load":
+        return 0
     left = (_get(app, "_perf_ends", None) or 0) - time.time()
-    return max(0.0, 1 - left / _get(app, "_perf_load_s", 1)) if left > 0 else None
+    return max(0, 1 - left / _get(app, "_perf_load_s", 1)) if left > 0 else 1
 
 
-def _move_load_bar(app):
-    """Move the load's progress bar once a second. An animated bar or ring makes
-    the graphics card draw the whole window about 60 times a second, for as long
-    as the load runs."""
+def _run_clock(app):
+    return "%d:%02d" % divmod(int(time.time() - (_get(app, "_perf_began", None) or time.time())), 60)
+
+
+def _move_run_bar(app):
+    """Move the run's progress bar and its time once a second. An animated bar or
+    ring makes the graphics card draw the whole window about 60 times a second,
+    for as long as it shows."""
+    began = app._perf_began = time.time()
+
     def move():
         try:
-            app._perf_bar.value = _load_share(app)
+            app._perf_bar.value, app._perf_clock.value = _load_share(app), _run_clock(app)
             app._perf_bar.update()
+            app._perf_clock.update()
         except Exception:
             pass                            # another page is open
 
-    while _get(app, "_perf_running", False) and _get(app, "_perf_stage", "") == "load":
+    while _get(app, "_perf_running", False) and app._perf_began == began:
         if getattr(app, "active", "performance") == "performance":
             app.ui_safe(move)
-        if _load_share(app) is None:
-            return
         time.sleep(1)
+
+
+def _show_run_time(app):
+    threading.Thread(target=_move_run_bar, args=(app,), daemon=True).start()
 
 
 def _stopped(app):
@@ -628,6 +639,7 @@ def _start_job(app, job):
     app._perf_running = True
     app._perf_cancelling = False
     app._perf_cancel_event = threading.Event()
+    _show_run_time(app)
     threading.Thread(target=_job_worker, args=(app, job), daemon=True).start()
     _refresh_performance(app)
 
@@ -694,7 +706,6 @@ def _job_worker(app, job):
         app._perf_load_s = job["profile"].total_s
         app._perf_ends = time.time() + app._perf_load_s
         _set_stage(app, "load")
-        threading.Thread(target=_move_load_bar, args=(app,), daemon=True).start()
     except PerfRunCancelled:
         _logline(app, strings.t("perf_cancelled"), "warn")
         _end_run(app, "perf_cancelled")
@@ -1245,6 +1256,7 @@ def screen(app, _fragment=False):
             return
         app._perf_running = True
         app._perf_stage = "prepare"
+        _show_run_time(app)
         threading.Thread(target=_emit_worker, args=(app,), daemon=True).start()
         _refresh_performance(app)
 
@@ -1285,6 +1297,7 @@ def screen(app, _fragment=False):
         app._perf_cancel_event = threading.Event()
         app._perf_result = app._perf_trial = app._perf_notice = None
         app._perf_stage = "prepare"
+        _show_run_time(app)
         threading.Thread(target=_start_worker, args=(app, skip_trial), daemon=True).start()
         _refresh_performance(app)
 
@@ -1997,10 +2010,12 @@ def screen(app, _fragment=False):
         if stage == "load":
             text = strings.t("pfx_stage_load", time=time.strftime(
                 "%H:%M", time.localtime(_get(app, "_perf_ends", None) or time.time())))
-        app._perf_bar = ft.ProgressBar(value=_load_share(app) if stage == "load" else None,
-                                       color=T.VIOLET, bgcolor=T.TRACK, bar_height=6, border_radius=3)
+        app._perf_bar = ft.ProgressBar(value=_load_share(app), color=T.VIOLET, bgcolor=T.TRACK, bar_height=6,
+                                       border_radius=3)
+        app._perf_clock = ft.Text(_run_clock(app), size=12, color=T.INK_3, weight=ft.FontWeight.W_600)
         result_children = [
-            ft.Row([ft.Text(text, size=12.5, color=T.INK, weight=ft.FontWeight.W_600, expand=True)]),
+            ft.Row([ft.Text(text, size=12.5, color=T.INK, weight=ft.FontWeight.W_600, expand=True),
+                    app._perf_clock]),
             ft.Container(height=10),
             app._perf_bar,
         ]
@@ -2157,9 +2172,8 @@ def screen(app, _fragment=False):
     left = ft.Column(left_children, spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
 
     # ---- activity log rail, styled exactly like automation.py (spinner + Copy/Clear) ----
-    spinner = (ft.ProgressRing(width=15, height=15, stroke_width=2, color=T.VIOLET)
-               if running and _get(app, "_perf_stage", "") != "load"    # the load's bar shows it, see _move_load_bar
-               else ft.Icon(ft.Icons.TERMINAL, size=15, color=T.VIOLET if running else T.INK_3))
+    # no animated ring during a run: the bar and the time show it, see _move_run_bar
+    spinner = ft.Icon(ft.Icons.TERMINAL, size=15, color=T.VIOLET if running else T.INK_3)
 
     def _log_btn(icon, tip, handler, danger=False):
         return ft.IconButton(icon=icon, icon_size=16, tooltip=tip, on_click=handler,

@@ -105,6 +105,21 @@ class RefinedPerformance(unittest.TestCase):
         """)
         self.assertIn("OK", out)
 
+    def test_no_stage_of_a_run_shows_an_animated_bar_or_ring(self):
+        out = _run("""
+            for stage in ("prepare", "install", "trial", "load"):
+                fl.ProgressBar.reset_mock()
+                app = App(); app._perf_source = "har"; app._perf_running = True; app._perf_stage = stage
+                nodes = []
+                for side in performance.screen(app, _fragment=True):
+                    walk(side, nodes)
+                assert not [n for n in nodes if type(n).__name__ == "ProgressRing"], stage
+                assert [c.kwargs["value"] for c in fl.ProgressBar.call_args_list] == [1 if stage == "load" else 0], stage
+                assert "0:00" in [getattr(n, "value", None) for n in nodes], stage
+            print("OK")
+        """)
+        self.assertIn("OK", out)
+
     def test_browse_sits_beside_its_field(self):
         out = _run("""
             app = App(); app._perf_source = "har"
