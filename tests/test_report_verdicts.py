@@ -15,6 +15,7 @@ sys.path.insert(0, ROOT)
 import automation_targets as A  # noqa: E402
 import engine as E  # noqa: E402
 import run_results as R  # noqa: E402
+from failure_analysis.generated_tests import conclude  # noqa: E402
 
 NODE = shutil.which("node")
 JAVAC, JAVA = shutil.which("javac"), shutil.which("java")
@@ -136,6 +137,26 @@ raise SystemExit(1)
             _, sent, _ = self.go(_run(_row()))
         self.assertEqual(sent["verdicts"], {})
         self.assertLess(time.monotonic() - began, 10)
+
+    def test_cypress_that_never_started_because_the_site_is_down(self):
+        """Cypress 16.7 stops before any test, so the project writes nothing itself."""
+        said = ("Cypress could not verify that this server is running:\n\n  > http://localhost:59999/login\n\n"
+                "We are verifying this server because it has been configured as your baseUrl.\n\n"
+                "We will try connecting to it 1 more time...\n\nCypress failed to verify that your server is running.\n\n"
+                "Please start this server and then run Cypress again.")
+        os.makedirs(os.path.join(self.dir, "node_modules"))
+        path = os.path.join(self.dir, *R.RESULT_FILES["cypress"].split("/"))
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(_run(_row(title="An earlier run")), f)
+        os.utime(path, (1, 1))
+        with mock.patch.object(E, "_test_command", return_value=[sys.executable, "-c", "import sys; print(sys.argv[1]); sys.exit(1)", said]):
+            res = E.run_project_tests(self.dir, "cypress", self.cb)
+        a, = res["failures"]
+        end = conclude(a)
+        self.assertEqual((end.verdict.value, end.settled), ("environment", True))
+        self.assertIn("http://localhost:59999/login", res["results"]["setup_error"])
+        self.assertEqual(R.load(self.dir, "cypress")["tests"], [])      # the review and the chat don't show the earlier run
 
     def test_cypress_counts_tests_not_files(self):
         os.makedirs(os.path.join(self.dir, "node_modules"))

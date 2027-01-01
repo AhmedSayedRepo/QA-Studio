@@ -13,6 +13,7 @@ import claude_link
 import claude_writer
 import strings
 
+FROM_CHAT = 60          # seconds before the message to send shows, when a chat started the run and knows already
 LINGER = 30             # seconds the talk stays open after a question outside a run: another may follow
 _APART = ("sprint_plan_complexity", "translation", "perf_explain", "site_explore")      # not ended by Stop in Automation
 _ENDS = {
@@ -73,16 +74,18 @@ class Route:
         return lambda: bool(gone and gone.is_set() or not apart and E._STOP_EVENT.is_set()
                             or app._auto_running and app._auto_stop and tag not in _APART)
 
-    def _open(self):
+    def _open(self, unread=None):
         if not self.writer:
-            self.writer = claude_writer.Writer(self._on_idle)
+            self.writer = claude_writer.Writer(self._on_idle, **({"unread": unread} if unread else {}))
         return self.writer
 
-    def begin(self):
+    def begin(self, chat=False):
         with self.lock:
             self.runs += 1
             try:
-                self._open()
+                if chat:
+                    self.close()            # an earlier talk would show the message at once
+                self._open(FROM_CHAT if chat else None)
             except OSError:
                 pass                    # said by the first question, which tries again
 
@@ -134,11 +137,11 @@ def install(app):
     return app._claude_route
 
 
-def begin(app):
+def begin(app, chat=False):
     """Before a run. True when it uses Claude: then finish() must follow."""
     if not on(app):
         return False
-    app._claude_route.begin()
+    app._claude_route.begin(chat)
     return True
 
 
@@ -151,10 +154,10 @@ def finish(app, message=""):
     app._claude_route.finish(message)
 
 
-def around(app, work, ending=lambda: ""):
-    """work(), and then the end for Claude, whatever happens."""
+def around(app, work, ending=lambda: "", chat=False):
+    """work(), and then the end for Claude, whatever happens. chat: a chat with Claude started it."""
     def run():
-        begun = begin(app)
+        begun = begin(app, chat)
         try:
             work()
         finally:

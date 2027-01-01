@@ -177,9 +177,6 @@ class Writing(Bridge):
         self.assertIn("sign in", self.call("explore_question"))
         self.assertIn("sign in", self.call("explore_answer", question_id="x", answer={"cases": []}))
 
-    def test_only_the_answer_tool_writes(self):
-        self.assertEqual([t["name"] for t in M.TOOLS if not t["annotations"]["readOnlyHint"]], ["explore_answer"])
-
     def test_claudes_cases_get_the_same_checks(self):
         """The whole question of site_explorer goes out, and an invented page is dropped."""
         pages = [{"url": S + "/", "title": "Shop", "headings": ["Welcome"], "menu": ["Orders"], "links": [], "forms": [], "buttons": []}]

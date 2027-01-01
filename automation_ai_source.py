@@ -157,18 +157,19 @@ def _saved_story_titles(project_dir):
 
 
 def generate_story_cases(engine, story_id, title, criteria, log=None,
-                         should_stop=None):
+                         should_stop=None, existing=(), style="automation", fold=True):
     """Ask the AI for one story's test-case titles, then each case's steps.
     Uses the Automation case style (automation-ready titles and steps) and
-    restores the caller's style afterwards. Returns [case dicts]; a case whose
+    restores the caller's style afterwards. existing: titles not to write again.
+    fold=False keeps a step's precondition apart from its action. Returns [case dicts]; a case whose
     steps fail or come back empty is skipped with a warning."""
     log = log or (lambda *a, **k: None)
     should_stop = should_stop or (lambda: False)
     prev_style = getattr(engine, "CASE_STYLE", "manual")
-    engine.set_case_style("automation")
+    engine.set_case_style(style)
     try:
-        titles = engine.generate_titles(title, criteria, log=log,
-                                        should_stop=should_stop)
+        titles = engine.generate_titles(title, criteria, **({"existing_titles": list(existing)} if existing else {}),
+                                        log=log, should_stop=should_stop)
         titles = [str(t).strip() for t in titles or [] if str(t).strip()]
         if not titles:
             log("Story %s: the AI returned no test cases." % story_id, "warn")
@@ -183,7 +184,8 @@ def generate_story_cases(engine, story_id, title, criteria, log=None,
             try:
                 raw = engine.generate_steps(tc_title, criteria, log=log,
                                             should_stop=should_stop)
-                return tc_title, to_automation_steps(raw, arabic)
+                return tc_title, to_automation_steps(raw, arabic) if fold else [
+                    s for s in raw or [] if isinstance(s, dict) and (s.get("action") or s.get("expected"))]
             except Exception as ex:   # noqa: BLE001 - one case must not end the story
                 if type(ex).__name__ in ("StopRequested", "CreditBalanceError"):
                     raise

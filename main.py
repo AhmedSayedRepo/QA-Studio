@@ -12910,7 +12910,11 @@ def main(page: ft.Page):
             for m in ("light", "dark"))
     except Exception:
         page.theme = ft.Theme(font_family=T.F_UI)
-    QAStudio(page)
+    app = QAStudio(page)
+    import claude_link
+    if claude_link.available():
+        import claude_chat_ui
+        claude_chat_ui.Desk(app).start()
 
 
 def _launch(view=None):

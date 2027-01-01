@@ -1,4 +1,4 @@
-"""The read-only MCP server: what Claude can ask, what it gets, and that no key,
+"""The MCP server: what Claude can ask, what it gets, and that no key,
 password or typed value ever leaves."""
 import json
 import os
@@ -48,11 +48,13 @@ class Protocol(unittest.TestCase):
         old = {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}}
         self.assertEqual(ask("tools/list", old)["error"]["code"], -32022)
 
-    def test_every_tool_is_read_only_but_the_one_that_answers(self):
+    def test_every_tool_is_read_only_but_those_that_answer_or_start_something(self):
         tools = ask("tools/list")["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["list_projects", "list_stories", "get_run", "explain_failure",
-                                                    "explore_question", "explore_answer"])
-        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools if t["name"] != "explore_answer"))
+                                                    "explore_question", "explore_answer", "run_tests", "generate_cases",
+                                                    "save_cases", "create_bug", "check_work", "stop_work"])
+        self.assertEqual([t["name"] for t in tools if not t["annotations"]["readOnlyHint"]],
+                         ["explore_answer", "run_tests", "generate_cases", "save_cases", "create_bug", "stop_work"])
 
     def test_what_is_not_a_request(self):
         self.assertEqual(ask("tools/call", {"name": "delete_all"})["error"]["code"], -32602)

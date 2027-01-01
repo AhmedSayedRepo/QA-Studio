@@ -420,7 +420,7 @@ def _footer(app):
     step = st["step"]
     if st["writing"]:
         return ft.Row([ft.ProgressRing(width=16, height=16, stroke_width=2, color=T.VIOLET),
-                       ft.Text(strings.t("wz_writing"), size=12, color=T.INK,
+                       ft.Text(strings.t(st["writing"] if isinstance(st["writing"], str) else "wz_writing"), size=12, color=T.INK,
                                weight=ft.FontWeight.BOLD, expand=True),
                        ghost_btn(strings.t("auto_stop"), icon=ft.Icons.STOP_CIRCLE,
                                  on_click=lambda e: app._stop_automation())], spacing=10)

@@ -17500,7 +17500,7 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     except Exception as exc:
         cb("Couldn't start the tests: %s" % str(exc)[:160], "warn")
         return {"ran": False, "code": None, "summary": "", "results": None, "failures": ()}
-    start, summary, tail, analysed = time.time(), [], [], None
+    start, summary, tail, analysed, no_site = time.time(), [], [], None, None
 
     def analyse():
         # 2 s of slack: some file systems store coarse modification times.
@@ -17523,6 +17523,8 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
                                                          secrets=run_results.project_secrets(out_dir)), ())
             _write_verdicts(out_dir, target, token, *analysed)
             continue
+        if target == "cypress" and no_site is None and tail and tail[-1].startswith("Cypress could not verify that this server is running"):
+            no_site = re.sub(r"^\s*>\s*", "", line)
         tail = (tail + [line])[-8:]
         # Cypress's own totals count files, not tests: the results file has the real ones.
         per_file = target == "cypress" and ("│" in line or "All specs passed" in line
@@ -17540,6 +17542,9 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     proc.wait()
     # Older projects don't ask for the verdicts: they are worked out now.
     results, failures = analysed or analyse()
+    if no_site and proc.returncode and results is None:
+        _write_no_site(out_dir, no_site, start)
+        results, failures = analyse()
     text = _totals_text(results) or " · ".join(summary[-4:]) or " | ".join(tail[-3:])
     if proc.returncode == 0:
         cb("Tests finished: %s" % text, "ok")
@@ -17548,6 +17553,25 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     import claude_phone
     claude_phone.after_run(out_dir, cb)
     return {"ran": True, "code": proc.returncode, "summary": text, "results": results, "failures": failures}
+
+
+def _write_no_site(out_dir, url, started):
+    """Cypress stops before the first test when the site is down, so the project
+    writes no results. This says it in its place, as a setup that failed."""
+    import datetime
+    import run_results
+    path = os.path.join(out_dir, *run_results.RESULT_FILES["cypress"].split("/"))
+    run = {"schema_version": run_results.SCHEMA_VERSION, "framework": "Cypress",
+           "started_at": datetime.datetime.fromtimestamp(started, datetime.timezone.utc).isoformat(timespec="milliseconds"),
+           "duration_ms": round((time.time() - started) * 1000),
+           "setup_error": "Cypress could not verify that this server is running: " + url,
+           "totals": dict.fromkeys(("total",) + run_results.STATUSES, 0), "env": {}, "tests": []}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(run, f)
+    except OSError:
+        pass
 
 
 _VERDICT_ASK = "[report] results ready: "    # the line a generated project prints, then its token

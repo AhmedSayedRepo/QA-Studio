@@ -137,8 +137,9 @@ def _together(questions):
 class Writer:
     """One talk with Claude: any number of questions, and then the end."""
 
-    def __init__(self, on_idle=None):
+    def __init__(self, on_idle=None, unread=None):
         """on_idle(True): nobody reads or answers the question, on_idle(False): that is over."""
+        self.unread = unread or UNREAD
         self.on_idle, self.idle, self.kind = on_idle or (lambda idle: None), False, ""
         self.question, self.reply = _path("question"), _path("answer")     # of the account that started it
         self.over, self.turn, self.lock, self.waiting = threading.Event(), threading.Lock(), threading.Lock(), []
@@ -233,7 +234,7 @@ class Writer:
                         for n, q in enumerate(group, 1):
                             q.take(got["value"] if len(group) == 1 else got["value"][str(n)])
                         return
-                if time.monotonic() - since > (UNANSWERED if seen else UNREAD):
+                if time.monotonic() - since > (UNANSWERED if seen else self.unread):
                     self._set_idle(True)
                 time.sleep(.3)
         finally:

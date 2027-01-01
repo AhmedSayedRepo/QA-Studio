@@ -136,6 +136,7 @@ class _Review:
         self.filed = app.__dict__.setdefault("_filed_bugs", {})     # failure key -> {"key", "url"}
         self.title = _text("", 16, T.INK, True, expand=True)
         self.body = ft.Container(width=720)
+        self.chat = None            # from_chat: told how it ended
 
     def show(self):
         self._list()
@@ -144,6 +145,14 @@ class _Review:
             title=ft.Row([ft.Icon(ft.Icons.BUG_REPORT_OUTLINED, size=20, color=T.VIOLET), self.title,
                           ft.IconButton(ft.Icons.CLOSE, icon_size=18, icon_color=T.INK_3, tooltip=strings.t("ft_close"),
                                         on_click=lambda e: self.app._close_dialog())], spacing=10)))
+
+    def from_chat(self, item, fields, ended):
+        """The dialog with this one draft, with what Claude wrote in a chat (claude_chat_ui.py).
+        ended({"key", "url", "notes"}) once it is filed, ended(None) when it is closed before."""
+        self.chat = ended
+        self._draft(item, fields)
+        return ft.AlertDialog(modal=True, content=self.body, title=ft.Row([
+            ft.Icon(ft.Icons.BUG_REPORT_OUTLINED, size=20, color=T.VIOLET), self.title], spacing=10))
 
     def _put(self, title, *controls):
         self.title.value = title
@@ -203,8 +212,8 @@ class _Review:
                              on_click=lambda e: self.app._open_url(done["url"]))
 
     # ── the draft ─────────────────────────────────────────────────────────
-    def _draft(self, item):
-        bug = bug_report.draft(self.run, item)
+    def _draft(self, item, given=None):
+        bug = dict(bug_report.draft(self.run, item), **(given or {}))
         app = self.app
         where = backend_setup.story_store_label(app)
 
@@ -231,7 +240,9 @@ class _Review:
 
         def buttons(file_label=None, busy=False):
             actions.controls = [
-                ghost_btn(strings.t("ft_back"), on_click=self._list, disabled=busy),
+                ghost_btn(strings.t("ft_back"), on_click=self._list, disabled=busy) if not self.chat else
+                ghost_btn(strings.t("ft_close"), on_click=lambda e: app._close_dialog()) if item["key"] in self.filed else
+                ghost_btn(strings.t("ch_no"), on_click=lambda e: self.chat(None), disabled=busy),
                 ghost_btn(strings.t("ft_copy"), icon=ft.Icons.COPY_ALL_OUTLINED, disabled=busy,
                           on_click=lambda e: app._copy_text_to_clipboard(bug_report.to_text(current()), strings.t("ft_copied")))]
             if file_label:
@@ -289,6 +300,8 @@ class _Review:
                 say([_box(_text(strings.t("ft_file_failed", err=out["error"][:400]), color=T.INK), T.RED_SOFT, T.RED)])
                 return
             self.filed[item["key"]] = {"key": out["key"], "url": out["url"]}
+            if self.chat:
+                self.chat({"key": out["key"], "url": out["url"], "notes": out["notes"]})
             buttons()
             say([_box(ft.Column([self._filed_link(self.filed[item["key"]])] + [
                 _text(strings.t("ft_note", err=n[:200]), color=T.INK) for n in out["notes"]], spacing=4, tight=True),
@@ -296,7 +309,7 @@ class _Review:
 
         can = backend_setup.can_file_bugs(app)
         buttons(strings.t("ft_file", where=where) if can else None)
-        self._put(strings.t("ft_draft_title"),
+        self._put(strings.t("ft_draft_title"), *([_text(strings.t("ch_bug"), color=T.INK)] if self.chat else []),
                   ft.Column([ft.Container(fields["summary"], padding=ft.Padding.only(top=6)), ft.Row([sev, attach], spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
                             + [fields[k] for k in ("environment", "preconditions", "steps", "expected", "actual")],
                             spacing=12, height=400, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, scroll=ft.ScrollMode.AUTO),

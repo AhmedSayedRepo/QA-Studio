@@ -15,7 +15,13 @@ Extensions > Manage > Advanced settings > Install Extension…
 | `get_run` | Totals and failed tests of the last run in the open project folder |
 | `explain_failure` | Steps, error, page outline, likely cause and next step of one failure |
 | `explore_question` | The question that QA Studio has for an AI, with its pictures |
-| `explore_answer` | Takes Claude's answer to it. The only tool that isn't read only |
+| `explore_answer` | Takes Claude's answer to it |
+| `run_tests` | Runs the open project's tests with hidden browsers, after the user allows it |
+| `generate_cases` | Has test cases written for up to 5 stories, after the user allows it. A draft: nothing is saved |
+| `save_cases` | Saves chosen or changed cases in the tracker, after the user checks them. Asked every time |
+| `create_bug` | Opens the filled-in bug draft of one failed test. Only the button there files it |
+| `check_work` | How the last four go, and their result |
+| `stop_work` | Stops the run or the writing, or takes back a question not answered yet |
 
 - `mcp_server.py` speaks MCP over stdin/stdout without an SDK: versions
   2024-11-05, 2025-06-18 and 2025-11-25 (handshake) and 2026-07-28 (without).
@@ -28,7 +34,7 @@ Extensions > Manage > Advanced settings > Install Extension…
   page text, no screenshots, no folder names.
 - No tool takes a file path or a site address. `explore_answer` starts
   nothing: the answer goes to the open QA Studio window, which checks it and goes on
-  with what the person started there. Later tools that run or write need the person's approval each time.
+  with what the person started there.
 - Claude's app cancels a tool call after about 60 seconds, so `explore_question`
   waits 25 and then says "working". After 10 minutes without a question it says
   "later", so that Claude doesn't go on asking on the user's plan.
@@ -37,6 +43,21 @@ Extensions > Manage > Advanced settings > Install Extension…
   after an update from a version before this one, quit and open Claude's app.
 - The extension holds only the path of this copy of QA Studio. If the folder
   moves, connect again.
+
+## Work started from a chat
+
+`run_tests`, `generate_cases`, `save_cases` and `create_bug` do nothing themselves. The server leaves
+the request in a file next to the saved settings (`claude_chat.py`), and the open QA Studio window
+(`claude_chat_ui.py`) asks the user. Claude's own permission can be set to "always", so it doesn't count.
+
+- QA Studio must be open and signed in. A request that isn't taken within 8 seconds is withdrawn.
+- One piece of work at a time, and none while the user runs something in the app.
+- Runs and writing show on the Automation screen, with its Stop button. `check_work` waits up to 25
+  seconds for each answer and after 10 minutes tells Claude to stop asking.
+- With "AI questions: Claude" the questions for `generate_cases` come to the same chat.
+- The draft stays in the window's memory until another one or until QA Studio closes.
+- `save_cases` uses the test plan picked in the question, and skips titles the story already has.
+- The phone link has none of these.
 
 ## Claude instead of an API key
 
