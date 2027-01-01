@@ -41,7 +41,7 @@ Extensions > Manage > Advanced settings > Install Extension…
 
 Settings > Claude > AI questions: "API key" or "Claude" (`creds["ai_source"]`, per account; the key
 stays the default). With Claude, every question that QA Studio has for an AI goes to Claude's desktop
-app, on the user's plan: Run, Automation, Explore the site, Sprint plan, Performance, translations.
+app, on the user's plan: Run, Automation, Explore the site, Sprint plan, translations. Performance uses no AI.
 No key is needed, also not for Connect in Setup. All of them go through `engine.ai_complete`, which
 asks `claude_run.Route`; the files between the two apps are `claude_writer.py`.
 

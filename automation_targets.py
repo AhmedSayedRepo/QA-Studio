@@ -2968,7 +2968,7 @@ function buildHtml(run, mode, detailName) {
     + '<td ' + TD + ' align="center">' + s.counts.skipped + '</td>'
     + '<td ' + TD + ' align="right" nowrap>' + secs(s.counts.duration) + '</td></tr>').join('');
   const stories = section('Results by ' + groupName(run).toLowerCase(), panel('<table width="100%" cellpadding="0" cellspacing="0">'
-    + '<tr><th ' + TH + '>' + groupName(run) + '</th><th ' + TH + '>Passed</th><th ' + TH + '>Failed</th><th ' + TH + '>Skipped</th>'
+    + '<tr><th ' + TH + '>' + groupName(run) + '</th>' + ['Passed', 'Failed', 'Skipped'].map((h) => '<th ' + TH.replace('text-align:left', 'text-align:center') + '>' + h + '</th>').join('')
     + '<th ' + TH.replace('text-align:left', 'text-align:right') + '>Time</th></tr>' + storyRows + '</table>'));
 
   let shots = 0;

@@ -4862,7 +4862,7 @@ class QAStudio:
                 "Enter the Site URL and Login URL of the environment you're testing, and turn on Live inspection with a test account. Every locator is proven on the real page and each case is replayed before any code is written.",
                 'Use one output folder per environment (dev, staging, production): locators and data can differ between builds.',
                 "After the run, open Issues. “Assertion target not found” means the case wording doesn't match the screen — quote the exact on-screen text in the case and run again.",
-                'Blocked means a step has no proven locator, so nothing is written. Fix the case rather than allowing unverified steps, so the scripts run without self-healing.',
+                'A step with no proven locator leaves its case without a script; the other cases get theirs. Fix the case rather than allowing unverified steps, so the scripts run without self-healing.',
                 'To run: set APP_USER and APP_PASS as environment variables. Selenium: mvn test. Playwright/Cypress: npm install, fill .env, npm test. QA_AI_API_KEY is only needed when TODO locators remain.',
                 'After updating QA Studio, tick “Regenerate stories already in this folder” to rebuild with the latest engine. Classes you edited by hand are kept; the fresh copy is saved as .new.',
             ],
@@ -12001,6 +12001,8 @@ class QAStudio:
                     summary = "Stopped early"
                 elif walk_payload:
                     summary = E.story_count(walk_payload)[2] + " generated"
+                    if (getattr(self, "_auto_result", None) or ("",))[0] == "partly":
+                        summary += ", without: " + self._auto_result[1]
                 else:
                     summary = "Nothing new — existing tests kept as-is"
                 email_log = [{"msg": ln.get("msg", ""), "tone": ln.get("tone", "dim")}
@@ -12565,6 +12567,7 @@ class QAStudio:
                 # brand-new stories, the new test cases of "grew" stories, and any the
                 # user chose to re-evaluate. "Done" stories are kept untouched. (Was
                 # passing the full stories_payload, so the choice had no effect.)
+                _left_out, _unproven = [], int(getattr(self, "_auto_todo", 0) or 0)
                 if walk_payload:
                     cb(f"Generating self-healing automation for {E.story_count(walk_payload)[2]}…", "info")
                     generated = E.generate_and_push_selfhealing(
@@ -12572,7 +12575,8 @@ class QAStudio:
                         login=login, cb=cb, should_stop=lambda: self._auto_stop,
                         on_error=self._auto_on_ai_error, gate=self._auto_gate,
                         target=getattr(self, "_auto_target", "selenium"),
-                        allow_unverified=bool(getattr(self, "auto_allow_unverified", False)))
+                        allow_unverified=bool(getattr(self, "auto_allow_unverified", False)),
+                        left_out=_left_out)
                     if generated is None:
                         self._auto_result = ("blocked", str(getattr(self, "_auto_todo", 0) or ""))
                         cb(strings.t("auto_generation_blocked_unverified"), "err")
@@ -12603,6 +12607,8 @@ class QAStudio:
                 if self._auto_stop:
                     cb("Stopped.", "warn"); return
                 self._auto_built = True
+                if _left_out and getattr(self, "_auto_result", None) is None:
+                    self._auto_result = ("partly", E.names_in_short(_left_out))
                 if getattr(self, "_auto_result", None) is None:
                     _files, _n, _ = E.story_count(walk_payload)
                     self._auto_result = ("generated_file" if _files == "Files" else "generated", str(_n))
@@ -12610,9 +12616,12 @@ class QAStudio:
                 _tgt = getattr(self, "_auto_target", "selenium")
                 cb(E.automation_done_message(_tgt, int(getattr(self, "_auto_todo", 0) or 0),
                                              _hprov), "ok")
+                if _left_out:       # the scripts have no open step, the cases left out do
+                    self._auto_todo = _unproven
+                    self._auto_push_counts()
                 _send_auto_report(stopped=bool(self._auto_stop))
                 if (getattr(self, "auto_run_push", False) and not self._auto_stop
-                        and (self._auto_result or ("",))[0] in ("generated", "generated_file", "nothing")):
+                        and (self._auto_result or ("",))[0] in ("generated", "generated_file", "partly", "nothing")):
                     self._save_git_creds()
                     E.run_and_push(project_dir, _tgt,
                                    {"url": (self.auto_git_url or "").strip(),

@@ -14842,13 +14842,15 @@ def save_verified_cases(stories_payload, out_dir, site_url, login_url):
     return saved
 
 
-def sequence_verified_inspection_plans(stories_payload, log=None, allow_unverified=False):
+def sequence_verified_inspection_plans(stories_payload, log=None, allow_unverified=False, left_out=None):
     """Build generation IR directly from the one-pass live inspection plans.
 
     No model is invoked here.  A plan is accepted only when every executable
     intent was bound on the page where it ran; this makes the live browser's
-    exact selector the authority and blocks a weak partial suite.
-    Returns ``None`` when coverage is incomplete.
+    exact selector the authority and never writes a half-proven script.
+    Returns ``None`` when coverage is incomplete. With a list as ``left_out``,
+    the cases that aren't ready are added to it as (story, case, steps) and the
+    others go on; ``None`` is then returned only when no case is ready.
     """
     log = log or (lambda *a, **k: None)
     incomplete = []
@@ -14857,10 +14859,13 @@ def sequence_verified_inspection_plans(stories_payload, log=None, allow_unverifi
         story = pack.get("story") or {}
         cases = []
         for tc in pack.get("test_cases") or []:
+            before = len(incomplete)
             plan = tc.get("inspection_plan") or {}
             intents = plan.get("intents") if isinstance(plan, dict) else None
             if not isinstance(intents, list):
                 incomplete.append((story.get("id"), tc.get("title"), "no verified inspection plan"))
+                if left_out is not None:
+                    left_out.append((story, tc, [incomplete[-1][2]]))
                 continue
             for intent in intents:
                 role = intent.get("role")
@@ -14886,6 +14891,9 @@ def sequence_verified_inspection_plans(stories_payload, log=None, allow_unverifi
                 if not allowed:
                     incomplete.append((story.get("id"), tc.get("title"),
                                        (intent.get("target") or "unidentified step")[:70]))
+            if left_out is not None and len(incomplete) > before:
+                left_out.append((story, tc, [target for _, _, target in incomplete[before:]]))
+                continue
             ctype = plan.get("case_type") or _classify_case(tc)
             pctx = plan.get("page_context") or _infer_page_context(tc, ctype)
             # A negative-login case types its OWN (wrong) values on the login
@@ -14916,7 +14924,7 @@ def sequence_verified_inspection_plans(stories_payload, log=None, allow_unverifi
             for index, case in enumerate(cases):
                 case["priority"] = case["bucket"] * 100 + index
             out.append({"story": story, "cases": cases})
-    if incomplete:
+    if incomplete and not (out and left_out is not None):
         log("Verified inspection coverage is incomplete — generation was blocked.", "err")
         for sid, title, target in incomplete:
             log("  - story %s / %s / %s" % (sid, (title or "")[:42], target), "warn")
@@ -22402,8 +22410,9 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
                 .append("<td ").append(TD).append(" align=\\"center\\">").append(k).append("</td>")
                 .append("<td ").append(TD).append(" align=\\"right\\" nowrap>").append(secs(ms)).append("</td></tr>");
         }
+        String mid = TH.replace("text-align:left", "text-align:center");
         h.append(section("Results by " + groupName().toLowerCase(Locale.ROOT), panel("<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\"><tr><th " + TH + ">" + groupName() + "</th><th "
-            + TH + ">Passed</th><th " + TH + ">Failed</th><th " + TH + ">Skipped</th><th " + TH.replace("text-align:left", "text-align:right") + ">Time</th></tr>"
+            + mid + ">Passed</th><th " + mid + ">Failed</th><th " + mid + ">Skipped</th><th " + TH.replace("text-align:left", "text-align:right") + ">Time</th></tr>"
             + rows + "</table>")));
 
         if (!email) {
@@ -23129,15 +23138,37 @@ def apply_run_browsers(out_dir, target, browsers, cb=None):
     return value
 
 
+def names_in_short(names, most=3):
+    """"A, B, C, +2": for a line that has no room for all of them."""
+    names = [str(n) for n in names]
+    return ", ".join(names[:most] + (["+%d" % (len(names) - most)] if len(names) > most else []))
+
+
+def _say_left_out(out_dir, sequenced, blocked, cb):
+    """Name every case that gets no script, and why."""
+    if not blocked:
+        return
+    rewritten = {str(entry["story"].get("id")) for entry in sequenced}
+    had = load_manifest(out_dir)["stories"]
+    for story, tc, steps in blocked:
+        sid = str(story.get("id"))
+        old = sid in rewritten and _tc_key(tc) in ((had.get(sid) or {}).get("test_cases") or {})
+        cb("No script for '%s': no verified locator for %s.%s" % (
+            tc.get("title") or "", ", ".join('"%s"' % s for s in steps),
+            " Its earlier script isn't in the new file either." if old else ""), "warn")
+    cb("The other cases get their scripts. Fix the steps above and generate again to add the rest.", "info")
+
+
 def generate_and_push_selfhealing(out_dir, stories_payload, base_url, login=None,
                                   group_id="com.qastudio", artifact_id="automation-tests",
                                   cb=None, should_stop=lambda: False, want_ai=True,
                                   on_error=None, gate=None, target="selenium",
-                                  allow_unverified=False):
+                                  allow_unverified=False, left_out=None):
     """End-to-end no-browser path: validate+sequence → generate self-healing
     project. (Push is done separately via push_to_git, as today.)
     on_error/gate enable pause-on-error and manual pause (see
-    validate_and_sequence_suite)."""
+    validate_and_sequence_suite). A case with an unproven step gets no script;
+    its title is added to the list ``left_out``. Returns None when no case is ready."""
     _set_login_url((login or {}).get("url") or base_url)
     cb = cb or (lambda *a, **k: None)
     has_inspection_plan = any(
@@ -23145,11 +23176,15 @@ def generate_and_push_selfhealing(out_dir, stories_payload, base_url, login=None
         for pack in (stories_payload or [])
         for tc in (pack.get("test_cases") or [])
     )
+    blocked = []
     if has_inspection_plan:
         sequenced = sequence_verified_inspection_plans(stories_payload, log=cb,
-                                                       allow_unverified=allow_unverified)
+                                                       allow_unverified=allow_unverified, left_out=blocked)
         if sequenced is None:
             return None
+        _say_left_out(out_dir, sequenced, blocked, cb)
+        if left_out is not None:
+            left_out.extend(tc.get("title") or "" for _, tc, _ in blocked)
     else:
         cb("Validating and sequencing test cases (no browser)\u2026", "info")
         sequenced = validate_and_sequence_suite(stories_payload, log=cb, want_ai=want_ai,
@@ -23159,7 +23194,9 @@ def generate_and_push_selfhealing(out_dir, stories_payload, base_url, login=None
         return []
     _say_unchecked(sequenced, cb)
     # Original test cases per story → recorded in the manifest for resume support.
-    _orig_tcs = {str(sp.get("story", {}).get("id")): (sp.get("test_cases", []) or [])
+    # A case without a script isn't recorded, so the next run takes it up again.
+    _without = {id(tc) for _, tc, _ in blocked}
+    _orig_tcs = {str(sp.get("story", {}).get("id")): [tc for tc in sp.get("test_cases", []) or [] if id(tc) not in _without]
                  for sp in stories_payload}
     if target and target != "selenium":
         # JS targets (playwright | cypress) reuse the framework-agnostic IR and the
@@ -23395,9 +23432,11 @@ def run_automation_pipeline(project_dir, stories_payload, opts, cb=None, should_
         return {"status": "stopped", "summary": "Stopped.", "stats": stats}
     gen_login = {"url": login_url, "report_to": opts.get("report_to") or "", "smtp_user": GMAIL_SENDER}
     cb("Generating self-healing automation for %s…" % story_count(stories_payload)[2], "info")
+    left_out = []
     generated = generate_and_push_selfhealing(
         project_dir, stories_payload, site, login=gen_login, cb=cb, should_stop=should_stop,
-        on_error=on_error, gate=gate, target=target, allow_unverified=bool(opts.get("allow_unverified")))
+        on_error=on_error, gate=gate, target=target, allow_unverified=bool(opts.get("allow_unverified")),
+        left_out=left_out)
     if generated is None:
         return {"status": "blocked", "stats": stats,
                 "summary": "Generation blocked: live inspection did not verify every required locator (see the log)."}
@@ -23408,7 +23447,9 @@ def run_automation_pipeline(project_dir, stories_payload, opts, cb=None, should_
         cb("Couldn't save the browser choice: %s" % exc, "warn")
     stats["Files"] = len(generated or [])
     return {"status": "generated", "stats": stats,
-            "summary": "Generated %s tests for %s." % (target.capitalize(), story_count(stories_payload)[2])}
+            "summary": "Generated %s tests for %s.%s" % (
+                target.capitalize(), story_count(stories_payload)[2],
+                " Without: %s (a step has no verified locator, see the log)." % names_in_short(left_out) if left_out else "")}
 
 
 def _api_collection_safe(out_dir, sequenced, base_url, cb):

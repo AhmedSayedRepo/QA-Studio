@@ -18,6 +18,8 @@ _APART = ("sprint_plan_complexity", "translation", "perf", "site_explore")      
 _ENDS = {
     "generated": "The test scripts are ready in QA Studio.",
     "generated_file": "The test scripts are ready in QA Studio.",
+    "partly": "The test scripts are ready in QA Studio, without the cases that have a step with no verified element on the site. "
+              "Its Activity log names them.",
     "nothing": "Nothing new had to be generated: the existing tests were kept.",
     "blocked": "QA Studio stopped before writing scripts, because some steps have no verified element on the site. Its "
                "Activity log lists them.",

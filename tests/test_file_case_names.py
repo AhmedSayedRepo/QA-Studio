@@ -15,6 +15,15 @@ from tests.test_report_verdicts import NODE, JavaScriptReport as _Report
 STORY = {"id": "12", "title": "Add notes"}
 
 
+def table_lines_up(test, html):
+    """The headings of "Results by file" stand as the numbers below them: centered, and the time at the end."""
+    table = re.search(r"Results by .*?</table>", html, re.S).group(0)
+    heads = [re.search(r"text-align:(\w+)", h).group(1) for h in re.findall(r"<th [^>]*>", table)]
+    test.assertEqual(heads, ["left", "center", "center", "center", "right"])
+    for row in re.findall(r"<tr><td .*?</tr>", table, re.S):
+        test.assertEqual([(re.search(r'align="(\w+)"', c) or [0, "left"])[1] for c in re.findall(r"<td [^>]*>", row)], heads)
+
+
 def saved(*sources):
     """The payload of a file the exploration wrote for rules from these sources."""
     cases = [{"title": "Case %d" % i, "steps": [{"action": "Open http://x/", "expected": ""}, {"action": "Click", "expected": "ok"}],
@@ -69,6 +78,14 @@ class Names(unittest.TestCase):
         self.assertIn('"Story 12 \\u2014 Add notes"', A._pw_spec(STORY, [case], None, {})[0])
 
 
+class SeleniumReport(unittest.TestCase):
+    def test_the_numbers_stand_under_their_headings(self):
+        java = E._sh_report_mailer("p")
+        self.assertIn('mid = TH.replace("text-align:left", "text-align:center")', java)
+        for name in ("Passed", "Failed", "Skipped"):
+            self.assertIn('+ mid + ">%s</th>' % name, java)
+
+
 @unittest.skipUnless(NODE, "node is not installed")
 class Report(_Report):
     def pages(self, *names, tests="{ title: 'ok', status: 'passed' }"):
@@ -86,6 +103,10 @@ class Report(_Report):
             for html in (page, mail):
                 self.assertIn(by + "<", html)
         self.assertNotIn("tory", self.pages("BRD.pdf")[0])
+
+    def test_the_numbers_stand_under_their_headings(self):
+        for html in self.pages("BRD.pdf", "ملف الحالات.csv")[:2]:
+            table_lines_up(self, html)
 
     def test_the_script_of_a_file_is_not_named(self):
         """The small line under the BRD's name was "story-file73d6f41adac5.spec.js"."""
