@@ -6,6 +6,7 @@ of claude_writer.py. A run (Run, Automation, Explore the site) keeps one talk op
 from its start to its end. Any other question opens one by itself."""
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 
@@ -42,7 +43,7 @@ class Route:
     def __init__(self, app):
         self.app, self.lock = app, threading.RLock()
         self.writer, self.box = None, None
-        self.runs = self.asking = 0
+        self.runs = self.asking = self.held = 0
         self.last, self.skipped = 0.0, float("-inf")
 
     def on(self):
@@ -97,8 +98,23 @@ class Route:
             if not self.runs and not self.asking:
                 self.close(message)
 
+    def hold(self):
+        """Work began whose question for Claude comes later: until release(),
+        Claude hears that QA Studio is still working, not that it is done."""
+        with self.lock:
+            self.held += 1
+            try:
+                self._open()
+            except OSError:
+                pass                    # said by the question itself
+
+    def release(self):
+        with self.lock:
+            self.held -= 1
+            self._rest()
+
     def _rest(self):
-        if self.writer and not self.runs and not self.asking:
+        if self.writer and not self.runs and not self.asking and not self.held:
             self.last = time.monotonic()
             timer = threading.Timer(LINGER, self._close_when_quiet)
             timer.daemon = True
@@ -106,7 +122,7 @@ class Route:
 
     def _close_when_quiet(self):
         with self.lock:
-            if not self.runs and not self.asking and time.monotonic() - self.last >= LINGER - .1:
+            if not self.runs and not self.asking and not self.held and time.monotonic() - self.last >= LINGER - .1:
                 self.close()
 
     def close(self, message="QA Studio has what it needed. The user sees the result there."):
@@ -154,6 +170,20 @@ def finish(app, message=""):
         if kind == "failed" and detail:
             message += " " + str(detail)
     app._claude_route.finish(message)
+
+
+@contextlib.contextmanager
+def later(app):
+    """Work that asks the AI only at its end, such as a Performance run."""
+    route = getattr(app, "_claude_route", None)
+    if not (route and route.on()):
+        yield
+        return
+    route.hold()
+    try:
+        yield
+    finally:
+        route.release()
 
 
 def around(app, work, ending=lambda: "", chat=False):

@@ -16,6 +16,7 @@ import run_results as R  # noqa: E402
 from failure_analysis import ai_triage as T  # noqa: E402
 from failure_analysis.generated_tests import conclude, diagnose_run  # noqa: E402
 from failure_analysis.models import Verdict as V  # noqa: E402
+from tests.real_home import real_home  # noqa: E402
 
 CHROME = shutil.which("google-chrome") or shutil.which("chrome")
 DRIVER = shutil.which("chromedriver")
@@ -204,7 +205,8 @@ class Page(Quiet):
         o.binary_location = CHROME
         for a in ("--headless=new", "--no-sandbox"):
             o.add_argument(a)
-        d = webdriver.Chrome(options=o, service=Service(DRIVER))
+        with real_home():
+            d = webdriver.Chrome(options=o, service=Service(DRIVER))
         self.addCleanup(d.quit)
         d.get("about:blank")
         d.execute_script("document.title='Shop';document.body.innerHTML=arguments[0]", """
@@ -238,6 +240,17 @@ class Wiring(Quiet):
     def test_off_unless_asked_for(self):
         _, ai = self.go()
         ai.assert_not_called()
+
+    def test_the_report_opens_by_itself_unless_a_chat_started_the_run(self):
+        show = "import os; print('✓ open=' + os.environ.get('OPEN_REPORT', 'as the project says'))"
+        for more, said in (({}, "as the project says"), ({"open_report": False}, "false")):
+            lines = []
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8"}), \
+                    mock.patch.object(E, "_test_command", return_value=[sys.executable, "-c", show]):
+                os.environ.pop("OPEN_REPORT", None)
+                os.makedirs(os.path.join(d, "node_modules"))
+                E.run_project_tests(d, "playwright", cb=lambda m, *a: lines.append(m), **more)
+            self.assertTrue(any("open=" + said in x for x in lines), lines)
 
     def test_on(self):
         res, ai = self.go(ai_triage=True)

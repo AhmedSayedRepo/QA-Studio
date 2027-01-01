@@ -88,6 +88,17 @@ class AfterARun(_Run):
             self.assertIn(SAID["summary"], html)
             self.assertIn("Likely the search.", html)
 
+    def test_claude_is_kept_waiting_while_the_test_runs(self):
+        for start in (P._start_worker, lambda app: P._start_job(app, {"profile": LoadProfile()})):
+            route, seen = mock.MagicMock(), []
+            app = self.app(connected=True, run_lang="en", _claude_route=route)
+            app._perf_running = start is P._start_worker
+            with mock.patch.object(P, "_refresh_performance"), \
+                    mock.patch.object(P, "_job_worker", lambda *a: seen.append((route.hold.call_count, route.release.call_count))):
+                start(app)
+                self.assertTrue(wait_for(lambda: route.release.called))
+            self.assertEqual(seen, [(1, 0)])
+
     def test_the_result_does_not_wait_for_it(self):
         import threading
         gate = threading.Event()

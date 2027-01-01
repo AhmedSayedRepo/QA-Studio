@@ -18,6 +18,7 @@ import engine as E  # noqa: E402
 import sign_in_code as C  # noqa: E402
 import site_explorer as X  # noqa: E402
 import tests.test_sign_in_mail as Mail  # noqa: E402
+from tests.real_home import real_home  # noqa: E402
 
 SECRET = "JBSWY3DPEHPK3PXP"
 CHROME = any(shutil.which(n) for n in ("google-chrome", "chromium", "chrome")) or os.name == "nt"
@@ -108,6 +109,60 @@ class Secret(unittest.TestCase):
         self.assertFalse(A._login_steps_as_authored(case))
 
 
+@unittest.skipUnless(shutil.which("node"), "Node isn't installed")
+class NoCodeFilledIn(unittest.TestCase):
+    """A generated project whose .env has no source for the code that the site asks for."""
+    def sign_in(self, *pages):
+        import automation_targets as A
+        import subprocess
+        import tempfile
+        run = """
+const pages = %s, page = { url: () => '', goto: async () => {}, waitForLoadState: async () => {},
+  evaluate: async () => pages.length > 1 ? pages.shift() : pages[0] };
+page.locator = () => ({ first: () => page.locator(), fill: async () => {}, click: async () => {}, count: async () => 1,
+  waitFor: async () => {}, isVisible: async () => true });
+const t = Date.now();
+require('./auth').performLogin(page).then(() => '', (e) => e.message)
+  .then((said) => console.log(JSON.stringify([said, Date.now() - t])));""" % json.dumps(pages)
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("auth.js", A._with_batch2_js(A._PW_AUTH_JS)), ("code-mail.js", ""), ("run.js", run),
+                               (os.path.join("node_modules", "dotenv", "index.js"), "exports.config=()=>{};")):
+                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            env = {k: v for k, v in os.environ.items() if k != "OTP_SECRET" and k not in C.ENV}
+            got = subprocess.run(["node", "run.js"], cwd=d, capture_output=True, encoding="utf-8", timeout=60, env=env)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        return json.loads(got.stdout.splitlines()[-1])
+
+    def test_it_says_what_to_fill_in(self):
+        before = {"n": 0, "ask": False, "password": True, "sent": "", "ready": True}
+        for sent, name in (("sms", "CODE_SMS"), ("email", "CODE_MAIL_USER"), ("", "OTP_SECRET")):
+            said, _ = self.sign_in(before, {"n": 1, "ask": True, "password": False, "sent": sent, "ready": True})
+            self.assertIn("Fill in", said)
+            self.assertIn(name, said)
+
+    def test_a_site_without_codes_is_hardly_slowed_down(self):
+        said, ms = self.sign_in({"n": 0, "ask": False, "password": False, "sent": "", "ready": True})
+        self.assertEqual(said, "")
+        self.assertLess(ms, 2500)
+
+
+class RealHome(unittest.TestCase):
+    def test_a_browser_gets_the_real_home_and_the_tests_do_not(self):
+        with mock.patch.dict(os.environ, {"USERPROFILE": "empty", "QA_REAL_USERPROFILE": "mine"}):
+            with real_home():
+                self.assertEqual(os.environ["USERPROFILE"], "mine")
+            self.assertEqual(os.environ["USERPROFILE"], "empty")
+
+    @unittest.skipUnless("PYTEST_CURRENT_TEST" in os.environ, "conftest.py is pytest's")
+    def test_the_real_home_is_kept(self):
+        kept = [n for n in ("USERPROFILE", "HOME") if "QA_REAL_" + n in os.environ]
+        self.assertTrue(kept)
+        for name in kept:
+            self.assertNotEqual(os.environ["QA_REAL_" + name], os.environ[name])
+
+
 @unittest.skipUnless(CHROME, "Chrome not installed")
 class RealBrowser(unittest.TestCase):
     @classmethod
@@ -120,7 +175,8 @@ class RealBrowser(unittest.TestCase):
         for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage"):
             opts.add_argument(arg)
         try:
-            cls.driver = webdriver.Chrome(options=opts)
+            with real_home():
+                cls.driver = webdriver.Chrome(options=opts)
         except Exception as exc:
             cls.srv.shutdown()
             raise unittest.SkipTest("Chrome can't start here: %s" % type(exc).__name__)

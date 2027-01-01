@@ -255,6 +255,24 @@ class Route(Base_):
         t.join(5)
         self.assertEqual(got, ["[]"])
 
+    def test_work_that_will_ask_later_keeps_claude_waiting(self):
+        """A Performance run: its question comes at the end, after an earlier one had ended."""
+        with mock.patch.object(R, "LINGER", .2):
+            with R.later(self.app):
+                self.assertEqual(self.call("explore_question")["status"], "working")
+                t, _ = self.background(lambda: E.ai_complete("Explain", usage_tag="perf_explain"))
+                self.reply({"summary": "Fine"})
+                t.join(5)
+                time.sleep(.6)
+                self.assertEqual(self.call("explore_question")["status"], "working")
+                self.assertIsNone(self.route.box)
+            self.assertTrue(wait_for(lambda: self.call("explore_question")["status"] == "done"))
+
+    def test_with_a_key_later_work_leaves_no_trace_for_claude(self):
+        self.app.creds["ai_source"] = "key"
+        with R.later(self.app):
+            self.assertIsNone(self.route.writer)
+
     def test_a_run_keeps_the_talk_open_to_its_end_and_says_how_it_went(self):
         for result, word in ((("generated", "2"), "ready"), (("blocked", "3"), "verified"), (("failed", "No disk"), "No disk"),
                              (("stopped", ""), "stopped"), (("nothing", ""), "Nothing"), (None, "QA Studio")):

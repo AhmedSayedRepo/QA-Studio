@@ -77,6 +77,17 @@ class Dialog(unittest.TestCase):
         login = self.explored[0][1]
         self.assertEqual((login["mail_user"], login["mail_pass"], login["sms_code"]), ("qa@example.com", "abcdefghijklmnop", ""))
 
+    def test_the_codes_title_follows_the_fields(self):
+        self.open()
+        head = next(c for c in self.controls() if isinstance(c, ft.Row)
+                    and any(isinstance(x, ft.Text) and x.value == strings.t("mc_title") for x in c.controls))
+        field = next(c for c in self.controls() if isinstance(c, ft.TextField) and c.label == strings.t("mc_sms"))
+        for typed, says in (("", "wz_off"), ("123456", "wz_on"), ("", "wz_off")):
+            field.value = typed
+            field.on_change(types.SimpleNamespace(control=field))
+            self.assertEqual(self.app.auto_sms_code, typed)
+            self.assertIn(strings.t(says), [x.value for x in head.controls if isinstance(x, ft.Text)])
+
     def controls(self):
         return list(walk(self.app.shown[-1]))
 

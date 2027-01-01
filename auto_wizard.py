@@ -363,10 +363,34 @@ def _stepper(app):
     return ft.Row(tabs, spacing=6)
 
 
+def _after_change(control, then):
+    """Calls then() after every change of a text field in control."""
+    if isinstance(control, ft.TextField):
+        before = control.on_change
+
+        def change(e):
+            if before:
+                before(e)
+            then()
+        control.on_change = change
+        return
+    for child in [*(getattr(control, "controls", None) or []), getattr(control, "content", None)]:
+        if isinstance(child, ft.Control):
+            _after_change(child, then)
+
+
 def fold(app, key, title, icon, value, body):
-    """A closed section that opens in place. ``value`` says whether it's set."""
+    """A closed section that opens in place. ``value`` says whether it's set; as
+    a function it is asked again whenever a field in ``body`` changes."""
     st = state(app)
-    title, summary = strings.t(title), strings.t("wz_on" if value else "wz_off")
+    title, asked = strings.t(title), value if callable(value) else lambda: value
+    said = ft.Text(size=11, color=T.INK_3, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+
+    def say():
+        said.value = strings.t("wz_on" if asked() else "wz_off")
+    say()
+    if callable(value):
+        _after_change(body, lambda: (say(), _safe_update(said)))
     arrow = ft.Icon(ft.Icons.KEYBOARD_ARROW_UP if key in st["open"] else ft.Icons.KEYBOARD_ARROW_DOWN,
                     size=18, color=T.VIOLET_INK)
     holder = ft.Container(body, visible=key in st["open"], padding=ft.Padding.only(top=8))
@@ -380,8 +404,7 @@ def fold(app, key, title, icon, value, body):
     head = ft.Container(
         ft.Row([ft.Icon(icon, size=16, color=T.VIOLET_INK),
                 ft.Text(title, size=12.5, weight=ft.FontWeight.BOLD, color=T.INK),
-                ft.Text(summary, size=11, color=T.INK_3, expand=True, max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS), arrow], spacing=8),
+                said, arrow], spacing=8),
         padding=ft.Padding.symmetric(horizontal=12, vertical=10), bgcolor=T.CARD_2,
         border=ft.Border.all(1, T.BORDER), border_radius=T.R, on_click=toggle)
     return ft.Column([head, holder], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)

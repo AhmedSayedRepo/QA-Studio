@@ -22,6 +22,7 @@ import theme as T
 import regression
 import image_assets
 import platform_caps
+import claude_run
 from ui import (card, danger_btn, primary_btn, green_btn, ghost_btn, field_label,
                 sec_head)
 
@@ -676,6 +677,11 @@ def _is_big(profile, engines):
 def _start_worker(app, skip_trial=False):
     """Run, first part: read the page into one job. A big load waits for a yes."""
     app = _work(app)
+    with claude_run.later(app):             # it explains the result at the end
+        _prepare_and_run(app, skip_trial)
+
+
+def _prepare_and_run(app, skip_trial):
     try:
         app._perf_stage = "prepare"
         out = _workspace(app)
@@ -708,7 +714,11 @@ def _start_job(app, job):
     app._perf_cancelling = False
     app._perf_cancel_event = threading.Event()
     _show_run_time(app)
-    threading.Thread(target=_job_worker, args=(app, job), daemon=True).start()
+
+    def work():
+        with claude_run.later(app):
+            _job_worker(app, job)
+    threading.Thread(target=work, daemon=True).start()
     _refresh_performance(app)
 
 

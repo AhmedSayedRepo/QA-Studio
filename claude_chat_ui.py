@@ -188,7 +188,8 @@ class Desk:
                 log(msg, tone)
             out = E.run_project_tests(folder, target, cb=cb, should_stop=lambda: app._auto_stop,
                                       # Claude explains the failures in the chat anyway.
-                                      ai_triage=bool(getattr(app, "auto_ai_triage", False)) and not claude_run.on(app))
+                                      ai_triage=bool(getattr(app, "auto_ai_triage", False)) and not claude_run.on(app),
+                                      open_report=False)        # the user is in the chat, which has the result
             if app._auto_stop:
                 job.end("stopped", "The run was stopped, so it has no result.")
             elif not out["ran"]:

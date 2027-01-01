@@ -36,6 +36,8 @@ def _snapshot(path):
 _BEFORE = _snapshot(_REAL_DATA_DIR)
 _TEST_HOME = tempfile.mkdtemp(prefix="qa_studio_tests_home_")
 for _var in ("USERPROFILE", "HOME"):
+    if _var in os.environ:
+        os.environ["QA_REAL_" + _var] = os.environ[_var]    # for a real browser: real_home.py
     os.environ[_var] = _TEST_HOME
 # app_data_dir() prefers this when set; never let it point at real storage.
 os.environ.pop("FLET_APP_STORAGE_DATA", None)

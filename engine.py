@@ -17492,14 +17492,15 @@ def _test_command(out_dir, target):
     return [npm, "run", "test:headless"] if target == "cypress" else [npm, "test"]
 
 
-def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600, ai_triage=False):
+def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3600, ai_triage=False, open_report=True):
     """Run the generated tests once with hidden browsers, streaming the result
     lines to cb. Returns {"ran", "code", "summary", "results", "failures"}:
     "results" is this run's qa-studio-run.json (run_results.load), None when it
     wrote none (e.g. a project generated before that file existed); "failures"
     says why each failed test failed (failure_analysis.generated_tests).
     ai_triage also asks the AI about those the rules can't settle; it sends text
-    only (failure_analysis.ai_triage)."""
+    only (failure_analysis.ai_triage).
+    open_report=False keeps the project from opening its report at the end."""
     import secrets
     import subprocess
     import run_results
@@ -17523,7 +17524,8 @@ def run_project_tests(out_dir, target=None, cb=None, should_stop=None, timeout=3
     # its email can say why each test failed. The token ties the answer to this run.
     token = secrets.token_hex(16)
     env = dict(os.environ, HEADLESS="true", PROGRESS="off", QA_IDE="QA Studio", QA_VERDICT_TOKEN=token,
-               QA_VERDICT_WAIT=str(_VERDICT_AI_SECONDS + 60 if ai_triage else 60))
+               QA_VERDICT_WAIT=str(_VERDICT_AI_SECONDS + 60 if ai_triage else 60),
+               **({} if open_report else {"OPEN_REPORT": "false"}))
     cb("Running the tests with hidden browsers (%s)…" % " ".join(os.path.basename(c) for c in cmd[:1] + cmd[1:]), "info")
     try:
         proc = subprocess.Popen(cmd, cwd=out_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -21183,10 +21185,10 @@ public abstract class BaseTest {
         long end = System.currentTimeMillis() + 12000;
         while (System.currentTimeMillis() < end) {
             try { if (!driver.getCurrentUrl().equals(beforeUrl)) break; } catch (Exception ignored) {}
-            if (codes && isTrue(codePage(false), "ask")) break;
+            if (isTrue(codePage(false), "ask")) break;
             try { Thread.sleep(250); } catch (InterruptedException e) { break; }
         }
-        if (codes) passCodePage(secret, sms, mail, mailProblem);
+        passCodePage(secret, sms, mail, mailProblem, codes);
     }
 
     // ── the verification code after the password ──
@@ -21224,20 +21226,22 @@ public abstract class BaseTest {
     /** Types the code when the site asks for one after the password: of the
      *  authenticator app, from the test mailbox, or the fixed SMS code. A refused
      *  app code is tried once more with the next one: many sites take each code
-     *  only once. */
-    private void passCodePage(String secret, String sms, long mail, IllegalStateException mailProblem) {
-        long end = System.currentTimeMillis() + 8000, gone = 0;
+     *  only once. Without any code to type (codes = false) it only looks briefly,
+     *  to say what is missing. */
+    private void passCodePage(String secret, String sms, long mail, IllegalStateException mailProblem, boolean codes) {
+        long end = System.currentTimeMillis() + (codes ? 8000 : 2000), gone = 0;
         java.util.Map<?, ?> page = codePage(false);
         while (!isTrue(page, "ask")) {
             long now = System.currentTimeMillis();
             if (isTrue(page, "password") || !isTrue(page, "ready")) gone = 0;
             else if (gone == 0) gone = now;
-            if (now > end || (gone > 0 && now - gone > 3000)) return;
+            if (now > end || (gone > 0 && now - gone > (codes ? 3000 : 500))) return;
             pause(300);
             page = codePage(false);
         }
         String sent = String.valueOf(page.get("sent")), other = CodeMail.isSet() ? "email" : sms != null ? "sms" : "email";
         String kind = sent.equals("email") || sent.equals("sms") ? sent : secret != null && !sent.equals("message") ? "app" : other;
+        if (!codes && sent.isEmpty()) throw new IllegalStateException("__CODE_NEED__");
         if (kind.equals("email") && !CodeMail.isSet()) throw new IllegalStateException("__CODE_EMAIL__");
         if (kind.equals("sms") && sms == null) throw new IllegalStateException("__CODE_SMS__");
         if (kind.equals("email") && mailProblem != null) throw mailProblem;
@@ -21278,6 +21282,7 @@ public abstract class BaseTest {
 """.replace("__PKG__", pkg)
        .replace("__UI_LOCALE__", "ar" if _is_arabic_out() else "en")
        .replace("__CODE_JS__", json.dumps(sign_in_code.CODE_JS))
+       .replace("__CODE_NEED__", sign_in_code.generated_text("need"))
        .replace("__CODE_EMAIL__", sign_in_code.generated_text("email"))
        .replace("__CODE_SMS__", sign_in_code.generated_text("sms"))
        .replace("__CODE_NOMAIL__", sign_in_code.generated_text("nomail"))

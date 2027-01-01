@@ -717,7 +717,7 @@ def screen(app):
                                 "", password=True),
                 ft.Container(height=10),
                 auto_wizard.fold(app, "otp", "wz_2fa", ft.Icons.SHIELD_OUTLINED,
-                                 any(isinstance(v, str) and v for v in (
+                                 lambda: any(isinstance(v, str) and v for v in (
                                      getattr(app, "auto_" + k, "") for k in ("otp_secret", "mail_user", "sms_code"))),
                                  ft.Column([
                     app._auto_field(strings.t("auto_lbl_otp_secret"), "auto_otp_secret",
@@ -841,7 +841,7 @@ def screen(app):
         # phone's run pushes to Git, so there it stays open.
         git_section = git_card if remote else auto_wizard.fold(
             app, "git", "wz_git", ft.Icons.CLOUD_UPLOAD_OUTLINED,
-            app.auto_git_url if isinstance(app.auto_git_url, str) else "", git_card)
+            lambda: app.auto_git_url if isinstance(app.auto_git_url, str) else "", git_card)
         email_to = getattr(app, "_auto_email_to", "")
         email_section = auto_wizard.fold(
             app, "email", "wz_email", ft.Icons.MAIL_OUTLINE,

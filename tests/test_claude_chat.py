@@ -164,6 +164,7 @@ class RunTests(Chat):
         self.press("ch_run_yes")
         got = self.finish()
         self.assertEqual(self.ran[0][:2], (self.dir, "playwright"))
+        self.assertIs(self.ran[0][2]["open_report"], False)         # no browser comes up over the chat
         self.assertEqual(got["result"]["totals"]["failed"], 1)
         self.assertEqual(got["result"]["failed_tests"][0]["test"], "Pays")
         self.assertFalse(self.app._auto_running)

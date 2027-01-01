@@ -176,7 +176,7 @@ class _Explorer:
             return _field(label, getattr(app, attr, ""), hint_text=hint, password=secret, can_reveal_password=secret,
                           on_change=lambda e: setattr(app, attr, e.control.value or ""))
         messages = auto_wizard.fold(app, "sx_mail", "mc_title", ft.Icons.MARK_EMAIL_UNREAD_OUTLINED,
-                                    any(sign_in_code.settings(app).values()), sign_in_code_ui.message_fields(app, keep))
+                                    lambda: any(sign_in_code.settings(app).values()), sign_in_code_ui.message_fields(app, keep))
 
         def pick(e):
             self.limit = int(e.control.value or 25)

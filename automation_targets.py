@@ -69,6 +69,7 @@ def _with_batch2_js(text):
                 .replace("__API_FN__", json.dumps(_E._API_FN))
                 .replace("__TOTP_FN__", json.dumps(_E._TOTP_FN))
                 .replace("__CODE_FN__", json.dumps(_E.sign_in_code.CODE_FN))
+                .replace("__CODE_NEED__", _E.sign_in_code.generated_text("need"))
                 .replace("__CODE_EMAIL__", _E.sign_in_code.generated_text("email"))
                 .replace("__CODE_SMS__", _E.sign_in_code.generated_text("sms"))
                 .replace("__CODE_NOMAIL__", _E.sign_in_code.generated_text("nomail"))
@@ -2220,15 +2221,18 @@ async function typeCode(page, now, code) {
 // Types the code when the site asks for one after the password: of the
 // authenticator app, from the test mailbox, or the fixed SMS code. A refused app
 // code is tried once more with the next one: many sites take each code only once.
+// Without any code to type it only looks briefly, to say what is missing.
 async function passCodePage(page, has, mark) {
-  let end = Date.now() + 20000, gone = 0, now = await codePage(page);
+  const any = has.app || has.email || has.sms;
+  let end = Date.now() + (any ? 20000 : 5000), gone = 0, now = await codePage(page);
   while (!now.ask) {
     if (now.password || !now.ready) gone = 0;
     else if (!gone) gone = Date.now();
-    if (Date.now() > end || (gone && Date.now() - gone > 3000)) return;
+    if (Date.now() > end || (gone && Date.now() - gone > (any ? 3000 : 500))) return;
     await sleep(300);
     now = await codePage(page);
   }
+  if (!any && !now.sent) throw new Error("__CODE_NEED__");
   const kind = codeKind(now.sent, has);
   if (kind === 'email' && !has.email) throw new Error("__CODE_EMAIL__");
   if (kind === 'sms' && !has.sms) throw new Error("__CODE_SMS__");
@@ -2280,7 +2284,7 @@ async function performLogin(page) {
   const mark = has.email ? await mailMark().catch((e) => e) : 0;
   await page.locator('#kc-login, button[type=submit], input[type=submit]').first().click();
   try { await page.waitForLoadState('networkidle', { timeout: 12000 }); } catch (e) {}
-  if (has.app || has.email || has.sms) await passCodePage(page, has, mark);
+  await passCodePage(page, has, mark);
 }
 // App cases start here: the app's base URL, logging in first when that URL
 // shows the login form (some sites' root IS the login page even with a
@@ -4754,8 +4758,10 @@ const typeCode = (now, text) => {
 // Types the code when the site asks for one after the password: of the
 // authenticator app, from the test mailbox, or the fixed SMS code. A refused app
 // code is tried once more with the next one: many sites take each code only once.
-const passCodePage = (end, gone, mark) => codePage().then((now) => {
+// Without any code to type (any = false) it only looks briefly, to say what is missing.
+const passCodePage = (end, gone, mark, any) => codePage().then((now) => {
   if (now.ask) {
+    if (!any && !now.sent) throw new Error("__CODE_NEED__");
     const has = codeHas(), kind = codeKind(now.sent, has);
     if (kind === 'app') { tryCode(1, 0); return; }
     if (kind === 'sms') {
@@ -4772,8 +4778,8 @@ const passCodePage = (end, gone, mark) => codePage().then((now) => {
     return;
   }
   const t = Date.now(), since = now.password || !now.ready ? 0 : gone || t;
-  if (t > end || (since && t - since > 3000)) return;
-  cy.wait(300, { log: false }).then(() => { passCodePage(end, since, mark); });
+  if (t > end || (since && t - since > (any ? 3000 : 500))) return;
+  cy.wait(300, { log: false }).then(() => { passCodePage(end, since, mark, any); });
 });
 const tryCode = (left, used) => {
   const t = Date.now(), turn = Math.floor(t / 30000), rest = 30000 - (t % 30000);
@@ -4814,11 +4820,7 @@ Cypress.Commands.add('performLogin', () => {
     .clear().type(Cypress.env('APP_USER') || ' ');
   cy.get('#password, input[type=password]').first()
     .clear().type(Cypress.env('APP_PASS') || ' ', { log: false });
-  const has = codeHas();
-  if (!has.app && !has.email && !has.sms) {
-    cy.get('#kc-login, button[type=submit], input[type=submit]').first().click();
-    return;
-  }
+  const has = codeHas(), any = has.app || has.email || has.sms;
   if (has.app || has.sms) {
     codePage().then((now) => {
       if (now.n && now.password) typeCode(now, has.app ? qaTotp(Cypress.env('OTP_SECRET')) : Cypress.env('CODE_SMS'));
@@ -4828,7 +4830,7 @@ Cypress.Commands.add('performLogin', () => {
   // matters only when the site asks for a code.
   (has.email ? cy.task('qaMailMark', null, { log: false, timeout: 60000 }) : cy.wrap(0, { log: false })).then((mark) => {
     cy.get('#kc-login, button[type=submit], input[type=submit]').first().click();
-    cy.then(() => { passCodePage(Date.now() + 20000, 0, mark); });
+    cy.then(() => { passCodePage(Date.now() + (any ? 20000 : 5000), 0, mark, any); });
   });
 });
 
