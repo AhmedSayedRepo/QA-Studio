@@ -100,6 +100,28 @@ class EveryEmailIsGlass(unittest.TestCase):
                 self.assertIn(part, h, name)
 
 
+class Outlook(unittest.TestCase):
+    """Outlook for Windows drops padding on inline elements, inline-block and max-width."""
+
+    def test_every_status_is_a_cell_of_its_own(self):
+        h = S.cards([("State %d" % i, i, S.INK, S.GREY_SOFT) for i in range(9)])
+        self.assertEqual([r.count("class='card'") for r in h.split("<tr>")[1:]], [5, 4])
+        self.assertNotIn("<span", h)
+        for n, rows in ((1, [1]), (4, [4]), (6, [6]), (7, [4, 3]), (12, [6, 6]), (13, [5, 5, 3])):
+            h = S.cards([("s", 1, S.INK, S.GREY_SOFT)] * n)
+            self.assertEqual([r.count("class='card'") for r in h.split("<tr>")[1:]], rows)
+
+    def test_reports_are_wide_and_outlook_gets_a_fixed_width(self):
+        for name, h in emails().items():
+            wide = name not in ("account", "sender test")       # a few lines each
+            self.assertIn("max-width:%dpx" % (S.WIDTH if wide else 520), h, name)
+            self.assertIn("<!--[if mso]><table role='presentation' width='%d'"
+                          % (S.WIDTH_OUTLOOK if wide else 520), h, name)
+
+    def test_a_pill_keeps_air_around_its_text(self):
+        self.assertEqual(S.pill("Done").count("<!--[if mso]>&nbsp;<![endif]-->"), 2)
+
+
 class Metrics(unittest.TestCase):
     def test_many_numbers_wrap_so_a_phone_can_show_them(self):
         rows = [r.count("<td") for r in S.metrics([("L%d" % i, i, S.INK, "") for i in range(7)]).split("<tr>")[1:]]

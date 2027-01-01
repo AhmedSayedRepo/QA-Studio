@@ -214,12 +214,13 @@ class JavaScriptReport(TempProject):
             self.assertNotIn("healer.js:260", html, page)
             self.assertNotIn("<b>button</b>", html, page)
 
-    def test_the_page_is_wider_than_the_email(self):
+    def test_the_email_is_as_wide_as_the_page(self):
         page, mail = (self.node(self.RUN + "console.log(m.buildHtml(run, '%s'))" % mode) for mode in ("file", "email"))
-        self.assertIn('width="1040"', page)
-        self.assertIn("max-width:1040px", page)
-        self.assertNotIn("1040", mail)
-        self.assertIn("max-width:680px", mail)
+        for html in (page, mail):
+            self.assertIn("max-width:1040px", html)
+        self.assertNotIn("[if mso]><table", page)
+        self.assertIn('<!--[if mso]><table role="presentation" width="920"', mail)     # Outlook for Windows
+        self.assertEqual(mail.count("<table"), mail.count("</table>"))
 
     def test_the_summary_leaves_the_raw_error_to_the_detailed_report(self):
         out = self.node(self.RUN + "console.log(m.buildHtml(run, 'email'))")

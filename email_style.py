@@ -41,12 +41,23 @@ MONO = '"SFMono-Regular",Consolas,Menlo,monospace'
 
 _TABLE = "<table role='presentation' width='100%' cellpadding='0' cellspacing='0'"
 
+# As wide as the report that opens in the browser. Outlook for Windows ignores max-width and
+# can't shrink a card to its reading pane, so it gets a fixed, somewhat smaller width.
+WIDTH, WIDTH_OUTLOOK = 1040, 920
+# Outlook for Windows drops the padding of an inline element: a space on both sides stands in for it.
+_MSO_GAP = "<!--[if mso]>&nbsp;<![endif]-->"
+# The cards of cards() go two in a row on a phone. An app that drops this keeps the full rows.
+_PHONE = ("@media (max-width:600px){.cards,.cards tbody{display:block!important}.cards tr{display:contents}"
+          ".cards td.gap,.cards tr.gap,.cards td.none{display:none!important}"
+          ".cards td.card{display:inline-block!important;box-sizing:border-box;width:48%!important;"
+          "margin:0 1% 8px!important;min-height:74px}}")
+
 
 def esc(value):
     return _html.escape(str("" if value is None else value), quote=True)
 
 
-def page(rows_html, width=640, bad=False, title="QA Studio", preheader_html="", rtl=False, email=True):
+def page(rows_html, width=WIDTH, bad=False, title="QA Studio", preheader_html="", rtl=False, email=True):
     """The whole document: gradient, glass card, and rows_html (<tr>s of one cell) in it.
     email=False is for a page opened in a browser, which draws a richer background itself."""
     back = GLASS["BACK_BAD" if bad else "BACK_OK"]
@@ -55,14 +66,14 @@ def page(rows_html, width=640, bad=False, title="QA Studio", preheader_html="", 
         f"<!doctype html><html lang='en' dir='{way}'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{esc(title)}</title>"
         # In a mail client the table carries the gradient, down to the end of a short message.
-        f"<style>{GLASS['CSS']}{'body::before{display:none}body>table{height:100vh}' if email else ''}</style></head>"
+        f"<style>{GLASS['CSS']}{_PHONE}{'body::before{display:none}body>table{height:100vh}' if email else ''}</style></head>"
         f"<body class='{'bad' if bad else 'ok'}' style='margin:0;padding:0;{back};-webkit-text-size-adjust:100%'>\n"
         f"{preheader_html}"
         f"{_TABLE} style='{back + ';' if email else ''}padding:28px 10px'><tr><td align='center' valign='top'>"
         # Desktop Outlook ignores max-width: it gets a table of a fixed width around the card.
-        f"<!--[if mso]><table role='presentation' width='{width}' align='center'><tr><td><![endif]-->"
+        f"<!--[if mso]><table role='presentation' width='{min(width, WIDTH_OUTLOOK)}' align='center'><tr><td><![endif]-->"
         # Fixed layout: a wide table scrolls inside its own panel, it can't push the card off a phone.
-        f"<table class='glass' role='presentation' width='{width}' cellpadding='0' cellspacing='0' dir='{way}' "
+        f"<table class='glass' role='presentation' width='100%' cellpadding='0' cellspacing='0' dir='{way}' "
         f"style='width:100%;max-width:{width}px;table-layout:fixed;{OUTER};font-family:{UI};color:{INK}'>"
         f"{rows_html}</table>"
         "<!--[if mso]></td></tr></table><![endif]-->"
@@ -81,7 +92,7 @@ def masthead(kind, right_html="", logo_html=""):
 
 def pill(text, fg=BRAND_INK, bg=BRAND_SOFT):
     return (f"<span style='display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;font-weight:700;"
-            f"color:{fg};background:{bg}'>{esc(text)}</span>")
+            f"color:{fg};background:{bg}'>{_MSO_GAP}{esc(text)}{_MSO_GAP}</span>")
 
 
 def hero(title_html, sub_html="", pill_html="", color=INK):
@@ -93,13 +104,42 @@ def hero(title_html, sub_html="", pill_html="", color=INK):
 
 
 def panel(inner_html, pad="4px 12px"):
-    return f"<div style='{PANEL};padding:{pad}'>{inner_html}</div>"
+    # A cell, not a padded div: in Outlook for Windows a full-width table inside a padded
+    # div sticks out of it.
+    return (f"{_TABLE} style='{PANEL};table-layout:fixed'><tr><td style='padding:{pad}'>{inner_html}"
+            "</td></tr></table>")
 
 
 def scroll(table_html, pad="4px 6px"):
     """A panel whose wide table scrolls sideways on a phone."""
-    return (f"<div style='{PANEL};padding:{pad};overflow-x:auto;-webkit-overflow-scrolling:touch'>"
-            f"{table_html}</div>")
+    return panel(f"<div style='overflow-x:auto;-webkit-overflow-scrolling:touch'>{table_html}</div>", pad)
+
+
+def cards(items):
+    """[(label, number, colour, background)] as a card each, the number above its label,
+    in even rows. Every card is a table cell, so Outlook for Windows draws it too."""
+    n = len(items)
+    per_row = max(4, n) if n <= 6 else -(-n // -(-n // 6))
+    gap = "<td class='gap' width='8' style='width:8px;font-size:0;line-height:0'>&nbsp;</td>"
+    out = ""
+    for start in range(0, n, per_row):
+        if start:
+            out += (f"<tr class='gap'><td colspan='{2 * per_row - 1}' height='8' "
+                    "style='height:8px;font-size:0;line-height:8px'>&nbsp;</td></tr>")
+        row = list(items[start:start + per_row])
+        out += "<tr>"
+        for i in range(per_row):
+            out += gap if i else ""
+            if i >= len(row):
+                out += f"<td class='none' width='{100 // per_row}%' style='font-size:0'>&nbsp;</td>"
+                continue
+            label, number, color, back = row[i]
+            out += (f"<td class='card' align='center' valign='middle' width='{100 // per_row}%' bgcolor='{back}' "
+                    f"style='background:{back};border:1px solid #FFFFFF;border-radius:12px;padding:12px 8px'>"
+                    f"<div style='font-size:22px;line-height:26px;font-weight:700;color:{color}'>{esc(number)}</div>"
+                    f"<div style='font-size:12.5px;line-height:17px;font-weight:600;color:{INK2}'>{esc(label)}</div></td>")
+        out += "</tr>"
+    return f"{_TABLE} class='cards' style='table-layout:fixed'>{out}</table>"
 
 
 def metrics(cells):
@@ -117,7 +157,7 @@ def metrics(cells):
                 continue
             label, value, color, note = cell
             size = 22 if len(str(value)) < 5 else 17 if len(str(value)) < 9 else 14
-            out += (f"<td align='center' valign='top' style='{edge}padding:12px 4px'>"
+            out += (f"<td align='center' valign='top' width='{100 // per_row}%' style='{edge}padding:12px 4px'>"
                     f"<div style='font-size:{size}px;line-height:26px;font-weight:700;color:{color}'>{esc(value)}</div>"
                     f"<div style='font-size:12px;color:{INK3}'>{esc(label)}</div>"
                     + (f"<div style='font-size:11.5px;color:{INK3}'>{esc(note)}</div>" if note else "") + "</td>")
@@ -142,9 +182,11 @@ def more(count, where):
 
 
 def button(text, url):
-    return (f"<tr><td style='padding:20px 28px 0'><a href='{esc(url)}' style='display:inline-block;background:{BRAND};"
-            f"color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;padding:11px 20px;"
-            f"border-radius:11px'>{esc(text)} &rarr;</a></td></tr>")
+    # The cell carries the colour and, for Outlook for Windows, the padding.
+    return ("<tr><td style='padding:20px 28px 0'><table role='presentation' cellpadding='0' cellspacing='0'><tr>"
+            f"<td bgcolor='{BRAND}' style='background:{BRAND};border-radius:11px;mso-padding-alt:11px 20px'>"
+            f"<a href='{esc(url)}' style='display:inline-block;color:#FFFFFF;text-decoration:none;font-size:14px;"
+            f"font-weight:700;padding:11px 20px'>{esc(text)} &rarr;</a></td></tr></table></td></tr>")
 
 
 def table(columns, rows_html, min_width=520):

@@ -2986,11 +2986,13 @@ async function awaitVerdicts(run, dir) {
   console.log('[report] no verdicts from QA Studio: the report is written without them');
 }
 
+// Outlook for Windows drops the padding of an inline element: a space on both sides stands in for it.
+const GAP = '<!--[if mso]>&nbsp;<![endif]-->';
 const TONE = { app_bug: [C.red, C.redSoft], test_problem: [C.amber, C.amberSoft], environment: [C.brandInk, C.brandSoft] };
 function verdictPill(v) {
   const t = TONE[v.verdict] || [C.grey, C.greySoft];
   return '<div style="margin-top:8px"><span style="display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;'
-    + 'font-weight:700;color:' + t[0] + ';background:' + t[1] + '">' + esc(v.label) + '</span>'
+    + 'font-weight:700;color:' + t[0] + ';background:' + t[1] + '">' + GAP + esc(v.label) + GAP + '</span>'
     + (v.ai ? '<span style="font-size:12px;color:' + C.ink2 + '">&nbsp; AI opinion</span>' : '') + '</div>';
 }
 // [label, text] rows shared by the summary, the email and the detailed report.
@@ -3006,7 +3008,7 @@ function pill(status) {
     skipped: [C.grey, C.greySoft, 'Skipped'], flaky: [C.amber, C.amberSoft, 'Flaky'] }[status]
     || [C.grey, C.greySoft, status];
   return '<span style="display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;'
-    + 'font-weight:700;color:' + m[0] + ';background:' + m[1] + '">' + m[2] + '</span>';
+    + 'font-weight:700;color:' + m[0] + ';background:' + m[1] + '">' + GAP + m[2] + GAP + '</span>';
 }
 function kpi(label, value, color) {
   return '<td width="20%" style="padding:12px 6px;text-align:center;border-right:1px solid ' + C.line + '">'
@@ -3017,7 +3019,10 @@ function section(title, inner) {
   return '<tr><td style="padding:22px 28px 0">'
     + '<div style="font-size:15px;font-weight:700;color:' + C.ink + ';margin-bottom:8px">' + title + '</div>' + inner + '</td></tr>';
 }
-function panel(inner) { return '<div style="' + PANEL + ';padding:4px 8px">' + inner + '</div>'; }
+// A cell, not a padded div: in Outlook for Windows a full-width table sticks out of one.
+function panel(inner) {
+  return '<table width="100%" cellpadding="0" cellspacing="0" style="' + PANEL + '"><tr><td style="padding:4px 8px">' + inner + '</td></tr></table>';
+}
 const TH = 'style="padding:8px 6px;text-align:left;font-size:12px;font-weight:600;color:' + C.ink3
   + ';border-bottom:1px solid ' + C.line + '"';
 const TD = 'style="padding:9px 6px;font-size:13px;color:' + C.ink + ';border-bottom:1px solid ' + C.line + ';vertical-align:top;word-break:break-word"';
@@ -3025,7 +3030,7 @@ const TD = 'style="padding:9px 6px;font-size:13px;color:' + C.ink + ';border-bot
 // mode 'email': images by cid:; mode 'file': images inlined (self-contained page).
 function buildHtml(run, mode, detailName) {
   const t = totals(run);
-  const [width, shotWidth] = mode === 'file' ? [1040, 760] : [680, 560];  // the page is as wide as the detailed report
+  const [width, shotWidth] = [1040, 760];  // the page and the email are as wide as the detailed report
   // A run where every test was skipped did NOT pass.
   const ok = !t.failed && !(t.total && t.skipped === t.total);
   const rate = t.total ? Math.round(((t.passed) / t.total) * 100) : 0;
@@ -3112,9 +3117,11 @@ function buildHtml(run, mode, detailName) {
 
   const back = ok ? BACK.ok : BACK.bad;
   const body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="' + (mode === 'file' ? '' : back + ';') + 'padding:28px 10px">'
-    + '<tr><td align="center"><table class="glass" role="presentation" width="' + width + '" cellpadding="0" cellspacing="0" '
+    // Desktop Outlook ignores max-width: it gets a table of a fixed width around the card.
+    + '<tr><td align="center">' + (mode === 'file' ? '' : '<!--[if mso]><table role="presentation" width="920" align="center"><tr><td><![endif]-->')
+    + '<table class="glass" role="presentation" width="' + (mode === 'file' ? width : '100%') + '" cellpadding="0" cellspacing="0" '
     + 'style="max-width:' + width + 'px;width:100%;' + OUTER + ';font-family:' + FONT + '">'
-    + head + banner + kpis + failures + stories + allTests + env + foot + '</table></td></tr></table>';
+    + head + banner + kpis + failures + stories + allTests + env + foot + '</table>' + (mode === 'file' ? '' : '<!--[if mso]></td></tr></table><![endif]-->') + '</td></tr></table>';
   if (mode !== 'file') return body;
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<title>QA Studio — ' + esc(run.framework) + ' report</title><style>' + GLASS_CSS + '</style></head>'

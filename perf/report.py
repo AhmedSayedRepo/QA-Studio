@@ -104,8 +104,10 @@ def _timeline(result: PerfResult):
         top = max(values) or 1
         cells = "".join(
             f"<td valign='bottom' height='90' title='{_esc(_clock(p.start_s))}: {_esc(text(v))}' style='padding:0 1px'>"
-            f"<div style='height:{max(2, round(v / top * 84))}px;background:{S.RED if p.errors else S.BRAND};"
-            f"border-radius:3px 3px 0 0;font-size:0;line-height:0'>&nbsp;</div></td>"
+            # A cell, not a div: Outlook for Windows ignores a div's height.
+            f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0'><tr>"
+            f"<td height='{(h := max(2, round(v / top * 84)))}' style='height:{h}px;line-height:{h}px;font-size:0;"
+            f"background:{S.RED if p.errors else S.BRAND};border-radius:3px 3px 0 0'>&nbsp;</td></tr></table></td>"
             for p, v in zip(points, values))
         end = points[-1].start_s + points[-1].width_s
         return (f"<div style='font-size:13px;font-weight:700;color:{S.INK};padding:8px 0 2px'>{title}</div>"
@@ -218,7 +220,7 @@ def render_html(result: PerfResult, profile: Optional[LoadProfile] = None,
         + _explained(result) + S.section("Response times", _pctile_bars(result)) + _timeline(result)
         + S.section("Requests", _request_rows(result), len(result.per_request or []))
         + _failures_section(result) + S.section("Reading this report", _glossary()) + S.footer(footer),
-        width=860, bad=result.threshold_pass is False, title="QA Studio — Performance report", email=email)
+        bad=result.threshold_pass is False, title="QA Studio — Performance report", email=email)
 
 
 __all__ = ["render_html"]
