@@ -59,6 +59,24 @@ class Dialog(unittest.TestCase):
     def open(self):
         U.open_explorer(self.app)
 
+    def test_the_mailbox_for_codes(self):
+        import sign_in_mail as M
+        self.open()
+        def press(problem=None):
+            with mock.patch.object(M.Mailbox, "mark", side_effect=problem):
+                self.press("mc_test")
+            return self.texts()
+        self.assertIn(strings.t("mc_need"), press())
+        for c in self.controls():
+            if isinstance(c, ft.TextField) and c.label in (strings.t("mc_user"), strings.t("mc_pass")):
+                self.assertEqual(bool(c.password), c.label == strings.t("mc_pass"))
+                c.on_change(types.SimpleNamespace(control=types.SimpleNamespace(value="abcd efgh ijkl mnop" if c.password else "qa@example.com")))
+        self.assertIn(strings.t("mc_ok"), press())
+        self.assertIn(strings.t("sx_code_mailbox", err="imap.example.com: no"), press(M.MailProblem("imap.example.com: no")))
+        self.press("sx_start")
+        login = self.explored[0][1]
+        self.assertEqual((login["mail_user"], login["mail_pass"], login["sms_code"]), ("qa@example.com", "abcdefghijklmnop", ""))
+
     def controls(self):
         return list(walk(self.app.shown[-1]))
 

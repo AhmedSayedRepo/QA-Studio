@@ -3,6 +3,7 @@ in a real Chrome, and what the page script takes for a code field."""
 import http.server
 import json
 import os
+import random
 import shutil
 import sys
 import threading
@@ -16,6 +17,7 @@ sys.path.insert(0, ROOT)
 import engine as E  # noqa: E402
 import sign_in_code as C  # noqa: E402
 import site_explorer as X  # noqa: E402
+import tests.test_sign_in_mail as Mail  # noqa: E402
 
 SECRET = "JBSWY3DPEHPK3PXP"
 CHROME = any(shutil.which(n) for n in ("google-chrome", "chromium", "chrome")) or os.name == "nt"
@@ -32,8 +34,8 @@ DIALOG = ('<h1>Sign in</h1><input name=username><input type=password name=passwo
 
 
 class Site(http.server.BaseHTTPRequestHandler):
-    """/<way>/login. Ways: page, once (each code works once), boxes, beside, dialog, message, plain."""
-    used, tries = set(), []
+    """/<way>/login. Ways: page, once (each code works once), boxes, beside, dialog, email, sms, plain."""
+    used, tries, deliver, sent = set(), [], None, ""
 
     def log_message(self, *a):
         pass
@@ -55,7 +57,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def code_page(self, way, problem=""):
-        said = "We sent a code to your email a***@b.com." if way == "message" else "Open your authenticator app."
+        said = {"email": "We sent a code to your email a***@b.com.", "sms": "We sent a code to your phone ending in 12."}.get(
+            way, "Open your authenticator app.")
         self.send(BOXES if way == "boxes" else CODE % (said, problem, way))
 
     def do_GET(self):
@@ -77,9 +80,12 @@ class Site(http.server.BaseHTTPRequestHandler):
         code = (form.get("code") or [""])[0]
         if page == "login" and way != "beside":
             good = form.get("password") == ["pw"]
+            if good and way == "email" and Site.deliver:
+                Site.sent = "%06d" % random.randrange(10 ** 6)
+                threading.Timer(1, Site.deliver, ("Your code", "Order 555555 is waiting. Your sign-in code: %s" % Site.sent)).start()
             return self.go("/%s/%s" % (way, ("app" if way == "plain" else "code") if good else "login"), "in" if way == "plain" and good else "")
         self.tries.append((way, code))
-        if code == E._totp(SECRET) and not (way == "once" and code in self.used):
+        if code == {"email": Site.sent, "sms": "424242"}.get(way, E._totp(SECRET)) and not (way == "once" and code in self.used):
             self.used.add(code)
             return self.go("/%s/app" % way, "in")
         self.go("/beside/login") if way == "beside" else self.code_page(way, "<p>Wrong code, try again</p>")
@@ -129,11 +135,35 @@ class RealBrowser(unittest.TestCase):
         Site.tries.clear()
         C._last.clear()
         C._once.clear()
+        Site.deliver = None
 
-    def explore(self, way, secret=SECRET, password="pw"):
-        with mock.patch.dict(os.environ, {"OTP_SECRET": ""}):
+    def explore(self, way, secret=SECRET, password="pw", **more):
+        with mock.patch.dict(os.environ, {"OTP_SECRET": "", **{k: "" for k in C.ENV}}):
             return X.explore("%s/%s/app" % (self.base, way), {"url": "%s/%s/login" % (self.base, way), "user": "demo", "password": password,
-                                                              "otp_secret": secret}, limit=5)
+                                                              "otp_secret": secret, **more}, limit=5)
+
+    def test_a_code_by_email(self):
+        inbox = Mail.server(Mail.mail("Old", "Your sign-in code: 111111"))
+        Site.deliver = lambda *what: inbox.mails.append(Mail.mail(*what))
+        box = {"mail_user": "qa@example.com", "mail_pass": "app pw", "mail_host": inbox.place}
+        self.assertEqual([p["headings"] for p in self.explore("email", **box)["pages"]], [["Welcome back"], ["Orders"]])
+        self.assertEqual(Site.tries, [("email", Site.sent)])
+        for why, more in (("code_mailbox", dict(box, mail_pass="secret-pw")), ("code_nomail", box)):
+            Site.deliver = None
+            with self.subTest(why), mock.patch.object(Mail.M.Mailbox.code, "__defaults__", (0, None, 1, time.sleep)):
+                with self.assertRaises(X.CannotExplore) as got:
+                    self.explore("email", **more)
+                self.assertEqual(got.exception.why, why)
+                self.assertNotIn("secret-pw", str(got.exception))
+        # A mailbox that can't be read doesn't matter when no code comes by email.
+        self.assertTrue(self.explore("page", **dict(box, mail_pass="secret-pw"))["pages"])
+        inbox.shutdown()
+
+    def test_the_fixed_sms_code(self):
+        self.assertEqual([p["headings"] for p in self.explore("sms", sms_code="424242")["pages"]], [["Welcome back"], ["Orders"]])
+        with self.assertRaises(X.CannotExplore) as got:
+            self.explore("sms", sms_code="000000")
+        self.assertEqual((got.exception.why, len(Site.tries)), ("code_refused", 2))
 
     def test_it_reads_the_pages_behind_the_code(self):
         for way in ("page", "boxes", "beside", "dialog", "plain"):
@@ -147,7 +177,7 @@ class RealBrowser(unittest.TestCase):
         self.assertEqual(len(set(code for _, code in Site.tries)), 2)
 
     def test_why_it_did_not_get_in(self):
-        for way, secret, why, tries in (("page", "", "code_need", 0), ("message", SECRET, "code_message", 0),
+        for way, secret, why, tries in (("page", "", "code_need", 0), ("email", SECRET, "code_email", 0), ("sms", SECRET, "code_sms", 0),
                                         ("page", "AAAABBBBCCCCDDDD", "code_refused", 2), ("page", SECRET, "", 0)):
             # Every code is wrong here, so the next one needn't be 30 seconds away.
             with self.subTest(why or "wrong password"), mock.patch.object(C, "STEP", 5):
@@ -179,10 +209,23 @@ class RealBrowser(unittest.TestCase):
             self.assertFalse(self.see(body)["ask"], body)
 
     def test_a_code_that_was_sent(self):
-        for text in ("We sent a code to your phone ending in 12", "Check your email", "أرسلنا رمز التحقق إلى بريدك الإلكتروني",
-                     "Wir haben einen Code an Ihre E-Mail gesendet"):
-            got = self.see("<p>%s</p><input autocomplete=one-time-code>" % text)
-            self.assertTrue(got["ask"] and (got["sent"] or text.startswith("Wir")), text)
+        for text, by in (("We sent a code to your phone ending in 12", "sms"), ("We texted a code to the number of a@b.com", "sms"),
+                         ("Check your email", "email"), ("Enter the SMS code", "sms"), ("أرسلنا رمز التحقق إلى بريدك الإلكتروني", "email"),
+                         ("أرسلنا رمز التحقق إلى هاتفك", "sms"), ("تم إرسال رسالة بها رمز التحقق", "message")):
+            got = self.see("<p>%s</p><input maxlength=6 autocomplete=one-time-code>" % text)
+            self.assertEqual((got["ask"], got["sent"], got["len"]), (True, by, 6), text)
+
+    def test_where_the_code_comes_from(self):
+        mail = {"mail_user": "a@b.c", "mail_pass": "x"}
+        for sent, have, want in (("", {"otp_secret": SECRET, "sms_code": "1234", **mail}, "app"), ("", mail, "email"), ("", {"sms_code": "1234"}, "sms"),
+                                 ("message", {"otp_secret": SECRET, "sms_code": "1234"}, "sms"), ("email", {"otp_secret": SECRET, **mail}, "email"),
+                                 ("sms", mail, None), ("message", {"otp_secret": SECRET}, None)):
+            with mock.patch.dict(os.environ, {"OTP_SECRET": "", **{k: "" for k in C.ENV}}):
+                codes = C.Codes(have)
+            if want:
+                self.assertEqual(codes.kind(sent), want)
+            else:
+                self.assertRaises(C.CodeProblem, codes.kind, sent)
 
     def test_the_button_is_the_one_that_sends(self):
         self.see('<p>Verification code</p><form><input name=otp><button>Resend code</button><button>Back</button><button>Verify</button></form>')

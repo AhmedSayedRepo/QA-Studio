@@ -7,6 +7,7 @@ import os
 import flet as ft
 import theme as T
 import regression
+import sign_in_code_ui
 import strings
 import backend_setup
 import platform_caps
@@ -716,14 +717,16 @@ def screen(app):
                                 "", password=True),
                 ft.Container(height=10),
                 auto_wizard.fold(app, "otp", "wz_2fa", ft.Icons.SHIELD_OUTLINED,
-                                 (app.auto_otp_secret or "") if isinstance(
-                                     getattr(app, "auto_otp_secret", ""), str) else "",
+                                 any(isinstance(v, str) and v for v in (
+                                     getattr(app, "auto_" + k, "") for k in ("otp_secret", "mail_user", "sms_code"))),
                                  ft.Column([
                     app._auto_field(strings.t("auto_lbl_otp_secret"), "auto_otp_secret",
                                     "JBSWY3DPEHPK3PXP", password=True),
                     ft.Container(height=4),
                     ft.Text(strings.t("auto_otp_note"), size=11, color=T.INK_3,
                             weight=ft.FontWeight.W_500),
+                    ft.Container(height=14),
+                    sign_in_code_ui.message_fields(app, app._auto_field),
                 ], spacing=0)),
                 ft.Container(height=10),
                 ft.Text(strings.t("auto_creds_optional"), size=11, color=T.INK_3,

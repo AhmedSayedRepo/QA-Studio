@@ -11,6 +11,7 @@ import engine as E
 import failed_tests
 import platform_caps
 import run_results
+import sign_in_code
 import strings
 import theme as T
 from ui import green_btn, primary_btn
@@ -119,8 +120,7 @@ def open_review(app):
 
     def work():
         try:
-            typed = (getattr(app, "auto_login_pass", "") or "", getattr(app, "auto_otp_secret", "") or "")
-            run, items = failed_tests.load(folder, target, [v for v in typed if len(v) >= 4]) if target else (None, [])
+            run, items = failed_tests.load(folder, target, list(sign_in_code.typed(app))) if target else (None, [])
         except Exception:
             run, items = None, []
         if not items:

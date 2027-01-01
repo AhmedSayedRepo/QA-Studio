@@ -75,6 +75,7 @@ import store
 import strings
 import engine as E
 import regression
+import sign_in_code
 import sprint_titles
 import task_manager
 import auth_supabase as auth
@@ -393,6 +394,8 @@ class QAStudio:
         # Authenticator secret for {{OTP}} steps (live inspection; written to the
         # project's .env only with the "save to .env" opt-in).
         self.auto_otp_secret = self.creds.get("auto_otp_secret", "")
+        for _key in sign_in_code.ENV.values():      # codes by email or SMS, the same way
+            setattr(self, "auto_" + _key, self.creds.get("auto_" + _key, ""))
         self.auto_live_inspection = bool(self.creds.get("auto_live_inspection", True))   # on unless turned off
         self.auto_allow_unverified = bool(self.creds.get("auto_allow_unverified", False))
         # What Generate does with stories already in the output folder:
@@ -1683,6 +1686,7 @@ class QAStudio:
             _map = {"auto_site_url": "auto_site_url", "auto_login_url": "auto_login_url",
                     "auto_login_user": "auto_login_user", "auto_login_pass": "auto_login_pass",
                     "auto_otp_secret": "auto_otp_secret",
+                    **{"auto_" + k: "auto_" + k for k in sign_in_code.ENV.values()},
                     "auto_git_url": "git_url", "auto_git_branch": "git_branch",
                     "auto_git_token": "git_token", "auto_local_path": "auto_local_path"}
             for _attr, _key in _map.items():
@@ -10737,6 +10741,8 @@ class QAStudio:
             self.creds["auto_login_user"] = self.auto_login_user
             self.creds["auto_login_pass"] = self.auto_login_pass
             self.creds["auto_otp_secret"] = self.auto_otp_secret
+            for _key in sign_in_code.ENV.values():
+                self.creds["auto_" + _key] = getattr(self, "auto_" + _key, "") or ""
             self.creds["auto_live_inspection"] = bool(self.auto_live_inspection)
             self.creds["auto_source_mode"] = self.auto_source_mode
             self.creds["auto_test_case_file"] = self.auto_test_case_file
@@ -12444,6 +12450,7 @@ class QAStudio:
                          # environment or the project's .env (never saved).
                          "otp_secret": (getattr(self, "auto_otp_secret", "") or "").strip()
                          or E.read_env_value(project_dir, "OTP_SECRET"),
+                         **sign_in_code.settings(self, project_dir),
                          # Phone / tablet screen picked on the Framework card.
                          "device": self.creds.get("auto_device") or ""},
                         self.auto_site_url.strip(), cb=cb,
@@ -12507,6 +12514,7 @@ class QAStudio:
                          # environment or the project's .env (never saved).
                          "otp_secret": (getattr(self, "auto_otp_secret", "") or "").strip()
                          or E.read_env_value(project_dir, "OTP_SECRET"),
+                         **sign_in_code.settings(self, project_dir),
                          # Phone / tablet screen picked on the Framework card.
                          "device": self.creds.get("auto_device") or ""},
                         self.auto_site_url.strip(), cb=cb,
@@ -12557,6 +12565,9 @@ class QAStudio:
                         and (getattr(self, "auto_otp_secret", "") or "").strip()):
                     login = dict(login or {})
                     login["env_otp"] = self.auto_otp_secret.strip()
+                if getattr(self, "auto_env_creds", False):
+                    login = dict(login or {})
+                    login["env_code"] = sign_in_code.env_values(self)
                 # Report recipients + sender address (not secret) go to the
                 # project's .env / config.properties so its after-run email is
                 # ready to use.

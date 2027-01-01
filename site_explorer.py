@@ -65,9 +65,9 @@ return {
 
 class CannotExplore(Exception):
     """A reason in words for the user. why: the key of the same words in their language."""
-    def __init__(self, text, why=""):
+    def __init__(self, text, why="", more=""):
         super().__init__(text)
-        self.why = why
+        self.why, self.more = why, more
 
 
 # ── the crawl ───────────────────────────────────────────────────────────────
@@ -120,7 +120,9 @@ def _sign_in(E, driver, url, login, cb, should_stop=None):
                     pass
             time.sleep(.3)
         return None
+    codes = sign_in_code.Codes(login)
     try:
+        codes.mark()
         driver.get(url)
         user = first("#username,input[type=email],input[name=email],input[name=username],input[name*=user i],"
                      "input[id*=user i],input[type=text]", 25)
@@ -138,18 +140,17 @@ def _sign_in(E, driver, url, login, cb, should_stop=None):
             raise CannotExplore("The login page has no password field.")
         password.clear()
         password.send_keys(login["password"])
-        secret = E._otp_secret(login)
-        sign_in_code.beside_password(driver, secret)
+        sign_in_code.beside_password(driver, codes)
         button = first("#kc-login,button[type=submit],input[type=submit]", 3)
         E._login_click(driver, button) if button is not None else password.submit()
-        page = sign_in_code.after_password(driver, settle=sign_in_code.SETTLE if secret else 1.5)
+        page = sign_in_code.after_password(driver, settle=sign_in_code.SETTLE if codes else 1.5)
         if page:
-            cb("code", 0, 0)
-            sign_in_code.pass_code(driver, secret, page, should_stop=should_stop)
+            cb("mail" if codes.kind(page["sent"]) == "email" else "code", 0, 0)
+            sign_in_code.pass_code(driver, codes, page, should_stop=should_stop)
     except CannotExplore:
         raise
     except sign_in_code.CodeProblem as exc:
-        raise CannotExplore("Signing in stopped: %s." % exc, "code_" + exc.why) from None
+        raise CannotExplore("Signing in stopped: %s." % exc, "code_" + exc.why, exc.more) from None
     except Exception as exc:
         raise CannotExplore("Signing in failed: %s" % type(exc).__name__) from None
     if E._login_form_visible(driver):
