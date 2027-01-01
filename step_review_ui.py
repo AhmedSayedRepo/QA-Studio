@@ -1,13 +1,12 @@
 """Dialogs for step_review.py. Each ``ask_*`` is called from the Automation
 worker thread and blocks it until the user answers (or the run is stopped)."""
 import os
-import subprocess
-import sys
 import threading
 
 import flet as ft
 
 import automation_ai_source as ai_source
+import platform_caps
 import strings
 import step_review
 import theme as T
@@ -33,18 +32,6 @@ def _wait(app, build, stopped):
             app.ui_safe(app._close_dialog)
             break
     return box["value"]
-
-
-def open_file(path):
-    """Open the CSV in the system's spreadsheet app."""
-    try:
-        if hasattr(os, "startfile"):
-            os.startfile(path)  # noqa: S606 - the run's own output file
-        else:
-            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
-        return True
-    except Exception:
-        return False
 
 
 def _title(icon, text):
@@ -94,7 +81,7 @@ def ask_review(app, report, csv_path):
                    ghost_btn(strings.t("sr_recheck"), on_click=lambda e: answer("recheck"))]
         if os.path.isfile(csv_path):
             actions.insert(1, ghost_btn(strings.t("sr_open_file"), icon=ft.Icons.TABLE_CHART_OUTLINED,
-                                        on_click=lambda e: open_file(csv_path)))
+                                        on_click=lambda e: platform_caps.open_file(csv_path)))
         if report["total"]:
             actions.append(ghost_btn(strings.t("sr_all", n=report["total"]),
                                      on_click=lambda e: answer("all")))

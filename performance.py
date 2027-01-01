@@ -21,6 +21,7 @@ import flet as ft
 import theme as T
 import regression
 import image_assets
+import platform_caps
 from ui import (card, danger_btn, primary_btn, green_btn, ghost_btn, field_label,
                 sec_head)
 
@@ -1433,20 +1434,14 @@ def screen(app, _fragment=False):
         _refresh_performance(app)
 
     def do_open(e=None):
-        try:
-            os.startfile(_get(app, "_perf_out", tempfile.gettempdir()))
-        except Exception:
-            pass
+        platform_caps.open_folder(_get(app, "_perf_out", tempfile.gettempdir()))
 
     def do_open_report(e=None):
         # JMeter's own interactive dashboard.
         res = _get(app, "_perf_result", None)
         rdir = getattr(res, "raw_report_dir", "") if res else ""
         index = os.path.join(rdir, "index.html") if rdir else ""
-        try:
-            os.startfile(index if os.path.exists(index) else rdir)
-        except Exception:
-            pass
+        platform_caps.open_file(index if os.path.exists(index) else rdir)
 
     def do_open_qa_report(e=None):
         # QA Studio's own one-page summary — render to a temp file and open it.
@@ -1459,7 +1454,8 @@ def screen(app, _fragment=False):
                 path = _perf_tmp("qastudio_perf_report.html")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(_report_html(app, res))
-                os.startfile(path)
+                if not platform_caps.open_file(path):
+                    raise OSError(path)
             except Exception as ex:
                 _logline(app, f"Couldn't open the QA Studio report: {str(ex)[:120]}", "err")
         threading.Thread(target=work, daemon=True).start()
@@ -1491,10 +1487,7 @@ def screen(app, _fragment=False):
                     with open(out_path, "w", encoding="utf-8") as f:
                         f.write(_report_html(app, res))
                     _logline(app, f"Report exported: {out_path}", "ok")
-                    try:
-                        os.startfile(out_path)
-                    except Exception:
-                        pass
+                    platform_caps.open_file(out_path)
                 except Exception as ex:
                     _logline(app, f"Export failed: {str(ex)[:160]}", "err")
             threading.Thread(target=work, daemon=True).start()
