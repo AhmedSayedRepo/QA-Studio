@@ -47,4 +47,4 @@ def message_fields(app, field):
         said,
         field(strings.t("mc_sms"), "auto_sms_code", "123456", False),
         note("mc_sms_note"),
-    ], spacing=8, tight=True)
+    ], spacing=8, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
