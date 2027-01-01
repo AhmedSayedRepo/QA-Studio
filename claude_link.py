@@ -43,7 +43,7 @@ def build(folder):
     manifest = {
         "manifest_version": "0.3", "name": "qa-studio", "display_name": "QA Studio",
         "version": mcp_server._version(), "author": {"name": "QA Studio"},
-        "description": "Read your QA Studio projects, stories and last automated test run, and write test cases for Explore the site. It saves nothing by itself.",
+        "description": "Read your QA Studio projects, stories and last automated test run, and answer its questions when you run Explore the site or Automation with Claude. It starts and saves nothing by itself.",
         "server": {"type": "python", "entry_point": "server/main.py",
                    "mcp_config": {"command": _python(), "args": ["${__dirname}/server/main.py"], "env": {}}},
         "tools": [{"name": t["name"], "description": t["description"]} for t in mcp_server.TOOLS],

@@ -47,6 +47,18 @@ def _why(item):
     return strings.t("sx_why_" + why, what=item["what"])
 
 
+def claude_message(app, why, message):
+    """What to do, the message to send in Claude's app, and the buttons for it."""
+    return ft.Column([
+        _text(why, color=T.INK), _text(message, 13, T.INK, True, selectable=True),
+        ft.Row([ghost_btn(strings.t("sx_claude_open"), icon=ft.Icons.OPEN_IN_NEW,
+                          on_click=lambda e: app._open_url("claude://claude.ai/new?q=" + quote(message, safe=""))),
+                ghost_btn(strings.t("sx_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED,
+                          on_click=lambda e: app._copy_text_to_clipboard(message, strings.t("sx_claude_copied")))],
+               spacing=8, wrap=True)],
+        spacing=8, tight=True)
+
+
 class _Explorer:
     def __init__(self, app):
         self.app = app
@@ -159,6 +171,9 @@ class _Explorer:
                 password.error = strings.t("sx_need_password")
                 _refresh(password)
                 return
+            if claude and claude_writer.busy():
+                self._setup(problem=strings.t("cg_busy"))
+                return
             if not claude and not app._apply_saved_ai_creds():
                 self._setup(problem=strings.t("sx_need_ai"))
                 return
@@ -196,14 +211,7 @@ class _Explorer:
 
     def _send_box(self):
         """Claude's app can't be started from here: the user sends it one message."""
-        app, message = self.app, strings.t("sx_claude_message")
-        return _box(ft.Column([
-            _text(strings.t("sx_claude_send"), color=T.INK), _text(message, 13, T.INK, True, selectable=True),
-            ft.Row([ghost_btn(strings.t("sx_claude_open"), icon=ft.Icons.OPEN_IN_NEW,
-                              on_click=lambda e: app._open_url("claude://claude.ai/new?q=" + quote(message, safe=""))),
-                    ghost_btn(strings.t("sx_claude_copy"), icon=ft.Icons.COPY_ALL_OUTLINED,
-                              on_click=lambda e: app._copy_text_to_clipboard(message, strings.t("sx_claude_copied")))], spacing=8)],
-            spacing=8, tight=True))
+        return _box(claude_message(self.app, strings.t("sx_claude_send"), strings.t("sx_claude_message")))
 
     def _say(self, text):
         if not self.stopping:

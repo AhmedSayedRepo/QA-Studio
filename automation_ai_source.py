@@ -191,8 +191,8 @@ def generate_story_cases(engine, story_id, title, criteria, log=None,
                     % (story_id, tc_title[:60], str(ex)[:120]), "warn")
                 return tc_title, None
 
-        cases = []
-        with _cf.ThreadPoolExecutor(max_workers=min(STEP_WORKERS, len(titles))) as ex:
+        cases, route = [], getattr(engine, "AI_ROUTE", None)
+        with _cf.ThreadPoolExecutor(max_workers=min(route.together if route else STEP_WORKERS, len(titles))) as ex:
             results = list(ex.map(_steps, titles))
         for tc_title, steps in results:
             if not steps:

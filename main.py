@@ -106,6 +106,7 @@ import login
 import modals
 import idle_watch
 import backend_setup
+import claude_run
 import identity_editor
 
 # ── Flet version-compatibility shim ───────────────────────────────────────────
@@ -11834,7 +11835,9 @@ class QAStudio:
             return False
         return True
 
-    def _start_automation(self):
+    def _start_automation(self, claude=False):
+        """claude: the run's AI questions go to Claude's app, not to the saved
+        provider (claude_run.py)."""
         # Guard like the Regression/Sprint plans: don't run two heavy generators at
         # once (GIL contention freezes everything), and don't double-start.
         if self._auto_running:
@@ -11885,8 +11888,10 @@ class QAStudio:
             self.render()
             return
         # Without Connect, the saved AI provider/key never reached the engine.
-        if not self.connected and not self._apply_saved_ai_creds():
+        if not claude and not self.connected and not self._apply_saved_ai_creds():
             self._toast(strings.t("main_api_key_required_provider"))
+            return
+        if claude and not claude_run.begin(self):
             return
         # Commit an address still sitting in the recipients field (typed, no Enter).
         _flush = (getattr(self, "_email_flushers", None) or {}).get("auto_emails")
@@ -11929,6 +11934,8 @@ class QAStudio:
 
         def cb(msg, tone="dim"):
             self._auto_logmsg(msg, tone)
+        if claude:
+            cb(strings.t("cg_begin"), "info")
 
         def work():
             # Pre-declared so the report email (sent on both the success path
@@ -12613,7 +12620,7 @@ class QAStudio:
                 self._auto_paused = False
                 self.ui_safe(lambda: automation.refresh_run_ui(self) or self.render())
 
-        self._bg(work)
+        self._bg(claude_run.around(self, work) if claude else work)
 
     def _remote_automation_params(self, file_mode):
         """Run options for a remote Automation run (remote_runs.params) — never

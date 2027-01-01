@@ -1293,6 +1293,10 @@ def _retry_after_seconds(exc):
 _RL_GATE_LOCK = _threading.Lock()
 _RL_COOLDOWN_UNTIL = 0.0
 
+# Set while an Automation run works through Claude's desktop app instead of an
+# AI key (claude_run.py): answers the questions whose usage tag it names.
+AI_ROUTE = None
+
 
 def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
                 retries=3, on_retry=None, want_json=False, usage_out=None,
@@ -1317,6 +1321,9 @@ def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
     """
     global _RL_COOLDOWN_UNTIL
     images = images or []
+    route = AI_ROUTE
+    if route and usage_tag in route.tags and not images:
+        return route.ask(prompt_text, usage_tag)
     # Per-category retry budgets. Rate-limit / overloaded clear on their own, so
     # we wait them out generously instead of surfacing an error to the user.
     _BUDGET = {"rate_limit": 8, "overloaded": 8, "server": 5,
@@ -9951,6 +9958,28 @@ def _verify_logged_in(driver, login_url, cb):
     return True, ("logged in — now at " + cur)
 
 
+def _compile_ahead(stories_payload, cb, should_stop):
+    """{id(case): intents}, compiled before the browser opens. Only for a run
+    through Claude's app: several cases go in one question there, instead of one
+    trip per case while the browser waits. A case that fails is asked again later."""
+    if not AI_ROUTE:
+        return {}
+    import concurrent.futures as _cf
+    jobs = [(tc, sp.get("story", {})) for sp in stories_payload or [] for tc in sp.get("test_cases") or []]
+
+    def one(job):
+        if should_stop():
+            return []
+        try:
+            return compile_test_case(job[0], job[1], cb, _classify_case(job[0]))
+        except Exception as exc:        # noqa: BLE001 - the walk asks again, and reports it there
+            if not isinstance(exc, StopRequested):
+                cb("  %s" % str(exc)[:160], "warn")
+            return []
+    with _cf.ThreadPoolExecutor(max_workers=AI_ROUTE.together) as pool:
+        return {id(tc): intents for (tc, _s), intents in zip(jobs, pool.map(one, jobs)) if intents}
+
+
 def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     headless=False, wait_secs=3, on_missing=None):
     """LIVE-WALK explorer: logs in (verifying success), then for each test case
@@ -10029,6 +10058,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
     opts.set_capability("unhandledPromptBehavior", "ignore")
 
     _apply_run_device_options(opts, cb)
+    compiled = _compile_ahead(stories_payload, cb, should_stop)
     cb("Launching Chrome…", "dim")
     driver = webdriver.Chrome(options=opts)
     _fit_inspection_window(driver, headless)
@@ -10888,7 +10918,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
 
                 # STAGE 1 — compile messy steps into typed intents (collapses
                 # restated/duplicate steps, routes preconditions away from clicks)
-                intents = _credit_guard(compile_test_case, tc, story, cb, ctype) or []
+                intents = compiled.pop(id(tc), None) or _credit_guard(compile_test_case, tc, story, cb, ctype) or []
                 if not intents:
                     intents = _intents_from_raw_steps(tc)
                 n_act = sum(1 for it in intents if it["role"] == "action")
@@ -14195,7 +14225,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
     _total = sum(len(sp.get("test_cases", []) or []) for sp in stories_payload)
     _done = 0
     _todo_running = 0
-    _COMPILE_WORKERS = 2
+    _COMPILE_WORKERS = AI_ROUTE.together if AI_ROUTE else 2     # Claude gets several cases in one go
     import concurrent.futures as _cf_vs
     log("Sequencing %d test case(s) — this is the slow part (one AI pass each)…"
         % _total, "info")

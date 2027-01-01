@@ -15788,7 +15788,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Copy the message",
         "sx_claude_copied": "Message copied.",
         "sx_claude_wait": "Waiting for Claude. Did you send the message there?",
-        "upd_note_site_explore": "Give QA Studio a site, a test account and, if you like, a user story or a BRD: it opens the pages, sends no forms, and writes test cases that check your business rules. You review them and save them to a file or your tracker. Without an AI key, Claude's desktop app can write them on your Claude plan.",
+        "upd_note_site_explore": "Give QA Studio a site, a test account and, if you like, a user story or a BRD: it opens the pages, sends no forms, and writes test cases that check your business rules. You review them and save them to a file or your tracker. Without an AI key, Claude's desktop app can write them on your Claude plan. Generate can use your Claude plan in the same way.",
     },
     "ar": {
         "sx_open": "استكشاف الموقع",
@@ -15873,7 +15873,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "نسخ الرسالة",
         "sx_claude_copied": "تم نسخ الرسالة.",
         "sx_claude_wait": "في انتظار Claude. هل أرسلت الرسالة هناك؟",
-        "upd_note_site_explore": "أعطِ QA Studio رابط موقع وحساب اختبار، ومعهما قصة مستخدم أو ملف BRD إن أردت: يفتح الصفحات دون إرسال أي نموذج، ويكتب حالات اختبار تتحقق من قواعد العمل، ثم تراجعها وتحفظها في ملف أو في أداة إدارة الاختبارات. وبدون مفتاح ذكاء اصطناعي، يستطيع تطبيق Claude كتابتها ضمن اشتراكك.",
+        "upd_note_site_explore": "أعطِ QA Studio رابط موقع وحساب اختبار، ومعهما قصة مستخدم أو ملف BRD إن أردت: يفتح الصفحات دون إرسال أي نموذج، ويكتب حالات اختبار تتحقق من قواعد العمل، ثم تراجعها وتحفظها في ملف أو في أداة إدارة الاختبارات. وبدون مفتاح ذكاء اصطناعي، يستطيع تطبيق Claude كتابتها ضمن اشتراكك. ويمكن للتوليد أن يستخدم اشتراكك بالطريقة نفسها.",
     },
     "fr": {
         "sx_open": "Explorer le site",
@@ -15958,7 +15958,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Copier le message",
         "sx_claude_copied": "Message copié.",
         "sx_claude_wait": "En attente de Claude. Avez-vous envoyé le message ?",
-        "upd_note_site_explore": "Donnez à QA Studio un site, un compte de test et, si vous voulez, une user story ou un BRD : il ouvre les pages, n'envoie aucun formulaire et rédige des cas de test qui vérifient vos règles métier. Vous les relisez, puis les enregistrez dans un fichier ou votre outil de suivi. Sans clé IA, l'application Claude peut les rédiger avec votre abonnement.",
+        "upd_note_site_explore": "Donnez à QA Studio un site, un compte de test et, si vous voulez, une user story ou un BRD : il ouvre les pages, n'envoie aucun formulaire et rédige des cas de test qui vérifient vos règles métier. Vous les relisez, puis les enregistrez dans un fichier ou votre outil de suivi. Sans clé IA, l'application Claude peut les rédiger avec votre abonnement. La génération peut utiliser votre abonnement de la même façon.",
     },
     "tr": {
         "sx_open": "Siteyi keşfet",
@@ -16043,7 +16043,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Mesajı kopyala",
         "sx_claude_copied": "Mesaj kopyalandı.",
         "sx_claude_wait": "Claude bekleniyor. Mesajı orada gönderdiniz mi?",
-        "upd_note_site_explore": "QA Studio'ya bir site, bir test hesabı ve isterseniz bir kullanıcı hikâyesi veya BRD verin: sayfaları açar, hiçbir form göndermez ve iş kurallarınızı denetleyen test senaryoları yazar. İnceleyip dosyaya ya da takip aracınıza kaydedersiniz. Yapay zekâ anahtarı yoksa senaryoları Claude uygulaması aboneliğinizle yazabilir.",
+        "upd_note_site_explore": "QA Studio'ya bir site, bir test hesabı ve isterseniz bir kullanıcı hikâyesi veya BRD verin: sayfaları açar, hiçbir form göndermez ve iş kurallarınızı denetleyen test senaryoları yazar. İnceleyip dosyaya ya da takip aracınıza kaydedersiniz. Yapay zekâ anahtarı yoksa senaryoları Claude uygulaması aboneliğinizle yazabilir. Betik oluşturma da aboneliğinizi aynı şekilde kullanabilir.",
     },
     "es": {
         "sx_open": "Explorar el sitio",
@@ -16128,7 +16128,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Copiar el mensaje",
         "sx_claude_copied": "Mensaje copiado.",
         "sx_claude_wait": "Esperando a Claude. ¿Has enviado el mensaje allí?",
-        "upd_note_site_explore": "Dale a QA Studio un sitio, una cuenta de prueba y, si quieres, una historia de usuario o un BRD: abre las páginas, no envía formularios y escribe casos que comprueban tus reglas de negocio. Los revisas y los guardas en un archivo o en tu herramienta de seguimiento. Sin clave de IA, la aplicación de Claude puede escribirlos con tu plan.",
+        "upd_note_site_explore": "Dale a QA Studio un sitio, una cuenta de prueba y, si quieres, una historia de usuario o un BRD: abre las páginas, no envía formularios y escribe casos que comprueban tus reglas de negocio. Los revisas y los guardas en un archivo o en tu herramienta de seguimiento. Sin clave de IA, la aplicación de Claude puede escribirlos con tu plan. La generación puede usar tu plan de la misma forma.",
     },
     "de": {
         "sx_open": "Website erkunden",
@@ -16213,7 +16213,7 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Nachricht kopieren",
         "sx_claude_copied": "Nachricht kopiert.",
         "sx_claude_wait": "Warten auf Claude. Haben Sie die Nachricht dort gesendet?",
-        "upd_note_site_explore": "Geben Sie QA Studio eine Website, ein Testkonto und auf Wunsch eine User Story oder ein BRD: Es öffnet die Seiten, sendet keine Formulare und schreibt Testfälle, die Ihre Geschäftsregeln prüfen. Sie prüfen sie und speichern sie als Datei oder im Tracker. Ohne KI-Schlüssel kann die Claude-App sie über Ihren Claude-Tarif schreiben.",
+        "upd_note_site_explore": "Geben Sie QA Studio eine Website, ein Testkonto und auf Wunsch eine User Story oder ein BRD: Es öffnet die Seiten, sendet keine Formulare und schreibt Testfälle, die Ihre Geschäftsregeln prüfen. Sie prüfen sie und speichern sie als Datei oder im Tracker. Ohne KI-Schlüssel kann die Claude-App sie über Ihren Claude-Tarif schreiben. Das Generieren kann Ihren Tarif genauso nutzen.",
     },
     "nl": {
         "sx_open": "Site verkennen",
@@ -16298,10 +16298,93 @@ _SITE_EXPLORER_I18N = {
         "sx_claude_copy": "Bericht kopiëren",
         "sx_claude_copied": "Bericht gekopieerd.",
         "sx_claude_wait": "Wachten op Claude. Heb je het bericht daar verstuurd?",
-        "upd_note_site_explore": "Geef QA Studio een site, een testaccount en eventueel een user story of een BRD: het opent de pagina's, verstuurt geen formulieren en schrijft testgevallen die je bedrijfsregels controleren. Jij kijkt ze na en slaat ze op in een bestand of je tracker. Zonder AI-sleutel kan de Claude-app ze schrijven met je abonnement.",
+        "upd_note_site_explore": "Geef QA Studio een site, een testaccount en eventueel een user story of een BRD: het opent de pagina's, verstuurt geen formulieren en schrijft testgevallen die je bedrijfsregels controleren. Jij kijkt ze na en slaat ze op in een bestand of je tracker. Zonder AI-sleutel kan de Claude-app ze schrijven met je abonnement. Genereren kan je abonnement op dezelfde manier gebruiken.",
     },
 }
 for _language, _values in _SITE_EXPLORER_I18N.items():
+    _STRINGS[_language].update(_values)
+
+# Generate and Write test cases with Claude instead of an AI key (claude_run.py).
+_CLAUDE_RUN_I18N = {
+    "en": {
+        "cg_start": "Generate with Claude",
+        "cg_write": "Write test cases with Claude",
+        "cg_note": "Without an AI key: Claude's desktop app answers for the AI on your Claude plan and its limits. It needs Settings > Connect to Claude, once.",
+        "cg_send": "QA Studio has a question for Claude. Press Open Claude and send this message there. Keep QA Studio open.",
+        "cg_message": "Answer the questions of the QA Studio run. Start with explore_question and go on until it is done.",
+        "cg_busy": "QA Studio is already using Claude for something else. Wait for it to finish or stop it first.",
+        "cg_begin": "This run uses Claude's desktop app instead of an AI key. When there is a question, the message to send appears above this log.",
+        "cg_wait": "Waiting for Claude. Send the message above this log in Claude's app.",
+        "cg_seen": "Claude is answering.",
+    },
+    "ar": {
+        "cg_start": "التوليد عن طريق Claude",
+        "cg_write": "كتابة الحالات عن طريق Claude",
+        "cg_note": "بدون مفتاح ذكاء اصطناعي: يجيب تطبيق Claude على هذا الجهاز بدلًا منه ضمن اشتراكك وحدوده. يلزم الاتصال مرة واحدة من الإعدادات > الاتصال بـ Claude.",
+        "cg_send": "لدى QA Studio سؤال لـ Claude. اضغط «فتح Claude» وأرسل هذه الرسالة هناك، واترك QA Studio مفتوحًا.",
+        "cg_message": "أجب عن أسئلة التشغيل الحالي في QA Studio. ابدأ بأداة explore_question واستمر حتى تنتهي الأسئلة.",
+        "cg_busy": "يستخدم QA Studio تطبيق Claude الآن في عمل آخر. انتظر حتى ينتهي أو أوقفه أولًا.",
+        "cg_begin": "يستخدم هذا التشغيل تطبيق Claude بدلًا من مفتاح الذكاء الاصطناعي. عند وجود سؤال تظهر الرسالة المطلوب إرسالها فوق هذا السجل.",
+        "cg_wait": "في انتظار Claude. أرسل الرسالة الظاهرة فوق هذا السجل في تطبيق Claude.",
+        "cg_seen": "Claude يجيب الآن.",
+    },
+    "fr": {
+        "cg_start": "Générer avec Claude",
+        "cg_write": "Écrire les cas avec Claude",
+        "cg_note": "Sans clé IA : l'application de bureau Claude répond à la place de l'IA avec votre abonnement et ses limites. Il faut d'abord, une seule fois, Paramètres > Connecter à Claude.",
+        "cg_send": "QA Studio a une question pour Claude. Appuyez sur Ouvrir Claude et envoyez-y ce message. Gardez QA Studio ouvert.",
+        "cg_message": "Réponds aux questions de l'exécution QA Studio. Commence par explore_question et continue jusqu'à la fin.",
+        "cg_busy": "QA Studio utilise déjà Claude pour autre chose. Attendez la fin ou arrêtez-le d'abord.",
+        "cg_begin": "Cette exécution utilise l'application Claude au lieu d'une clé IA. Dès qu'il y a une question, le message à envoyer s'affiche au-dessus de ce journal.",
+        "cg_wait": "En attente de Claude. Envoyez dans l'application Claude le message affiché au-dessus de ce journal.",
+        "cg_seen": "Claude répond.",
+    },
+    "tr": {
+        "cg_start": "Claude ile oluştur",
+        "cg_write": "Senaryoları Claude ile yaz",
+        "cg_note": "Yapay zekâ anahtarı olmadan: Claude masaüstü uygulaması, Claude aboneliğinizle ve onun sınırları içinde yanıt verir. Bir kez Ayarlar > Claude'a bağlan gerekir.",
+        "cg_send": "QA Studio'nun Claude'a bir sorusu var. Claude'u aç'a basın ve bu mesajı orada gönderin. QA Studio'yu açık tutun.",
+        "cg_message": "QA Studio çalıştırmasının sorularını yanıtla. explore_question ile başla ve bitene kadar devam et.",
+        "cg_busy": "QA Studio şu anda Claude'u başka bir iş için kullanıyor. Bitmesini bekleyin veya önce onu durdurun.",
+        "cg_begin": "Bu çalıştırma yapay zekâ anahtarı yerine Claude uygulamasını kullanır. Bir soru olduğunda gönderilecek mesaj bu günlüğün üstünde görünür.",
+        "cg_wait": "Claude bekleniyor. Bu günlüğün üstündeki mesajı Claude uygulamasında gönderin.",
+        "cg_seen": "Claude yanıtlıyor.",
+    },
+    "es": {
+        "cg_start": "Generar con Claude",
+        "cg_write": "Escribir los casos con Claude",
+        "cg_note": "Sin clave de IA: la aplicación de escritorio de Claude responde en su lugar con tu plan y sus límites. Hace falta, una sola vez, Ajustes > Conectar con Claude.",
+        "cg_send": "QA Studio tiene una pregunta para Claude. Pulsa Abrir Claude y envía allí este mensaje. Mantén QA Studio abierto.",
+        "cg_message": "Responde a las preguntas de la ejecución de QA Studio. Empieza con explore_question y sigue hasta terminar.",
+        "cg_busy": "QA Studio ya está usando Claude para otra cosa. Espera a que termine o detenlo primero.",
+        "cg_begin": "Esta ejecución usa la aplicación de Claude en lugar de una clave de IA. Cuando haya una pregunta, el mensaje que debes enviar aparecerá encima de este registro.",
+        "cg_wait": "Esperando a Claude. Envía en la aplicación de Claude el mensaje que aparece encima de este registro.",
+        "cg_seen": "Claude está respondiendo.",
+    },
+    "de": {
+        "cg_start": "Mit Claude generieren",
+        "cg_write": "Testfälle mit Claude schreiben",
+        "cg_note": "Ohne KI-Schlüssel: Die Claude-Desktop-App antwortet stattdessen über Ihren Claude-Tarif und dessen Limits. Einmal nötig: Einstellungen > Mit Claude verbinden.",
+        "cg_send": "QA Studio hat eine Frage an Claude. Wählen Sie Claude öffnen und senden Sie dort diese Nachricht. Lassen Sie QA Studio offen.",
+        "cg_message": "Beantworte die Fragen des QA-Studio-Laufs. Beginne mit explore_question und mach weiter, bis alles fertig ist.",
+        "cg_busy": "QA Studio nutzt Claude gerade für etwas anderes. Warten Sie, bis das fertig ist, oder stoppen Sie es zuerst.",
+        "cg_begin": "Dieser Lauf nutzt die Claude-App statt eines KI-Schlüssels. Sobald es eine Frage gibt, erscheint die zu sendende Nachricht über diesem Protokoll.",
+        "cg_wait": "Warten auf Claude. Senden Sie die Nachricht über diesem Protokoll in der Claude-App.",
+        "cg_seen": "Claude antwortet.",
+    },
+    "nl": {
+        "cg_start": "Genereren met Claude",
+        "cg_write": "Testgevallen schrijven met Claude",
+        "cg_note": "Zonder AI-sleutel: de desktop-app van Claude antwoordt in plaats daarvan, met je Claude-abonnement en de limieten daarvan. Eén keer nodig: Instellingen > Verbinden met Claude.",
+        "cg_send": "QA Studio heeft een vraag voor Claude. Kies Claude openen en verstuur daar dit bericht. Houd QA Studio open.",
+        "cg_message": "Beantwoord de vragen van de QA Studio-run. Begin met explore_question en ga door tot het klaar is.",
+        "cg_busy": "QA Studio gebruikt Claude al voor iets anders. Wacht tot dat klaar is of stop het eerst.",
+        "cg_begin": "Deze run gebruikt de Claude-app in plaats van een AI-sleutel. Is er een vraag, dan verschijnt het bericht dat je moet versturen boven dit logboek.",
+        "cg_wait": "Wachten op Claude. Verstuur het bericht boven dit logboek in de Claude-app.",
+        "cg_seen": "Claude geeft antwoord.",
+    },
+}
+for _language, _values in _CLAUDE_RUN_I18N.items():
     _STRINGS[_language].update(_values)
 
 # Settings > Claude on your phone (claude_phone.py).

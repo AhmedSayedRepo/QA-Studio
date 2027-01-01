@@ -14,7 +14,7 @@ Extensions > Manage > Advanced settings > Install Extension…
 | `list_stories` | The stories of the running sprint, or of a named one |
 | `get_run` | Totals and failed tests of the last run in the open project folder |
 | `explain_failure` | Steps, error, page outline, likely cause and next step of one failure |
-| `explore_question` | The question that Explore the site has for an AI (see [SITE_EXPLORER.md](SITE_EXPLORER.md)) |
+| `explore_question` | The question that Explore the site (see [SITE_EXPLORER.md](SITE_EXPLORER.md)) or an Automation run has for an AI |
 | `explore_answer` | Takes Claude's answer to it. The only tool that isn't read only |
 
 - `mcp_server.py` speaks MCP over stdin/stdout without an SDK: versions
@@ -26,15 +26,38 @@ Extensions > Manage > Advanced settings > Install Extension…
 - Every answer is checked for the saved keys and passwords. Failures pass through
   the same filter as the AI step (`ai_triage.clean`): no typed values, no quoted
   page text, no screenshots, no folder names.
-- No tool takes a file path or a site address. `explore_answer` saves nothing: the
-  answer goes to the open QA Studio window, is checked there, and the person picks
-  and saves. Later tools that run or write need the person's approval each time.
+- No tool takes a file path or a site address. `explore_answer` starts
+  nothing: the answer goes to the open QA Studio window, which checks it and goes on
+  with what the person started there. Later tools that run or write need the person's approval each time.
 - Claude's app cancels a tool call after about 60 seconds, so `explore_question`
-  waits 25 and then says "working".
+  waits 25 and then says "working". After 10 minutes without a question it says
+  "later", so that Claude doesn't go on asking on the user's plan.
 - After an update of QA Studio, quit and open Claude's app: it keeps the old server
   running.
 - The extension holds only the path of this copy of QA Studio. If the folder
   moves, connect again.
+
+## Generate with Claude instead of an AI key
+
+"Generate with Claude" and "Write test cases with Claude" in Automation do the
+same run as the buttons above them. The questions that the run has for an AI go to
+Claude's desktop app (`claude_run.py`, over the files of `claude_writer.py`). The
+saved AI key isn't used, and the next run with the normal button uses it again.
+
+- The message to send in Claude shows above the Activity log when a question waits
+  and nobody reads it. It comes back when a question was read but not answered for
+  4 minutes (the plan's limit, a closed chat). The run waits, and goes on from there.
+- Questions of the same kind go together, up to 5 in one trip, with the shared
+  instructions sent once. A live inspection asks about all its cases before the
+  browser opens. Later questions (a close call between elements, a step that isn't
+  on the page) come one by one.
+- The questions are the ones an AI provider gets: titles, steps, acceptance criteria,
+  and names of elements on the page. The test user and password are replaced by
+  `{TEST_USER}` and `{TEST_PASSWORD}`, and put back in the answer.
+- Explore the site and a run can't use Claude at the same time.
+- The stories of a tracker need Connect in Setup, which still asks for an AI key. A
+  CSV or Excel file works without any key.
+- Healing in the generated project at run time still uses an AI key, if there is one.
 
 ## On the phone, with the PC off
 
