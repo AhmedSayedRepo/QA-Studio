@@ -11,6 +11,7 @@ import time
 
 import claude_link
 import claude_writer
+import sign_in_code
 import strings
 
 FROM_CHAT = 60          # seconds before the message to send shows, when a chat started the run and knows already
@@ -58,7 +59,8 @@ class Route:
             with self.lock:
                 writer = self._open()
             reply = writer.ask(prompt, tag or "", images, stopped, on_seen or self._on_seen,
-                               {app.auto_login_pass: "TEST_PASSWORD", app.auto_login_user: "TEST_USER"})
+                               {**{secret: "TEST_SECRET" for secret in sign_in_code.typed(app)},
+                                app.auto_login_pass: "TEST_PASSWORD", app.auto_login_user: "TEST_USER"})
         finally:
             with self.lock:
                 self.asking -= 1

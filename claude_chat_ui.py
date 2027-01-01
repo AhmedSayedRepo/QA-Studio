@@ -19,6 +19,7 @@ import claude_writer
 import engine as E
 import failed_tests
 import failures_ui
+import sign_in_code
 import site_explorer
 import strings
 import theme as T
@@ -396,8 +397,7 @@ class Desk:
         if not backend_setup.can_file_bugs(app):
             raise Cannot("QA Studio can't file bugs in the connected tracker. Give the user the text instead.")
         folder, target = failures_ui._place(app)
-        typed = [v for v in (getattr(app, "auto_login_pass", ""), getattr(app, "auto_otp_secret", "")) if v and len(v) >= 4]
-        run, items = failed_tests.load(folder, target, typed) if target else (None, [])
+        run, items = failed_tests.load(folder, target, list(sign_in_code.typed(app))) if target else (None, [])
         item = next((i for i in items if i["key"] == data["key"]), None)
         if not item:
             raise Cannot("The tests ran again meanwhile. Call get_run for the new numbers.")

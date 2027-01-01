@@ -220,7 +220,7 @@ class OneTimeCodes(unittest.TestCase):
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK not installed")
     def test_java_code_matches_python(self):
         healer = E._sh_healer("com.qastudio")
-        start = healer.index("    static String totp(String secret)")
+        start = healer.index("    public static String totp(String secret)")
         body = healer[start:healer.index("\n    }\n", start) + 7]
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "T.java"), "w", encoding="utf-8") as f:

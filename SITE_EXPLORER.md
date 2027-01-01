@@ -17,7 +17,20 @@ cases check its business rules.
 - Signs in with the test account, then only opens links with a plain page load. It never clicks, types or sends a form.
 - Stays on the same site. At most 50 pages and 10 minutes, and two pages of a kind (`/p/1`, `/p/2`).
 - Skips links that sign out, delete, cancel, approve or download, in the seven UI languages, by their text and address. A site where an innocent-looking link changes data can still be changed, so use a test account.
-- Sign-in with a two-factor code isn't supported yet.
+- When the site asks for a code after the password, it types the one of the authenticator app, from "Authenticator secret" (or `OTP_SECRET` in the project's `.env`). See below.
+
+## The verification code (`sign_in_code.py`)
+
+- One page script finds the code field: one field, one box per digit, or a field beside the password. Explore, inspection, replay and the generated Selenium, Playwright and Cypress projects share it.
+- The secret is the text under the QR code (or the whole `otpauth://` link), never the 6 digits. Codes are the usual kind: 6 digits, 30 seconds, SHA-1.
+- A refused code is tried once more with the next one, up to 30 seconds later: many sites take each code only once. After two it stops and says so.
+- What the page says decides where the code comes from. Sent by email: the test mailbox. Sent by SMS: the fixed code. Nothing said: the authenticator secret, else the mailbox, else the fixed code. When that one isn't filled in, the run stops and says which.
+- **Email** (`sign_in_mail.py`): the inbox is read over IMAP with the address and its password (an app password where the service has them), and never changed. Only mail that arrives after the sign-in starts counts, for up to a minute. Other folders, such as spam, aren't read. "Test the mailbox" says at once whether it opens.
+- **SMS**: real messages aren't read. The test environment needs a fixed code for the test account.
+- The mailbox and the codes are kept with the other saved settings (encrypted). They go to the project's git-ignored `.env` (`CODE_MAIL_USER`, `CODE_MAIL_PASS`, `CODE_MAIL_HOST`, `CODE_SMS`) only with "save to .env". Remote runs from the phone don't have them.
+- Not handled: a page that first asks to choose a method, a code page in an iframe, security keys, CAPTCHA, and a test case whose own step says to type the code from an email.
+- A test case with its own `{{OTP}}` step types the code itself: the automatic sign-in stays out of it.
+- The secret and the mailbox are never sent to the AI.
 
 ## Business rules
 

@@ -59,6 +59,24 @@ class Dialog(unittest.TestCase):
     def open(self):
         U.open_explorer(self.app)
 
+    def test_the_mailbox_for_codes(self):
+        import sign_in_mail as M
+        self.open()
+        def press(problem=None):
+            with mock.patch.object(M.Mailbox, "mark", side_effect=problem):
+                self.press("mc_test")
+            return self.texts()
+        self.assertIn(strings.t("mc_need"), press())
+        for c in self.controls():
+            if isinstance(c, ft.TextField) and c.label in (strings.t("mc_user"), strings.t("mc_pass")):
+                self.assertEqual(bool(c.password), c.label == strings.t("mc_pass"))
+                c.on_change(types.SimpleNamespace(control=types.SimpleNamespace(value="abcd efgh ijkl mnop" if c.password else "qa@example.com")))
+        self.assertIn(strings.t("mc_ok"), press())
+        self.assertIn(strings.t("sx_code_mailbox", err="imap.example.com: no"), press(M.MailProblem("imap.example.com: no")))
+        self.press("sx_start")
+        login = self.explored[0][1]
+        self.assertEqual((login["mail_user"], login["mail_pass"], login["sms_code"]), ("qa@example.com", "abcdefghijklmnop", ""))
+
     def controls(self):
         return list(walk(self.app.shown[-1]))
 
@@ -204,6 +222,22 @@ class Dialog(unittest.TestCase):
         self.with_claude(write)
         self.press("sx_start")
         self.assertIn("enough", self.ends[0])
+
+    def test_the_secret_signs_in_and_a_code_is_not_a_secret(self):
+        self.open()
+        field = next(c for c in self.controls() if getattr(c, "label", "") == strings.t("auto_lbl_otp_secret"))
+        field.value = "123456"
+        self.press("sx_start")
+        self.assertEqual(field.error, strings.t("sx_bad_secret"))
+        field.value, field.error, seen = "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", None, []
+
+        def explore(url, login, *a, **k):
+            seen.append(login["otp_secret"])
+            raise X.CannotExplore("in English", "code_refused")
+        with mock.patch.object(X, "explore", explore):
+            self.press("sx_start")
+        self.assertEqual((seen, self.app.auto_otp_secret), (["JBSWY3DPEHPK3PXP"], "JBSWY3DPEHPK3PXP"))
+        self.assertIn(strings.t("sx_code_refused"), self.texts())
 
     def test_stop_is_not_a_failure(self):
         """Pressed while a question is open: about the rules, or for the cases."""

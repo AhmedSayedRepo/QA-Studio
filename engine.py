@@ -4,6 +4,7 @@ Configure provider keys in AI_CONFIG below, or pass them at runtime via set_cred
 """
 import os, re, json, base64, html as _html, requests, time
 import email_style
+import sign_in_code
 import step_review
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -8043,6 +8044,12 @@ def _is_login_flow_action(intent):
     return is_user_field or is_password_field or is_login_submit or is_login_navigation
 
 
+def _types_code(case):
+    """Whether the case has its own step for the verification code ({{OTP}})."""
+    return any(i.get("role") == "action" and re.search(r"\{\{\s*otp\s*\}\}", str(i.get("value") or ""), re.I)
+               for i in case.get("intents") or [])
+
+
 def _login_steps_as_authored(case, is_login_action):
     """A login case whose username/password/submit steps were all verified on the
     live page is generated exactly as written (its own 'Open .../login', its
@@ -8051,6 +8058,8 @@ def _login_steps_as_authored(case, is_login_action):
     is just one page under test (the-internet /login)."""
     if not case.get("explicit_login_flow"):
         return False
+    if _types_code(case):       # performLogin() would use up the code that this case types
+        return True
     acts = [i for i in (case.get("intents") or [])
             if is_login_action(i) and i.get("verb") != "navigate"]
     return bool(acts) and all((i.get("live_locator") or {}).get("verified") for i in acts)
@@ -10749,6 +10758,8 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                         driver.delete_all_cookies()
                     except Exception:
                         pass
+                codes = sign_in_code.Codes(login)
+                codes.mark()
                 cb("Opening login page\u2026", "dim")
                 driver.get(login_url)
                 wait_dom_ready()
@@ -10771,6 +10782,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     if p is None:
                         raise RuntimeError("password field did not appear")
                     p.clear(); p.send_keys(login["password"])
+                    sign_in_code.beside_password(driver, codes)
                     submit_sel = login.get("submit_locator") or (
                         "#kc-login,button[type=submit],input[type=submit],button")
                     btn = find_first(submit_sel, timeout=10)
@@ -10782,20 +10794,32 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     try:
                         WebDriverWait(driver, 20).until(
                             lambda d: (d.current_url or "").rstrip("/") != login_url.rstrip("/")
-                                      or not d.find_elements(By.CSS_SELECTOR, "input[type=password]"))
+                                      or not d.find_elements(By.CSS_SELECTOR, "input[type=password]")
+                                      or sign_in_code.look(d)["ask"])
                     except Exception:
                         pass
                     wait_dom_ready()
                 except Exception as e:
                     raise RuntimeError(f"Login step failed: {str(e)[:160]}")
+                try:
+                    code_page = sign_in_code.after_password(driver, *((6,) if codes else (3, 1)))
+                    if code_page:
+                        sign_in_code.pass_code(driver, codes, code_page, cb, should_stop)
+                except sign_in_code.CodeProblem as e:
+                    return False, str(e)
                 return _verify_logged_in(driver, login_url, cb)
 
             have_creds = True
             ok, reason = do_login()
-            if not ok:
+            if not ok and reason.startswith(tuple(sign_in_code.CodeProblem.TEXT.values())):
+                # Cases about the login form itself can still be walked; the
+                # others stop at their own sign-in, with this reason.
+                cb("Signing in stopped: %s." % reason, "err")
+            elif not ok:
                 raise RuntimeError(f"Login could not be verified — {reason}. "
                                    f"Aborting so locators aren't captured from the wrong page.")
-            cb(f"Login verified — {reason}", "ok")
+            else:
+                cb(f"Login verified — {reason}", "ok")
         else:
             have_creds = False
             cb("No login provided — exploring as anonymous user.", "warn")
@@ -11179,7 +11203,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                                "post-login page instead: " + landing, "dim")
                             driver.get(landing); _t.sleep(wait_secs)
                     except Exception as e:
-                        cb(f"    could not establish case start state: {str(e)[:90]}", "warn")
+                        cb(f"    could not establish case start state: {str(e)[:220]}", "warn")
                         continue
 
                 last_before = None   # snapshot keys just before the latest action
@@ -16807,7 +16831,7 @@ _CI_MARKER = "Generated by QA Studio (qa-studio:ci)"
 _CI_GITHUB = ".github/workflows/qa-tests.yml"
 _CI_AZURE = "azure-pipelines.yml"
 # Secrets the pipeline passes to the tests (repository secrets / secret variables).
-_CI_SECRETS = ("APP_USER", "APP_PASS", "OTP_SECRET", "QA_AI_API_KEY", "SMTP_PASS",
+_CI_SECRETS = ("APP_USER", "APP_PASS", "OTP_SECRET") + tuple(sign_in_code.ENV) + ("QA_AI_API_KEY", "SMTP_PASS",
                "BROWSERSTACK_USERNAME", "BROWSERSTACK_ACCESS_KEY", "SAUCE_USERNAME", "SAUCE_ACCESS_KEY",
                "LT_USERNAME", "LT_ACCESS_KEY")
 # Plain settings (repository variables / pipeline variables); URLs stay out of git.
@@ -17035,7 +17059,7 @@ def write_ci_pipelines(out_dir, target=None, browsers="", cb=None):
 # already set on GitHub are never replaced. Secrets come only from the
 # project's .env (written there only when the user opted in) and need PyNaCl.
 _CI_PLACEHOLDER_HOSTS = ("example.com", "your-app", "your-login")
-_CI_PUSH_SECRETS = ("APP_USER", "APP_PASS", "OTP_SECRET")
+_CI_PUSH_SECRETS = ("APP_USER", "APP_PASS", "OTP_SECRET") + tuple(sign_in_code.ENV)
 
 
 _GH_NET_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
@@ -17164,7 +17188,7 @@ def _github_ci_settings_safe(repo_dir, remote_url, token, cb=None):
 # APP_USER / APP_PASS / OTP_SECRET value it wrote into a project's .env. When a
 # later generate doesn't write it (saving the test account is off), a value
 # QA Studio wrote is cleared; a value typed by hand is kept (with a warning).
-_ENV_CRED_KEYS = ("APP_USER", "APP_PASS", "OTP_SECRET")
+_ENV_CRED_KEYS = ("APP_USER", "APP_PASS", "OTP_SECRET") + tuple(sign_in_code.ENV)
 
 
 def _env_cred_store():
@@ -17235,7 +17259,8 @@ def _sync_env_credentials_safe(out_dir, login, cb=None):
     try:
         return sync_env_credentials(out_dir, {"APP_USER": (login or {}).get("env_user", ""),
                                               "APP_PASS": (login or {}).get("env_pass", ""),
-                                              "OTP_SECRET": (login or {}).get("env_otp", "")}, cb)
+                                              "OTP_SECRET": (login or {}).get("env_otp", ""),
+                                              **((login or {}).get("env_code") or {})}, cb)
     except Exception as exc:
         if cb:
             cb("Couldn't check the project's .env credentials: %s" % exc, "warn")
@@ -18778,12 +18803,18 @@ def replay_sequenced(sequenced, base_url, login, make_driver, By, cb=None,
                     el.clear()
                     if val:
                         el.send_keys(val)
+                codes = sign_in_code.Codes(login)
+                codes.mark()
+                sign_in_code.beside_password(driver, codes)
                 before = driver.current_url
                 el, _, why = find([("css", _REPLAY_SUBMIT)])
                 if el is None:
                     raise RuntimeError("login-" + why)
                 _login_click(driver, el)
-                poll(lambda: driver.current_url != before, wait)
+                poll(lambda: driver.current_url != before or (codes and sign_in_code.look(driver)["ask"]), wait)
+                code_page = codes and sign_in_code.after_password(driver, 6)
+                if code_page:
+                    sign_in_code.pass_code(driver, codes, code_page, cb, should_stop)
 
             def locs_for(intent, app_page):
                 seed_by, seed_val, _known = _seed_locator_for_intent(intent, app_page=app_page)
@@ -20599,7 +20630,7 @@ public final class Healer {
     }
 
     /** The current 6-digit authenticator code (RFC 6238) from OTP_SECRET. */
-    static String totp(String secret) {
+    public static String totp(String secret) {
         String s = secret == null ? "" : secret.toUpperCase().replaceAll("[^A-Z2-7]", "");
         if (s.isEmpty()) return null;
         String alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -21128,6 +21159,15 @@ public abstract class BaseTest {
         heal.act("login.password", "type",
             Healer.toBy("cssSelector", "#password,input[type=password]"),
             "{\\"target\\":\\"password field\\",\\"kind\\":\\"input\\"}", Config.PASS);
+        String secret = Config.getenv("OTP_SECRET"), sms = Config.getenv("CODE_SMS");
+        boolean codes = secret != null || sms != null || CodeMail.isSet();
+        java.util.Map<?, ?> page = secret == null && sms == null ? null : codePage(false);
+        if (page != null && codeInputs(page) > 0 && isTrue(page, "password")) typeCode(page, secret != null ? appCode(secret) : sms);
+        // Mail that is there already has no new code. A mailbox that can't be read
+        // matters only when the site asks for a code.
+        long mail = 0;
+        IllegalStateException mailProblem = null;
+        try { if (CodeMail.isSet()) mail = CodeMail.mark(); } catch (IllegalStateException e) { mailProblem = e; }
         String beforeUrl = driver.getCurrentUrl();
         heal.act("login.submit", "click",
             Healer.toBy("cssSelector", "#kc-login,button[type=submit],input[type=submit]"),
@@ -21136,12 +21176,105 @@ public abstract class BaseTest {
         long end = System.currentTimeMillis() + 12000;
         while (System.currentTimeMillis() < end) {
             try { if (!driver.getCurrentUrl().equals(beforeUrl)) break; } catch (Exception ignored) {}
+            if (codes && isTrue(codePage(false), "ask")) break;
             try { Thread.sleep(250); } catch (InterruptedException e) { break; }
         }
+        if (codes) passCodePage(secret, sms, mail, mailProblem);
+    }
+
+    // ── the verification code after the password ──
+    private static final String CODE_JS = __CODE_JS__;
+
+    /** What the page shows: n (code inputs), ask, password, sent, fresh, ready. */
+    private java.util.Map<?, ?> codePage(boolean tried) {
+        try {
+            Object o = ((JavascriptExecutor) driver).executeScript(CODE_JS, tried);
+            if (o instanceof java.util.Map) return (java.util.Map<?, ?>) o;
+        } catch (Exception ignored) {}          // the page is being replaced
+        return new java.util.HashMap<String, Object>();
+    }
+    private static boolean isTrue(java.util.Map<?, ?> page, String key) { return Boolean.TRUE.equals(page.get(key)); }
+    private static int codeInputs(java.util.Map<?, ?> page) {
+        return page.get("n") instanceof Number ? ((Number) page.get("n")).intValue() : 0;
+    }
+    private static void pause(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+    private static String appCode(String secret) {
+        String code = Healer.totp(secret);
+        if (code == null) throw new IllegalStateException("OTP_SECRET is not a valid authenticator secret");
+        return code;
+    }
+    private void typeCode(java.util.Map<?, ?> page, String code) {
+        int n = codeInputs(page);
+        for (int i = 0; i < (n >= 4 ? Math.min(n, code.length()) : 1); i++) {
+            org.openqa.selenium.WebElement box =
+                driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code='" + i + "']"));
+            box.clear();
+            box.sendKeys(n >= 4 ? code.substring(i, i + 1) : code);
+        }
+    }
+    /** Types the code when the site asks for one after the password: of the
+     *  authenticator app, from the test mailbox, or the fixed SMS code. A refused
+     *  app code is tried once more with the next one: many sites take each code
+     *  only once. */
+    private void passCodePage(String secret, String sms, long mail, IllegalStateException mailProblem) {
+        long end = System.currentTimeMillis() + 8000, gone = 0;
+        java.util.Map<?, ?> page = codePage(false);
+        while (!isTrue(page, "ask")) {
+            long now = System.currentTimeMillis();
+            if (isTrue(page, "password") || !isTrue(page, "ready")) gone = 0;
+            else if (gone == 0) gone = now;
+            if (now > end || (gone > 0 && now - gone > 3000)) return;
+            pause(300);
+            page = codePage(false);
+        }
+        String sent = String.valueOf(page.get("sent")), other = CodeMail.isSet() ? "email" : sms != null ? "sms" : "email";
+        String kind = sent.equals("email") || sent.equals("sms") ? sent : secret != null && !sent.equals("message") ? "app" : other;
+        if (kind.equals("email") && !CodeMail.isSet()) throw new IllegalStateException("__CODE_EMAIL__");
+        if (kind.equals("sms") && sms == null) throw new IllegalStateException("__CODE_SMS__");
+        if (kind.equals("email") && mailProblem != null) throw mailProblem;
+        long used = 0;
+        for (int attempt = 0; attempt < (kind.equals("app") ? 2 : 1); attempt++) {
+            String code = sms;
+            if (kind.equals("app")) {
+                while (System.currentTimeMillis() / 30000 <= used || 30000 - System.currentTimeMillis() % 30000 < 3000) pause(500);
+                used = System.currentTimeMillis() / 30000;
+                code = appCode(secret);
+            } else if (kind.equals("email")) {
+                code = CodeMail.code(mail, page.get("len") instanceof Number ? ((Number) page.get("len")).intValue() : 0);
+                if (code.isEmpty()) throw new IllegalStateException("__CODE_NOMAIL__");
+            }
+            page = codePage(true);
+            if (!isTrue(page, "ask")) return;
+            typeCode(page, code);
+            pause(1000);                        // many pages send it by themselves
+            if (isTrue(codePage(false), "ask")) {
+                java.util.List<org.openqa.selenium.WebElement> send =
+                    driver.findElements(org.openqa.selenium.By.cssSelector("[data-qa-code-send]"));
+                if (send.isEmpty()) driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code]"))
+                    .sendKeys(org.openqa.selenium.Keys.ENTER);
+                else ((JavascriptExecutor) driver).executeScript("arguments[0].click();", send.get(0));
+            }
+            end = System.currentTimeMillis() + 10000;
+            for (int passed = 0; System.currentTimeMillis() < end; ) {
+                pause(300);
+                page = codePage(false);
+                if (isTrue(page, "ask") && isTrue(page, "fresh")) break;
+                passed = isTrue(page, "ready") && !isTrue(page, "ask") ? passed + 1 : 0;
+                if (passed >= 2) return;
+            }
+        }
+        throw new IllegalStateException("__CODE_REFUSED__");
     }
 }
 """.replace("__PKG__", pkg)
-       .replace("__UI_LOCALE__", "ar" if _is_arabic_out() else "en"))
+       .replace("__UI_LOCALE__", "ar" if _is_arabic_out() else "en")
+       .replace("__CODE_JS__", json.dumps(sign_in_code.CODE_JS))
+       .replace("__CODE_EMAIL__", sign_in_code.generated_text("email"))
+       .replace("__CODE_SMS__", sign_in_code.generated_text("sms"))
+       .replace("__CODE_NOMAIL__", sign_in_code.generated_text("nomail"))
+       .replace("__CODE_REFUSED__", sign_in_code.generated_text("refused")))
 
 
 def _sh_gitignore():
@@ -21200,6 +21333,9 @@ report (`target/qa-studio-report.html`) opens when the run finishes.
      `OPENAI_API_KEY`, `NVIDIA_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`.
    - `APP_USER`, `APP_PASS`  (login credentials)
    - `OTP_SECRET`  (optional: authenticator secret for `{{OTP}}` two-factor steps)
+   - `CODE_MAIL_USER`, `CODE_MAIL_PASS`, `CODE_MAIL_HOST`  (optional: the test mailbox that a sign-in code sent by
+     email is read from; the IMAP server is found from the address when empty)
+   - `CODE_SMS`  (optional: the fixed SMS code of the test environment)
    - `AXE_SOURCE`  (optional: axe-core file/URL for accessibility checks; default: the CDN)
 3. `mvn test`
 
@@ -22828,7 +22964,7 @@ def _prune_generated_orphans(out_dir, pkg, m, cb=None):
     core_dir = os.path.join(out_dir, "src", "main", "java", pkg_path, "core")
     tests_dir = os.path.join(out_dir, "src", "test", "java", pkg_path, "tests")
     core_owned = {"DriverFactory", "Config", "LocatorStore", "AiClient", "Healer", "VideoRecorder",
-                  "Devices", "ProgressWindow"}
+                  "Devices", "ProgressWindow", "CodeMail"}
     # ReportMailer is framework-owned too (testng.xml lists it as a listener);
     # leaving it out made this prune delete it, and every run then failed with
     # "Listener …ReportMailer was not found in project's classpath".
@@ -23029,6 +23165,7 @@ def build_selfhealing_project(out_dir, sequenced, base_url, login=None,
     _w(os.path.join(src_main, "Healer.java"), _sh_healer(pkg))
     _w(os.path.join(src_test, "BaseTest.java"), _sh_base_test(pkg))
     _w(os.path.join(src_test, "ReportMailer.java"), _sh_report_mailer(pkg))
+    _w(os.path.join(src_main, "CodeMail.java"), sign_in_code.sign_in_mail.java(pkg))
     _w(os.path.join(src_test, "RunResults.java"), _sh_run_results(pkg))
     # QA Studio logo for the summary report / emailed run summary header.
     try:
@@ -23069,7 +23206,8 @@ def build_selfhealing_project(out_dir, sequenced, base_url, login=None,
     _write_dotenv(out_dir, {"APP_USER": (login or {}).get("env_user", ""),
                             "APP_PASS": (login or {}).get("env_pass", ""),
                             "SMTP_PASS": (login or {}).get("smtp_pass", ""),
-                            "OTP_SECRET": (login or {}).get("env_otp", "")})
+                            "OTP_SECRET": (login or {}).get("env_otp", ""),
+                            **((login or {}).get("env_code") or {})})
     _sync_env_credentials_safe(out_dir, login, cb)
 
     test_classes = []
@@ -23268,6 +23406,7 @@ def generate_and_push_selfhealing(out_dir, stories_payload, base_url, login=None
                "app_user": (login or {}).get("env_user", ""),
                "app_pass": (login or {}).get("env_pass", ""),
                "otp_secret": (login or {}).get("env_otp", ""),
+               "env_code": (login or {}).get("env_code") or {},
                # Report email after each run of the generated project.
                "report_email_to": (login or {}).get("report_to", ""),
                "smtp_user": (login or {}).get("smtp_user", ""),

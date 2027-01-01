@@ -2,6 +2,7 @@
 import flet as ft
 
 import claude_phone
+import sign_in_code
 import strings
 import theme as T
 from failures_ui import _box, _text
@@ -88,5 +89,4 @@ def _off(app):
 
 def _typed(app):
     """Site secrets typed in this session, which may not be saved."""
-    values = (getattr(app, "auto_login_pass", "") or "", getattr(app, "auto_otp_secret", "") or "")
-    return tuple(v for v in values if len(v) >= 4)
+    return sign_in_code.typed(app)

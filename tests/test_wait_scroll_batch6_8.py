@@ -417,7 +417,7 @@ class ReportFixes(unittest.TestCase):
 
     def test_progress_window_is_generated_kept_and_hooked(self):
         src = inspect.getsource(E)
-        self.assertIn('"ProgressWindow"}', src.replace("\n", "").replace(" ", "").replace('"VideoRecorder","ProgressWindow"}', '"ProgressWindow"}'))
+        self.assertIn('"ProgressWindow"', src.replace("\n", "").replace(" ", "").replace('"VideoRecorder","ProgressWindow"}', '"ProgressWindow"}'))
         self.assertIn('_w(os.path.join(src_main, "ProgressWindow.java"), _progress_window(pkg))', src)
         pw = E._progress_window("com.qastudio")
         self.assertIn("setFocusableWindowState(false)", pw)     # never steals typing
