@@ -8,6 +8,7 @@ import threading
 import flet as ft
 import theme as T
 import engine as E
+import motion
 import platform_caps
 from ui import _ic, badge, field_label, ghost_btn, grad, green_btn, hover_field, logo_img, primary_btn, stat_tile
 from regression import email_recipient_picker, _id_link
@@ -886,13 +887,27 @@ def open_sprint_summary(app):
         app, "_sum_email_to", is_open_key="_sum_email_open",
         sync_key="sum_emails", trailing=email_btn)
 
+    # One line until it is opened, so that the summary gets the room.
+    email_part = ft.Column([ft.Container(height=5), email_picker, email_status],
+                           spacing=0, tight=True, visible=False)
+    email_arrow = ft.Icon(ft.Icons.EXPAND_MORE, size=18, color=T.INK_3)
+
+    def _toggle_email(e=None):
+        email_part.visible = not email_part.visible
+        email_arrow.icon = ft.Icons.EXPAND_LESS if email_part.visible else ft.Icons.EXPAND_MORE
+        try: email_bar.update()
+        except Exception: app.render()
+
     email_bar = ft.Column([
         ft.Container(height=1, bgcolor=T.BORDER_2),
-        ft.Container(height=6),
-        ft.Text(strings.t("mdl_email_summary"), size=10.5, weight=ft.FontWeight.BOLD, color=T.INK_3),
-        ft.Container(height=5),
-        email_picker,
-        email_status,
+        ft.Container(
+            ft.Row([ft.Icon(ft.Icons.MAIL_OUTLINED, size=15, color=T.INK_3),
+                    ft.Text(strings.t("mdl_email_summary"), size=10.5, weight=ft.FontWeight.BOLD,
+                            color=T.INK_3, expand=True),
+                    email_arrow], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(vertical=8), border_radius=T.R_SM, ink=True,
+            on_click=_toggle_email),
+        email_part,
     ], spacing=0, tight=True)
     email_bar.visible = False  # shown only after data loads
 
@@ -997,6 +1012,10 @@ def open_sprint_summary(app):
         bug_sel = {"state": None, "shown": 0}
         _BUG_PAGE = 100
 
+        def _lift(card, rise=0.05):
+            """Rises under the mouse, like the story cards of the Report."""
+            return card if platform_caps.is_mobile() else motion.hover_lift(card, rise=rise)
+
         def _set_filter(state):
             sum_filter["state"] = (None if sum_filter["state"] == state else state)
             render_summary()
@@ -1079,15 +1098,12 @@ def open_sprint_summary(app):
             _sorted_states = sorted(by_state.items(), key=lambda x: -x[1])
             _state_color = {st: _PALETTE_FG[i % len(_PALETTE_FG)]
                             for i, (st, _c) in enumerate(_sorted_states)}
-            # Card width is computed from how many status cards there are so
-            # they all fit across one row of the (now-820px-wide) dialog
-            # instead of truncating each label to "Product O…" — the full
-            # status name wraps onto 2 lines instead. Cards shrink toward
-            # _MIN_W as more statuses appear; if there are still too many to
-            # fit even at the floor width (a LOT of distinct states), the
-            # Row's wrap=True is the fallback so they flow onto a second row
-            # rather than overflowing the dialog horizontally.
+            # Cards share the dialog's 820px. When they don't fit in one row at
+            # _MIN_W they go over rows of (nearly) the same number of cards, so
+            # none is left alone, and a row's cards are all as tall as its
+            # tallest: a long status name takes two lines.
             _MIN_W, _MAX_W = 92, 150
+            _per_row = max(1, len(_sorted_states))
             _n_cards = len(_sorted_states)
             _card_w = _MAX_W
             _m_status = platform_caps.is_mobile()
@@ -1100,18 +1116,21 @@ def open_sprint_summary(app):
                 # the stat tiles above and the generated-plan KPI cards).
                 _card_w = 132
             elif _n_cards:
-                _avail = 760  # dialog content width (820) minus outer padding
-                _raw = (_avail - (10 * (_n_cards - 1))) / _n_cards
-                _card_w = max(_MIN_W, min(_MAX_W, _raw))
+                _rows = -(-_n_cards // ((816 + 10) // (_MIN_W + 10)))
+                _per_row = -(-_n_cards // _rows)
+                _card_w = (816 - 10 * (_per_row - 1)) / _per_row
+                if _rows == 1:
+                    _card_w = min(_MAX_W, _card_w)
             def _status_card(label, count, fg, width):
                 _on = (_flt == label)
-                return ft.Container(
+                return _lift(ft.Container(
                     ft.Column([
                         ft.Text(str(count), size=22, weight=ft.FontWeight.BOLD, color=fg),
                         ft.Text(label, size=11, weight=ft.FontWeight.BOLD, color=T.INK_2,
                                 max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                                 text_align=ft.TextAlign.CENTER),
-                    ], spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, tight=True),
+                    ], spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                       alignment=ft.MainAxisAlignment.CENTER, tight=True),
                     bgcolor=ft.Colors.with_opacity(0.30 if _on else 0.14, fg),
                     border_radius=T.R,
                     border=ft.Border.all(2 if _on else 1,
@@ -1120,14 +1139,16 @@ def open_sprint_summary(app):
                     opacity=(0.45 if (_flt and not _on) else 1.0),
                     width=width,
                     tooltip=strings.t("sum_filter_tip", status=label, n=count),
-                    ink=True, on_click=lambda e, st=label: _set_filter(st))
+                    on_click=lambda e, st=label: _set_filter(st)))
             state_cards = []
             for st, cnt in _sorted_states:
                 state_cards.append(_status_card(st, cnt, _state_color[st], _card_w))
-            status_row = ft.Row(state_cards, wrap=not _m_status, spacing=10,
-                                run_spacing=10,
-                                scroll=(ft.ScrollMode.AUTO if _m_status else None),
-                                tight=bool(_m_status)) \
+            status_row = ft.Column(
+                [ft.Row(state_cards[i:i + _per_row], spacing=10, tight=bool(_m_status),
+                        scroll=(ft.ScrollMode.AUTO if _m_status else None),
+                        intrinsic_height=True,
+                        vertical_alignment=ft.CrossAxisAlignment.STRETCH)
+                 for i in range(0, _n_cards, _per_row)], spacing=10, tight=True) \
                 if state_cards else ft.Text(strings.t("mdl_no_stories_sprint"),
                                             size=12, color=T.INK_3, weight=ft.FontWeight.W_500)
             dist_bar = ft.Container(
@@ -1252,11 +1273,22 @@ def open_sprint_summary(app):
                     bug_sel["state"] = None
                 _reg = sum(1 for b in _bugs
                            if "regression" in (b.get("tags") or "").lower())
-                bugs_cell = ft.Container()
+                bugs_cell = ft.Container(key=ft.ScrollKey("sum-bugs"))
 
                 def _spin():
                     return ft.ProgressRing(width=12, height=12, stroke_width=2,
                                            color=T.VIOLET)
+
+                def _show_bugs():
+                    async def go():
+                        try:
+                            await body_col.scroll_to(scroll_key="sum-bugs", duration=250)
+                        except Exception:
+                            pass            # closed meanwhile
+                    try:
+                        app.page.run_task(go)
+                    except Exception:
+                        pass
 
                 def _rebuild_bugs(busy_row=None, busy_idx=None, change=None):
                     """Spinner first (in place), then rebuild the card off the
@@ -1279,6 +1311,8 @@ def open_sprint_summary(app):
                                 bugs_cell.update()
                             except Exception:
                                 pass
+                            if change and bug_sel["state"] and bug_sel["shown"] == _BUG_PAGE:
+                                _show_bugs()        # the list opens below the fold
                         app.ui_safe(show)
                     app._bg(work)
 
@@ -1298,15 +1332,15 @@ def open_sprint_summary(app):
                                           size=14, color=T.INK_3)],
                                  spacing=6, tight=True,
                                  vertical_alignment=ft.CrossAxisAlignment.CENTER)
-                    return ft.Container(
+                    return _lift(ft.Container(
                         row,
                         padding=ft.Padding.symmetric(vertical=6, horizontal=11),
                         bgcolor=ft.Colors.with_opacity(0.22 if _on else 0.10, fg),
                         border=ft.Border.all(2 if _on else 1,
                                              fg if _on else ft.Colors.with_opacity(0.30, fg)),
-                        border_radius=99, ink=True,
+                        border_radius=99,
                         tooltip=strings.t("sum_bugs_chip_tip", status=st, n=n),
-                        on_click=lambda e, x=st, r=row: _toggle_bug_state(x, r))
+                        on_click=lambda e, x=st, r=row: _toggle_bug_state(x, r)), rise=0.12)
 
                 def _bug_line(b, i):
                     url = b.get("url") or ""

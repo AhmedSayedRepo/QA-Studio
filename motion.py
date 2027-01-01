@@ -252,19 +252,21 @@ def smooth_value(app, bar, target, ms=BAR_MS):
 
 
 # ── hover ────────────────────────────────────────────────────────────────────
-def hover_lift(card, expand=False):
-    """Wrap a card so it rises and gains a shadow under the mouse. The hover
-    area is the still outer box, so the edge does not flicker as it moves."""
+def hover_lift(card, expand=False, rise=0.05):
+    """Wrap a card so it rises (by this part of its height) and gains a shadow
+    under the mouse. The hover area is the still outer box, so the edge does not
+    flicker as it moves."""
     try:
         card.offset = ft.Offset(0, 0)
         card.animate_offset = anim(HOVER_MS)
         card.animate = anim(HOVER_MS)
         rest_border, rest_shadow = card.border, card.shadow
+        line = getattr(getattr(rest_border, "top", None), "width", None) or 1
 
         def _hover(e, _c=card):
             on = e.data in (True, "true", "True")
-            _c.offset = ft.Offset(0, -0.05 if on else 0)
-            _c.border = ft.Border.all(1, ft.Colors.with_opacity(0.5, T.VIOLET)) if on else rest_border
+            _c.offset = ft.Offset(0, -rise if on else 0)
+            _c.border = ft.Border.all(line, ft.Colors.with_opacity(0.5, T.VIOLET)) if on else rest_border
             _c.shadow = (ft.BoxShadow(blur_radius=22, blur_style=ft.BlurStyle.OUTER,
                                       color=ft.Colors.with_opacity(0.24, T.VIOLET_INK))
                          if on else rest_shadow)
@@ -272,6 +274,6 @@ def hover_lift(card, expand=False):
                 _c.update()
             except Exception:
                 pass
-        return ft.Container(card, expand=expand, on_hover=_hover)
+        return ft.Container(card, expand=expand or None, on_hover=_hover)
     except Exception:
         return card
