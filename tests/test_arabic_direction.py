@@ -6,11 +6,14 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace as NS
+from unittest import mock
 
 import flet as ft
 
 import engine as E
+import main
 import strings
+import theme as T
 from dialogs import show_dialog
 from failures_ui import _text
 from window_chrome import with_window_chrome
@@ -55,6 +58,12 @@ class ArabicInterface(unittest.TestCase):
             self.assertEqual((dlg.rtl, dlg.content.content.controls[-1].alignment), (rtl, side))
             drag, buttons = with_window_chrome(app, ft.Text("x")).controls[1:]
             self.assertEqual((getattr(drag, free), getattr(buttons, free)), (0, None))
+
+    def test_the_sidebar_is_built_again_after_a_switch(self):
+        for look, kept in (((T.MODE, "ar"), True), ((T.MODE, "en"), False), (("other", "ar"), False)):
+            app = mock.MagicMock(_desktop_shell_look=look, active="links", _boot_at=None, _bio_login_deadline=0)
+            main.QAStudio._render_body(app)
+            self.assertEqual(app._preserve_desktop_rail, kept, look)
 
 
 @unittest.skipUnless(NODE, "node is not installed")

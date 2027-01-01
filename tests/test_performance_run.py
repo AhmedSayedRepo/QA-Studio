@@ -14,7 +14,7 @@ try:
     import engine
     import performance as P
     import strings
-    from perf.models import FailureGroup, LoadProfile, PerfResult, TimePoint
+    from perf.models import FailureGroup, LoadProfile, PerfResult, RequestStat, TimePoint
 except ModuleNotFoundError as ex:                      # pragma: no cover
     raise unittest.SkipTest(str(ex))
 
@@ -179,6 +179,35 @@ class ResultOnThePage(unittest.TestCase):
         for want in (strings.t("pfx_badge_fail"), strings.t("pfx_chart_time"),
                      strings.t("pfx_chart_rps"), "GET /a", "× 3"):
             self.assertIn(want, t)
+
+    def test_a_request_keeps_its_order_in_arabic(self):
+        self.addCleanup(strings.set_ui_lang, strings.UI_LANG)
+        strings.set_ui_lang("ar")
+        slow = [RequestStat("GET /", 5, 0, 10, 20, 5, 30)]
+        self.assertIn("\u2066GET /\u2069", _texts(P._slowest_rows(slow)))
+        self.assertIn("\u2066GET /\u2069", _texts(P._failure_rows([FailureGroup("GET /", "500", "", 1)])))
+
+
+class LoadBar(unittest.TestCase):
+    """Nothing on the page animates during the load: the bar moves once a second."""
+    def test_it_follows_the_planned_time(self):
+        app = mock.Mock(spec=["_perf_ends", "_perf_load_s"], _perf_ends=1060, _perf_load_s=80)
+        for now, share in ((980, 0), (1040, .75), (1060, None), (1090, None)):
+            with mock.patch.object(P.time, "time", return_value=now):
+                self.assertEqual(P._load_share(app), share)
+
+    def test_it_moves_until_the_load_ends(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, seen = App(d, _perf_stage="load", _perf_load_s=10, _perf_ends=P.time.time() + 5), []
+            app._perf_bar = mock.Mock()
+
+            def sleep(seconds):
+                seen.append((seconds, round(app._perf_bar.value, 1)))
+                app._perf_running = len(seen) < 3
+            with mock.patch.object(P.time, "sleep", sleep):
+                P._move_load_bar(app)
+        self.assertEqual(seen, [(1, .5)] * 3)
+        self.assertEqual(app._perf_bar.update.call_count, 3)
 
 
 if __name__ == "__main__":

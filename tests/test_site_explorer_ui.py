@@ -96,6 +96,27 @@ class Dialog(unittest.TestCase):
         self.open()
         self.assertIn("One", self.texts())
 
+    def test_it_opens_again_in_the_look_and_language_of_now(self):
+        self.addCleanup(strings.set_ui_lang, strings.UI_LANG)
+        self.addCleanup(U.T.apply_theme, U.T.MODE)
+        U.T.apply_theme("dark")
+        self.open()
+        self.press("sx_start")
+        seen = self.app._site_explorer
+        seen.picked = [False, True]
+        U.T.apply_theme("light")
+        strings.set_ui_lang("ar")
+        self.open()
+        self.assertIn(strings.t("sx_results"), self.texts())
+        self.assertIn(strings.t("sx_keep", n=1, total=2), self.texts())     # the ticks stay
+        self.assertEqual({c.color for c in self.controls() if isinstance(c, ft.Text) and c.value in (seen.title.value, "\u2066One\u2069")}, {U.T.INK})
+        seen.running = True
+        seen._progress("Page 3")
+        strings.set_ui_lang("en")
+        self.open()
+        self.assertIn("Page 3", self.texts())
+        self.assertIn(strings.t("sx_stop"), str([getattr(c, "value", "") or getattr(c, "content", "") for c in self.controls()]))
+
     def test_the_tracker_is_written_once_and_only_after_a_story_is_picked(self):
         self.open()
         self.press("sx_start")
@@ -161,6 +182,32 @@ class Dialog(unittest.TestCase):
         self.assertNotIn(" ", self.opened[0])
         self.assertIn("no luck", self.ends[0])          # Claude hears of it too
         self.assertIn("no luck", self.texts())
+
+    def test_stop_is_not_a_failure(self):
+        """Pressed while a question is open: about the rules, or for the cases."""
+        empty = {"cases": [], "repeated": 0, "dropped": 0, "error": "", "uncovered": [], "misfits": [], "in_file": 0, "add": False}
+        stop = lambda: setattr(self.app._site_explorer, "stopping", True)       # noqa: E731
+        self.with_claude(write=lambda *a, **k: stop() or empty)
+        for rules_question in (True, False):
+            self.app.__dict__.pop("_site_explorer", None)
+            self.open()
+            self.app._site_explorer.documents = [("BRD.txt", "A rule.")]
+            with mock.patch.object(R, "find_rules", lambda *a, **k: (stop() if rules_question else None) or {"rules": [], "look_for": [], "cut": False}):
+                self.press("sx_claude_start")
+            self.assertEqual(len(self.explored), 0 if rules_question else 1)    # the site isn't opened for nothing
+            self.assertIn(strings.t("sx_stopped"), self.texts())
+            self.assertNotIn(strings.t("sx_failed", err=""), self.texts())
+            self.assertIn(strings.t("sx_intro"), self.texts())                  # ready to start again
+            self.assertIn("The user stopped it", self.ends[-1])
+            self.assertFalse(self.app._site_explorer.running)
+
+    def test_stop_keeps_the_cases_written_so_far(self):
+        whole = X.write_cases
+        self.with_claude(write=lambda *a, **k: setattr(self.app._site_explorer, "stopping", True) or whole(*a, **k))
+        self.press("sx_claude_start")
+        self.assertIn("One", self.texts())
+        self.assertIn(strings.t("sx_stopped"), self.texts())
+        self.assertIn("2 test cases", self.ends[-1])
 
     def test_no_claude_button_where_claude_cannot_connect(self):
         with mock.patch.object(U.claude_link, "available", lambda: False):

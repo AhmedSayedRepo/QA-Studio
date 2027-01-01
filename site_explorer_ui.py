@@ -20,6 +20,10 @@ from ui import ghost_btn, green_btn, primary_btn
 LIMITS = (10, 25, 50)
 
 
+class _Stopped(Exception):
+    """The user stopped it before there was a test case."""
+
+
 def open_explorer(app):
     """A run that is going, or its result, is still there when the dialog opens again."""
     seen = app.__dict__.get("_site_explorer") or _Explorer(app)
@@ -27,8 +31,8 @@ def open_explorer(app):
     if not seen.running and (not seen.found or seen._other_file() and not seen.found["cases"]):
         seen.without = set()
         seen._setup()           # with what the Automation screen says now
-    elif not seen.running and seen._other_file() != seen.said_other:
-        seen._results()         # another file was selected meanwhile
+    elif seen.look != (T.MODE, strings.UI_LANG) or not seen.running and seen._other_file() != seen.said_other:
+        seen._progress(seen.now.value) if seen.running else seen._results()     # another look, language or file meanwhile
     seen.show()
 
 
@@ -66,7 +70,8 @@ class _Explorer:
                                         on_click=lambda e: self.app._close_dialog())], spacing=10)))
 
     def _put(self, title, *controls):
-        self.title.value = title
+        self.look = (T.MODE, strings.UI_LANG)
+        self.title.value, self.title.color = title, T.INK
         self.body.content = ft.Column(list(controls), spacing=12, tight=True,
                                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         _refresh(self.title, self.body)
@@ -126,7 +131,7 @@ class _Explorer:
         return strings.t("sx_doc_" + exc.why, name=exc.name)
 
     # ── where to look ─────────────────────────────────────────────────────
-    def _setup(self, e=None, problem=""):
+    def _setup(self, e=None, problem="", note=""):
         app = self.app
         site = _field(strings.t("auto_lbl_site_url"), app.auto_site_url, hint_text="https://test.example.com")
         login = _field(strings.t("sx_login_url"), app.auto_login_url)
@@ -165,6 +170,7 @@ class _Explorer:
         self._put(strings.t("sx_title"),
                   _text(strings.t("sx_intro")),
                   *([_box(_text(problem, color=T.INK), T.RED_SOFT, T.RED)] if problem else []),
+                  *([_box(_text(note, color=T.INK))] if note else []),
                   ft.Container(site, padding=ft.Padding.only(top=4)), login, ft.Row([user, password], spacing=12),
                   _text(strings.t("sx_login_note"), 11.5),
                   self._rules_box(),
@@ -176,8 +182,8 @@ class _Explorer:
                          spacing=8, alignment=ft.MainAxisAlignment.END))
 
     # ── the run ───────────────────────────────────────────────────────────
-    def _progress(self):
-        self.now = _text(strings.t("sx_opening"), color=T.INK)
+    def _progress(self, now=""):
+        self.now = _text(now or strings.t("sx_opening"), color=T.INK)
         stop = ghost_btn(strings.t("sx_stop"), icon=ft.Icons.STOP_CIRCLE_OUTLINED, on_click=lambda e: halt())
 
         def halt():
@@ -212,7 +218,7 @@ class _Explorer:
         return bool(self.compared) and self.compared != self._file()
 
     def _work(self):
-        app, problem, writer = self.app, "", None
+        app, problem, writer, found = self.app, "", None, None
 
         def step(kind, n, more):
             self._say(strings.t("sx_page", n=n, limit=self.limit, path=str(more)[:70]) if kind == "page"
@@ -240,6 +246,8 @@ class _Explorer:
                 existing += business_rules.existing_titles(app, self.picked_stories) if self.picked_stories else []
                 rules = business_rules.find_rules(texts + self.read_docs, ask, hide=(app.auto_login_user, app.auto_login_pass),
                                                   should_stop=stopped)
+            if self.stopping:
+                raise _Stopped
             site = X.explore(app.auto_site_url, login, self.limit, cb=lambda *a, **k: step(*a) if len(a) == 3 else None,
                              should_stop=stopped, look_for=rules["look_for"])
             if not site["pages"]:
@@ -247,26 +255,34 @@ class _Explorer:
             cases = X.write_cases(site["pages"], ask, existing=existing, forms=self.forms,
                                   language=language, should_stop=stopped, cb=step, rules=rules["rules"], saved=saved,
                                   signed_in=bool(app.auto_login_user))
-            self.found = dict(site, rules=len(rules["rules"]), cut=rules["cut"],
+            if self.stopping and not cases["cases"]:
+                raise _Stopped
+            self.found = found = dict(site, rules=len(rules["rules"]), cut=rules["cut"], stopped=self.stopping,
                               asked=bool(self.picked_stories or self.read_docs), **cases)
             self.picked, self.compared = [not c["check"] for c in cases["cases"]], compared if saved else ""
         except business_rules.CannotRead as exc:
             problem = self._cannot_read(exc)
         except Exception as exc:
             problem = strings.t("sx_failed", err=str(exc)[:300] or type(exc).__name__)
+        halted = self.stopping and not found            # also when stopping is what made it fail
+        if halted:
+            problem = ""
         if writer:
             try:
-                writer.finish("It stopped. %s" % problem if problem else "QA Studio has %d test cases. They aren't saved yet: "
+                writer.finish("The user stopped it in QA Studio before there was a test case. Nothing else to do." if halted else
+                              "It stopped. %s" % problem if problem else "QA Studio has %d test cases. They aren't saved yet: "
                               "the user reviews them in QA Studio and chooses what to keep." % len(self.found["cases"]))
             except OSError:
                 pass
         self.running = False
-        app.ui_safe(lambda: self._setup(problem=problem) if problem else self._results())
+        app.ui_safe(lambda: self._setup(problem=problem, note=strings.t("sx_stopped") if halted else "") if problem or halted else self._results())
 
     # ── the cases ─────────────────────────────────────────────────────────
     def _results(self, e=None):
         found, cases = self.found, self.found["cases"]
         notes = [strings.t("sx_found", pages=len(found["pages"]), cases=len(cases))]
+        if found["stopped"]:
+            notes.append(strings.t("sx_stopped"))
         other = self.said_other = self._other_file()
         if other:
             notes.append(strings.t("sx_other_file", file=os.path.basename(self.compared)))

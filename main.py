@@ -3104,7 +3104,7 @@ class QAStudio:
         self._desktop_rail = rail
         self._desktop_content_host = content_host
         self._desktop_shell = desktop_shell
-        self._desktop_shell_mode = T.MODE
+        self._desktop_shell_look = (T.MODE, strings.UI_LANG)
         return desktop_shell
 
     def _body_holder(self, content, reuse=False):
@@ -3638,9 +3638,9 @@ class QAStudio:
             not platform_caps.is_mobile()
             and getattr(self, "_desktop_shell", None) is not None
             and getattr(self, "_desktop_content_host", None) is not None
-            # The mounted sidebar and backdrop carry the colours of the mode
-            # they were built in, so a theme switch builds them again.
-            and getattr(self, "_desktop_shell_mode", None) == T.MODE)
+            # The mounted sidebar, backdrop and window buttons carry the colours
+            # and the language they were built in, so a switch builds them again.
+            and getattr(self, "_desktop_shell_look", None) == (T.MODE, strings.UI_LANG))
         # On a same-screen loading refresh, retain the real scrolling Column
         # rather than creating one at offset zero and trying to restore it later.
         self._preserve_body_scroll = bool(_same_screen and not platform_caps.is_mobile())
