@@ -1520,17 +1520,13 @@ def export_json(app):
 
 def export_xlsx(app):
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+    import excel_style as X
+    from email_style import status_colors
     d = plan_payload(app)
     wb = Workbook()
     ws = wb.active
     ws.title = d.get("report_title", "Regression Plan")[:31]
-    head = Font(bold=True, color="FFFFFF", name="Segoe UI")
-    fill = PatternFill("solid", fgColor="3A57D6")          # brand indigo
-    thin = Border(*[Side(style="thin", color="E6E8F1")] * 4)
-    _AR = Alignment(horizontal="right", vertical="center")
-    _AC = Alignment(horizontal="center", vertical="center")
-    _AL = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    X.start(ws)
     r = 1
     for k, v in (("Project", d["project"]), ("Test plan", d["plan_name"]),
                  ("Plan ID", d["plan_id"]),
@@ -1538,9 +1534,10 @@ def export_xlsx(app):
                  ("Avg min / case", d["avg_minutes_per_case"]),
                  (strings.t("reg_resources"), d["resources_count"]),
                  ("Resource names", ", ".join(d["resource_names"]) or "—")):
-        ws.cell(r, 1, k).font = Font(bold=True)
+        ws.cell(r, 1, k)
         ws.cell(r, 2, v)
         r += 1
+    _info_end = r - 1
     r += 1
     # Sprint Plan has no test-case counts (estimates are complexity-based), so the
     # cases column/total is dropped when total_cases is 0.
@@ -1549,24 +1546,21 @@ def export_xlsx(app):
             + (["Test cases"] if show_cases else [])
             + ["Est. hours", "Assignee"])
     ncol = len(cols)
-    _hours_col = ncol - 1
-    _cases_col = 6 if show_cases else None
+    kinds = ["text"] * 3 + ["center"] * 2 + ["number"] * (ncol - 6) + ["text"]
+    formats = {6: X.NUMBER, ncol - 1: X.HOURS}
     for c, name in enumerate(cols, 1):
-        cell = ws.cell(r, c, name)
-        cell.font = head
-        cell.fill = fill
-        cell.alignment = _AC
+        ws.cell(r, c, name)
+    X.info(ws, _info_end, ncol)
+    X.header(ws, r, kinds)
     _header_row = r
     r += 1
     from collections import OrderedDict as _ODx
     feat_grps = _ODx()
     for s in d["stories"]:
         feat_grps.setdefault(s.get("feature_name") or "No Feature", []).append(s)
-    feat_fill = PatternFill("solid", fgColor="EEE8FF")
     for feat_name, fstories in feat_grps.items():
-        ws.cell(r, 1, feat_name).font = Font(bold=True, color="2940C2", name="Segoe UI")
-        ws.cell(r, 1).fill = feat_fill
-        for c2 in range(2, ncol + 1): ws.cell(r, c2).fill = feat_fill
+        ws.cell(r, 1, feat_name)
+        X.band(ws, r, ncol)
         r += 1
         for s in fstories:
             vals = ([feat_name, s["id"], s["title"], s["state"],
@@ -1574,43 +1568,41 @@ def export_xlsx(app):
                     + ([s["cases"]] if show_cases else [])
                     + [s["hours"], s.get("assignee") or "—"])
             for c, v in enumerate(vals, 1):
-                cell = ws.cell(r, c, v)
-                cell.border = thin
-                if c == 2:                                       # story id -> Azure link
-                    cell.hyperlink = _wi_url(d["project"], s["id"], d)
-                    cell.font = Font(color="3A57D6", underline="single")
-                if c in (2, _hours_col) or c == _cases_col:      # ids / hours / cases
-                    cell.alignment = _AR
-                elif c in (4, 5):                                # state / priority
-                    cell.alignment = _AC
-                elif c == 3:                                      # title
-                    cell.alignment = _AL
+                ws.cell(r, c, v)
+            X.body(ws, r, kinds, formats, muted=(1,))
+            X.link(ws.cell(r, 2), _wi_url(d["project"], s["id"], d))
+            X.chip(ws.cell(r, 4), status_colors(s["state"]))
+            X.chip(ws.cell(r, 5), X.PRIORITY.get(s["priority"], X.PRIORITY[3]))
             r += 1
-    ws.freeze_panes = ws.cell(_header_row + 1, 1).coordinate
-    ws.cell(r, 5, "TOTAL").font = Font(bold=True)
+    _last_row = r - 1
+    ws.cell(r, 5, "TOTAL")
     if show_cases:
-        ws.cell(r, 6, d["total_cases"]).font = Font(bold=True)
-    ws.cell(r, ncol - 1, d["total_hours"]).font = Font(bold=True)
+        ws.cell(r, 6, d["total_cases"])
+    ws.cell(r, ncol - 1, d["total_hours"])
+    X.total(ws, r, kinds, formats)
     r += 2
     if d["workload"]:
-        ws.cell(r, 1, "Resource workload").font = Font(bold=True, size=12)
+        ws.cell(r, 1, "Resource workload")
+        X.heading(ws, ws.cell(r, 1))
         r += 1
         wl_cols = (["Resource", strings.t("reg_stories")] + (["Test cases"] if show_cases else [])
                    + ["Hours"])
         for c, name in enumerate(wl_cols, 1):
-            cell = ws.cell(r, c, name)
-            cell.font = head
-            cell.fill = fill
+            ws.cell(r, c, name)
+        # Centred: these numbers stand in the wide columns of the table above.
+        wl_kinds = ["text"] + ["center"] * (len(wl_cols) - 1)
+        wl_formats = {2: X.NUMBER, 3: X.NUMBER, len(wl_cols): X.HOURS}
+        X.header(ws, r, wl_kinds)
         r += 1
         for w in d["workload"]:
             wvals = ([w["name"], w["stories"]]
                      + ([w.get("cases", 0)] if show_cases else []) + [w["hours"]])
             for c, v in enumerate(wvals, 1):
                 ws.cell(r, c, v)
+            X.body(ws, r, wl_kinds, wl_formats)
             r += 1
-    _widths = [28, 12, 52, 14, 16] + ([12] if show_cases else []) + [12, 18]
-    for c, wdt in zip("ABCDEFGH", _widths):
-        ws.column_dimensions[c].width = wdt
+    X.finish(ws, _header_row, _last_row, [(20, 34), (14, 20), (36, 64), (14, 24), (16, 18)]
+             + ([(14, 16)] if show_cases else []) + [(14, 16), (18, 34)])
     p = os.path.join(_out_dir(), _stamp(app) + ".xlsx")
     E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)
