@@ -32,8 +32,9 @@ Extensions > Manage > Advanced settings > Install Extension…
 - Claude's app cancels a tool call after about 60 seconds, so `explore_question`
   waits 25 and then says "working". After 10 minutes without a question it says
   "later", so that Claude doesn't go on asking on the user's plan.
-- After an update of QA Studio, quit and open Claude's app: it keeps the old server
-  running.
+- Claude's app keeps the server running while QA Studio is updated. The server sees at
+  the next message that its files changed and loads them again. Only for new tools, or
+  after an update from a version before this one, quit and open Claude's app.
 - The extension holds only the path of this copy of QA Studio. If the folder
   moves, connect again.
 

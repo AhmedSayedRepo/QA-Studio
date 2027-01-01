@@ -14,6 +14,7 @@ and without it (2026-07-28).
 from __future__ import annotations
 
 import datetime
+import importlib
 import json
 import os
 import re
@@ -323,9 +324,40 @@ def _error(id_, code, message, data=None):
     return {"jsonrpc": "2.0", "id": id_, "error": dict({"code": code, "message": message}, **({"data": data} if data else {}))}
 
 
+def _files():
+    """{file of QA Studio that this process runs: what it looks like on disk}"""
+    found = {}
+    for module in list(sys.modules.values()):
+        path = os.path.abspath(getattr(module, "__file__", None) or "")
+        if path.startswith(HERE + os.sep) and "site-packages" not in path:
+            try:
+                at = os.stat(path)
+                found[path] = (at.st_mtime_ns, at.st_size)
+            except OSError:
+                found[path] = None
+    return found
+
+
+def _renewed():
+    """This module as it is on disk now, with everything it uses."""
+    ours = _files()
+    old = {name: m for name, m in sys.modules.items() if name != "__main__"
+           and os.path.abspath(getattr(m, "__file__", None) or "") in ours}
+    for name in old:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+    try:
+        return importlib.import_module("mcp_server")
+    except BaseException:
+        sys.modules.update(old)
+        raise
+
+
 def main():
     out = sys.stdout.buffer
     sys.stdout = sys.stderr         # a stray print() must not break the messages
+    # Claude's app keeps this process while QA Studio is updated.
+    server, known = sys.modules[__name__], _files()
     for line in sys.stdin.buffer:
         if not line.strip():
             continue
@@ -334,14 +366,21 @@ def main():
         except (ValueError, RecursionError):
             reply = _error(None, -32700, "Parse error")
         else:
+            now = _files()
+            if any(now.get(path) != at for path, at in known.items()):
+                try:
+                    server, known = _renewed(), {}
+                except Exception as exc:        # noqa: BLE001 - half updated: again at the next message
+                    print("mcp_server: not renewed, %s" % type(exc).__name__, file=sys.stderr)
             try:
-                reply = answer(message)
+                reply = server.answer(message)
             except Exception as exc:            # noqa: BLE001 - stay up for the next one
                 print("mcp_server: %s" % type(exc).__name__, file=sys.stderr)
                 reply = _error(message.get("id") if isinstance(message, dict) else None, -32603, "Internal error")
         if reply is not None:
             out.write(json.dumps(reply, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
             out.flush()
+        known = dict(_files(), **known)
 
 
 if __name__ == "__main__":

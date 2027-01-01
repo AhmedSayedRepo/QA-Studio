@@ -1135,7 +1135,7 @@ def _manus_http(cfg, prompt_text, images, max_tokens, timeout):
     deadline = time.time() + (timeout if timeout else 600)
     while status == "running" and time.time() < deadline:
         _interruptible_sleep(5)
-        if _STOP_EVENT.is_set():
+        if stop_asked():
             break
         try:
             data = _http_get_json(f"{base}/responses/{rid}", headers, timeout)
@@ -1216,7 +1216,7 @@ def _interruptible_sleep(seconds):
     """Sleep in small slices so a Stop request ends the wait quickly."""
     end = time.time() + max(0.0, seconds)
     while time.time() < end:
-        if _STOP_EVENT.is_set():
+        if stop_asked():
             return
         time.sleep(min(0.25, end - time.time()))
 
@@ -1234,24 +1234,36 @@ def asking_gone():
     return getattr(_ASKING, "gone", None)
 
 
-def _run_stopaware(fn, should_stop=None, on_slow=None, poll=0.3, slow_every=15):
+def stop_is_own():
+    """This thread asks for something outside a run: see _run_stopaware."""
+    return getattr(_ASKING, "own", False)
+
+
+def stop_asked():
+    """Stop was pressed for what this thread does. The flag of the runs stays set
+    until the next run, so a question outside a run has its own (own_stop)."""
+    return _ASKING.gone.is_set() if stop_is_own() else _STOP_EVENT.is_set()
+
+
+def _run_stopaware(fn, should_stop=None, on_slow=None, poll=0.3, slow_every=15, own_stop=False):
     """Run a BLOCKING call fn() in a daemon thread and wait for it, but stay
     responsive: if should_stop() turns true we raise StopRequested immediately
     (the abandoned thread — e.g. a requests.post still waiting on a slow provider —
     finishes on its own timeout and is harmless, since generation has no side
     effects). on_slow(elapsed_seconds) is called about every `slow_every` seconds
-    so the UI can show a 'still working' heartbeat instead of looking frozen."""
+    so the UI can show a 'still working' heartbeat instead of looking frozen.
+    own_stop: fn belongs to no run, so only should_stop() ends it."""
     should_stop = should_stop or (lambda: False)
     box, gone = {}, _threading.Event()
     def _work():
-        _ASKING.gone = gone
+        _ASKING.gone, _ASKING.own = gone, own_stop
         try: box["val"] = fn()
         except BaseException as e: box["err"] = e   # noqa: BLE001 — re-raised below
     t = _threading.Thread(target=_work, daemon=True)
     t.start()
     start = last_hb = time.time()
     while t.is_alive():
-        if should_stop() or _STOP_EVENT.is_set():
+        if should_stop() or not own_stop and _STOP_EVENT.is_set():
             gone.set()
             raise StopRequested()
         now = time.time()
@@ -1469,11 +1481,11 @@ def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
                     _end = time.time() + _delay
                     while True:
                         _left = _end - time.time()
-                        if _left <= 0 or _STOP_EVENT.is_set():
+                        if _left <= 0 or stop_asked():
                             break
                         _interruptible_sleep(min(5, _left))
                         _left = int(_end - time.time())
-                        if _left > 0 and not _STOP_EVENT.is_set():
+                        if _left > 0 and not stop_asked():
                             try:
                                 on_retry(f"{friendly} — retrying in {_left}s "
                                          f"({attempt}/{budget})…")
@@ -8607,6 +8619,8 @@ def _result_parts(text):
     masked, parts, start = _QUOTED_RE.sub(lambda m: "\x01" * len(m.group(0)), text), [], 0
     for m in list(_PART_SEP_RE.finditer(masked)) + [None]:
         end = m.start() if m else len(text)
+        if m and m.group(0)[0] in ".!?" and masked[m.end():][:1].islower() and _SAYS_RE.match(masked, m.end()) and masked[m.end()] < "\x7f":
+            continue            # 'How can we help? is shown': the mark belongs to the text on the page
         if not m or _SAYS_RE.search(masked[start:end]) and (_SAYS_RE.search(masked[m.end():]) or not masked[m.end():].strip()):
             part = text[start:end].strip(" .,;")
             if part:
@@ -9177,7 +9191,7 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
                 "verb": verb,
                 "target": (it.get("target") or "").strip(),
                 "keywords": [str(k) for k in (it.get("keywords") or []) if str(k).strip()][:6],
-                "kind": (it.get("kind") or "any").strip().lower(),
+                "kind": _known_kind(it.get("kind"), role),
                 "value": str(it.get("value") or ""),
                 "check": (it.get("check") or "").strip().lower(),
                 "expected": str(it.get("expected") or ""),
@@ -9441,6 +9455,19 @@ def _kind_matches(kind, el):
          "frame": tag in ("iframe", "frame"),
          "menuitem": role in ("menuitem", "option", "tab") or menu_cls}
     return bool(m.get(kind, False))
+
+
+_KINDS = ("button", "link", "input", "select", "checkbox", "radio", "frame", "menuitem", "text", "any")
+_TEXT_KINDS = ("heading", "title", "label", "message", "paragraph", "h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _known_kind(kind, role):
+    """The prompt leaves the list of kinds open. For a check, one that
+    _kind_matches doesn't know ("heading") would rule out every element."""
+    kind = str(kind or "any").strip().lower()
+    if role != "assertion" or kind in _KINDS:
+        return kind
+    return "text" if kind in _TEXT_KINDS else "any"
 
 
 def _intent_kind_matches(intent, el):

@@ -75,8 +75,18 @@ class EveryResult(unittest.TestCase):
 
     def test_a_result_in_one_piece_stays_so(self):
         for text, parts in (("Name, email and phone are shown", 1), ("The page confirms that the note was saved", 1), ('"Terms, and more." is shown', 1),
-                            ("The list is empty. The total shows 0.", 2), ("", 0)):
+                            ("The list is empty. The total shows 0.", 2), ("", 0), ("How can we help? is shown", 1),
+                            ("How can we help? is shown. Saved! is gone", 2), ("تظهر الصفحة. يظهر النص", 2)):
             self.assertEqual(len(E._result_parts(text)), parts, text)
+
+    def test_a_heading_is_found(self):
+        """The AI names kinds of its own, here on the PC "heading"."""
+        page = [{"idx": 0, "tag": "h1", "text": "My notes", "visible": True}, {"idx": 1, "tag": "button", "text": "Add", "visible": True}]
+        for kind in ("heading", "title", "h1", "label", "image", "whatever"):
+            got, _ = self.compile('"My notes" is shown', see("My notes", "My notes", kind=kind))
+            self.assertEqual([el["tag"] for _, el in E._rank_candidates(got[0], page)], ["h1"], kind)
+        got, _ = self.compile('"My notes" is shown', see("My notes", "My notes", kind="button"))
+        self.assertEqual(E._rank_candidates(got[0], page), [])
 
     def test_it_is_not_added_twice(self):
         for check, expected in (("hidden", ""), ("", BOTH), ("", '"Note saved" is gone')):
