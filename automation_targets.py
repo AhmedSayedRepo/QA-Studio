@@ -17,6 +17,7 @@ arguments, so it can be unit-tested without importing the (large) engine module.
 import os, json, re, time, hashlib
 
 import sign_in_mail
+from platform_caps import UI_MODE_FILE
 
 TARGETS = ("selenium", "playwright", "cypress")
 
@@ -209,7 +210,8 @@ _PKG_JSON = """{
 
 _PROGRESS_LAUNCHER_JAVA = r"""
 /** Runs the Selenium projects' progress window for a Playwright / Cypress run:
- *  `java QaProgressWindow.java http://127.0.0.1:<port>/` (Java 11+). It reads
+ *  `java QaProgressWindow.java http://127.0.0.1:<port>/ <folder of qa-logo.png>`
+ *  (Java 11+). It reads
  *  the run's state from support/progress.js's tiny server twice a second and
  *  closes by itself when the run ends (or the server is gone). */
 public class QaProgressWindow {
@@ -217,6 +219,7 @@ public class QaProgressWindow {
         String url = args.length > 0 ? args[0] : System.getenv("QA_PROGRESS_URL");
         if (url == null || url.isEmpty()) System.exit(2);
         if (!url.endsWith("/")) url += "/";
+        if (args.length > 1) ProgressWindow.assets = new java.io.File(args[1]);
         int seenPass = 0, seenFail = 0, seenSkip = 0, misses = 0;
         String lastCurrent = null;
         boolean started = false, wrapped = false;
@@ -482,7 +485,7 @@ function openWindow(url) {
     openBrowserWindow(url);
   };
   try {
-    child = spawn(java, [src, url], { stdio: 'ignore', windowsHide: true,
+    child = spawn(java, [src, url, __dirname], { stdio: 'ignore', windowsHide: true,
       detached: process.platform !== 'win32' });
     child.on('error', fallBack);
     child.on('exit', (code) => { if (code) fallBack(); });
@@ -495,7 +498,7 @@ function openBrowserWindow(url) {
   if (!exe) { console.log('[progress] no Edge or Chrome found - progress window skipped'); return; }
   const profile = path.join(os.tmpdir(), 'qa-studio-progress-profile');
   try {
-    child = spawn(exe, ['--app=' + url, '--window-size=460,270', '--user-data-dir=' + profile,
+    child = spawn(exe, ['--app=' + url, '--window-size=460,290', '--user-data-dir=' + profile,
       '--no-first-run', '--no-default-browser-check', '--disable-extensions'],
       { stdio: 'ignore', detached: process.platform !== 'win32' });
     child.on('error', () => { child = null; });
@@ -510,6 +513,17 @@ function closeWindow() {
     else process.kill(-child.pid);
   } catch (e) { try { child.kill(); } catch (err) { /* already closed */ } }
   child = null;
+}
+
+/** The page in QA Studio's current mode (light / dark), with its logo. */
+function dressedPage() {
+  let mode = '', logo = '';
+  try { mode = fs.readFileSync(path.join(os.homedir(), '__MODE_FILE__'), 'utf8').trim(); } catch (e) { /* light */ }
+  try { logo = fs.readFileSync(path.join(__dirname, 'qa-logo.png')).toString('base64'); } catch (e) { /* no logo */ }
+  let page = PAGE;
+  if (mode === 'dark') page = page.replace('<html>', '<html data-mode="dark">');
+  if (logo) page = page.replace('<img class="logo"', '<img class="logo" src="data:image/png;base64,' + logo + '"');
+  return page;
 }
 
 /** Opens the window; resolves with its server's port (0 when off). */
@@ -545,7 +559,7 @@ function start(total) {
       return;
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(PAGE);
+    res.end(dressedPage());
   });
   return new Promise((resolve) => {
     server.on('error', () => { server = null; resolve(0); });
@@ -592,47 +606,58 @@ function countTests(files) {
 const PAGE = [
   '<!doctype html><html><head><meta charset="utf-8"><title>QA Studio - running tests</title>',
   '<style>',
-  ':root{--bg:#111727;--card:#1c243a;--line:#303a56;--ink:#e8ecf4;--ink2:#a4adc0;--ink3:#707a91;',
-  '--teal:#22b8c7;--green:#3fb950;--red:#f85149;--grey:#76809a}',
-  'html,body{margin:0;background:var(--bg);color:var(--ink);font:13px "Segoe UI",system-ui,sans-serif;overflow:hidden}',
-  '.wrap{padding:12px 18px 14px}',
-  '.hd{display:flex;align-items:center;gap:8px}',
-  '.dot{width:8px;height:8px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 0 rgba(34,184,199,.6);animation:p 1.5s infinite}',
+  ':root{--base:#d2e3f8;--g1:#8fddf0;--g2:#b9c7fc;--g3:#9fe3ee;--g4:#d2c8f9;--veil:rgba(255,255,255,.4);--card:rgba(255,255,255,.55);',
+  '--line:rgba(255,255,255,.8);--track:rgba(143,163,191,.35);--hover:rgba(255,255,255,.47);--ink:#181a24;--ink2:#4a5166;--ink3:#5c647a;',
+  '--soft:rgba(34,184,216,.25);--softink:#0b5f75;--cyan:#19bddc;--green:#27a866;--red:#e0474d;--grey:#8fa3bf}',
+  '[data-mode=dark]{--base:#0d1530;--g1:#0b4a68;--g2:#162a6b;--g3:#0a4756;--g4:#251b5c;--veil:rgba(32,50,96,.48);--card:rgba(255,255,255,.08);',
+  '--line:rgba(255,255,255,.19);--track:rgba(255,255,255,.15);--hover:rgba(255,255,255,.12);--ink:#eaf6fb;--ink2:#c3d4e2;--ink3:#9db2c6;',
+  '--soft:rgba(34,211,238,.2);--softink:#67e8f9;--grey:#7f93a8}',
+  'html,body{height:100%}',
+  'body{margin:0;color:var(--ink);font:13px "Segoe UI",system-ui,sans-serif;overflow:hidden;background:linear-gradient(var(--veil),var(--veil)),',
+  'radial-gradient(circle at 5% 10%,var(--g1),transparent 50%),radial-gradient(circle at 62% 0,var(--g2),transparent 50%),',
+  'radial-gradient(circle at 100% 55%,var(--g3),transparent 50%),radial-gradient(circle at 50% 105%,var(--g4),transparent 50%),var(--base)}',
+  '.wrap{padding:10px 16px 14px}',
+  '.hd{display:flex;align-items:center;gap:8px;height:28px}',
+  '.logo{width:20px;height:20px}.logo:not([src]){display:none}',
+  '.dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);animation:p 1.5s infinite}',
   '.dot.ok{background:var(--green);animation:none}.dot.bad{background:var(--red);animation:none}',
-  '@keyframes p{0%{box-shadow:0 0 0 0 rgba(34,184,199,.55)}100%{box-shadow:0 0 0 9px rgba(34,184,199,0)}}',
-  '.name{font-weight:700}.st{color:var(--ink2);flex:1}',
-  '.btn{background:none;border:0;color:var(--ink2);cursor:pointer;width:28px;height:24px;border-radius:7px;font-size:14px}',
-  '.btn:hover{background:#28324c}',
-  '.lbl{margin-top:10px;font-size:10px;font-weight:700;color:var(--ink3);letter-spacing:.4px}',
+  '@keyframes p{0%{box-shadow:0 0 0 0 rgba(25,189,220,.45)}100%{box-shadow:0 0 0 7px rgba(25,189,220,0)}}',
+  '.name{font-weight:700}.st{color:var(--ink2);flex:1;font-size:12px}',
+  '.btn{background:none;border:0;color:var(--ink2);cursor:pointer;width:28px;height:24px;border-radius:8px;font-size:14px}',
+  '.btn:hover{background:var(--hover)}',
+  '.card,.stat{background:var(--card);border:1px solid var(--line);border-radius:10px}',
+  '.card{padding:11px 13px 13px;margin-top:8px}',
+  '.lbl{font-size:10px;font-weight:700;color:var(--ink3)}',
   '.cur{margin-top:4px;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
   '.meta{display:flex;justify-content:space-between;align-items:center;margin-top:10px}',
-  '.pill{font-size:11px;font-weight:700;padding:3px 10px;border-radius:11px;color:var(--teal);background:rgba(34,184,199,.18)}',
-  '.pill.firefox{color:#ff8c32;background:rgba(255,140,50,.18)}.pill.edge,.pill.msedge{color:#4296ff;background:rgba(66,150,255,.18)}',
+  '.pill{font-size:11px;font-weight:700;padding:3px 10px;border-radius:11px;color:var(--softink);background:var(--soft)}',
   '.pill:empty{display:none}',
-  '.ratio{font-weight:700;color:var(--ink2);font-size:12px}',
-  '.bar{display:flex;height:10px;border-radius:5px;background:var(--card);overflow:hidden;margin-top:8px}',
+  '.ratio{font-weight:700;color:var(--ink2);font-size:12px;white-space:pre}',
+  '.bar{display:flex;height:8px;border-radius:4px;background:var(--track);overflow:hidden;margin-top:9px}',
   '.bar i{display:block;height:100%;transition:width .3s}.bar .p{background:var(--green)}.bar .f{background:var(--red)}.bar .s{background:var(--grey)}',
-  '.chips{display:flex;gap:8px;margin-top:12px}',
-  '.chip{background:var(--card);border-radius:13px;padding:4px 11px 4px 9px;font-weight:700;font-size:12px}',
-  '.chip b{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}',
+  '.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}',
+  '.stat{padding:6px 11px 7px;font-weight:700;font-size:11px;color:var(--ink2);position:relative}',
+  '.stat b{position:absolute;right:11px;top:12px;width:7px;height:7px;border-radius:50%}',
+  '.stat span{display:block;font-size:18px;line-height:22px;color:var(--ink)}',
   '.el{margin-top:10px;font-size:11px;color:var(--ink3)}',
   '.lanes{margin-top:12px}.lanes:empty{display:none}.ln{display:flex;align-items:center;gap:8px;margin-top:6px}',
   '.ln .pill{width:58px;text-align:center}.ln .bar{flex:1;height:6px;margin-top:0}.ln .c{width:48px;text-align:right;font-weight:700;color:var(--ink2);font-size:11px}',
-  'body.compact .full{display:none}body.compact .bar{height:4px;margin-top:9px}',
+  '.slim{display:none}body.compact .full{display:none}body.compact .slim{display:flex;height:4px}',
   '</style></head><body><div class="wrap">',
-  '<div class="hd"><span class="dot" id="dot"></span><span class="name">QA Studio</span>',
+  '<div class="hd"><img class="logo" alt=""><span class="name">QA Studio</span><span class="dot" id="dot"></span>',
   '<span class="st" id="st">Running tests</span>',
   '<button class="btn" id="cmp" title="Compact view">&#8964;</button></div>',
-  '<div class="full"><div class="lbl" id="lbl">NOW RUNNING</div><div class="cur" id="cur">Starting the browser...</div>',
-  '<div class="meta"><span class="pill" id="pill"></span><span class="ratio" id="ratio"></span></div></div>',
+  '<div class="full"><div class="card"><div class="lbl" id="lbl">NOW RUNNING</div><div class="cur" id="cur">Starting the browser...</div>',
+  '<div class="meta"><span class="pill" id="pill"></span><span class="ratio" id="ratio"></span></div>',
   '<div class="bar"><i class="p" id="bp"></i><i class="f" id="bf"></i><i class="s" id="bs"></i></div>',
-  '<div class="full"><div class="chips"><span class="chip"><b style="background:var(--green)"></b><span id="np">0</span> passed</span>',
-  '<span class="chip"><b style="background:var(--red)"></b><span id="nf">0</span> failed</span>',
-  '<span class="chip"><b style="background:var(--grey)"></b><span id="ns">0</span> skipped</span></div>',
-  '<div class="lanes" id="lanes"></div>',
-  '<div class="el" id="el"></div></div></div>',
+  '<div class="lanes" id="lanes"></div></div>',
+  '<div class="stats"><div class="stat">Passed<b style="background:var(--green)"></b><span id="np">0</span></div>',
+  '<div class="stat">Failed<b style="background:var(--red)"></b><span id="nf">0</span></div>',
+  '<div class="stat">Skipped<b style="background:var(--grey)"></b><span id="ns">0</span></div></div>',
+  '<div class="el" id="el"></div></div>',
+  '<div class="bar slim"><i class="p" id="sp"></i><i class="f" id="sf"></i><i class="s" id="ss"></i></div></div>',
   '<script>',
-  'var $=function(i){return document.getElementById(i)},compact=false,full=[460,270],small=[460,110];',
+  'var $=function(i){return document.getElementById(i)},compact=false,full=[460,290],small=[460,110];',
   'function clock(ms){var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;',
   ' return (h?h+":"+(m<10?"0":""):"")+m+":"+(x<10?"0":"")+x}',
   '$("cmp").onclick=function(){compact=!compact;document.body.className=compact?"compact":"";',
@@ -641,9 +666,10 @@ const PAGE = [
   'document.querySelector(".hd").ondblclick=function(){$("cmp").onclick()};',
   'function draw(s){var t=Math.max(s.total,1),pct=Math.round(100*s.done/t);',
   ' $("bp").style.width=(100*s.passed/t)+"%";$("bf").style.width=(100*s.failed/t)+"%";$("bs").style.width=(100*s.skipped/t)+"%";',
+  ' $("sp").style.width=$("bp").style.width;$("sf").style.width=$("bf").style.width;$("ss").style.width=$("bs").style.width;',
   ' $("np").textContent=s.passed;$("nf").textContent=s.failed;$("ns").textContent=s.skipped;',
   ' $("ratio").textContent=s.done+" / "+t+"   "+pct+"%";',
-  ' var p=$("pill");p.textContent=s.browser||"";p.className="pill "+String(s.browser||"").toLowerCase().split(" ")[0];',
+  ' $("pill").textContent=s.browser||"";',
   ' var left=(!s.finished&&!s.ended&&s.done>0&&s.done<t)?"   ·   about "+clock(s.elapsed/s.done*(t-s.done))+" left":"";',
   ' $("el").textContent="Elapsed "+clock(s.elapsed)+left;',
   ' if(s.finished){$("st").textContent="Finished";$("lbl").textContent="RESULT";$("cur").textContent=s.verdict;',
@@ -655,7 +681,7 @@ const PAGE = [
   '   :compact?(s.done+" / "+t+(s.failed?"  ·  "+s.failed+" failed":"  ·  running")):"Running tests";}',
   ' var names=Object.keys(s.browsers||{}),h="";',
   ' if(names.length>1)names.forEach(function(n){var l=s.browsers[n],lt=Math.max(l.total,1);',
-  '  h+="<div class=\\"ln\\"><span class=\\"pill "+n.toLowerCase()+"\\">"+n+"</span><div class=\\"bar\\">"',
+  '  h+="<div class=\\"ln\\"><span class=\\"pill\\">"+n+"</span><div class=\\"bar\\">"',
   '   +"<i class=\\"p\\" style=\\"width:"+(100*l.passed/lt)+"%\\"></i><i class=\\"f\\" style=\\"width:"+(100*l.failed/lt)+"%\\"></i>"',
   '   +"<i class=\\"s\\" style=\\"width:"+(100*l.skipped/lt)+"%\\"></i></div><span class=\\"c\\">"+l.done+" / "+l.total+"</span></div>";});',
   ' $("lanes").innerHTML=h;',
@@ -667,7 +693,7 @@ const PAGE = [
   '</script></body></html>'].join('\n');
 
 module.exports = { start, testStarted, testDone, expect, event, wrapUp, finish, countTests, port, verdict, _state: state, _page: PAGE };
-"""
+""".replace("__MODE_FILE__", UI_MODE_FILE)
 
 _PW_PROGRESS_REPORTER_JS = r"""// Playwright reporter: feeds the progress window (support/progress.js) while the
 // tests run - which test is running in which browser, and the counts.

@@ -568,6 +568,7 @@ class QAStudio:
                         _restored_theme = store.load().get("theme")
                         if _restored_theme in ("dark", "light"):
                             T.apply_theme(_restored_theme)
+                            self._persist_theme(_restored_theme)
                             self.page.theme_mode = (
                                 ft.ThemeMode.DARK if _restored_theme == "dark"
                                 else ft.ThemeMode.LIGHT)
@@ -818,8 +819,18 @@ class QAStudio:
         The authoritative copy still lives in creds/the vault; this is purely a
         startup cache. Without it __init__ has nothing to read (the vault is
         async) and always applied "light", which is the light flash on relaunch.
-        No-op on desktop, where creds load synchronously."""
+        On desktop, where creds load synchronously, it goes into a small file
+        instead: the progress window of generated tests follows the app's mode."""
         if not platform_caps.is_mobile():
+            if mode in ("dark", "light"):
+                import os
+                try:
+                    path = os.path.join(os.path.expanduser("~"), *platform_caps.UI_MODE_FILE.split("/"))
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(mode)
+                except OSError:
+                    pass
             return
         try:
             import mobile_prefs
