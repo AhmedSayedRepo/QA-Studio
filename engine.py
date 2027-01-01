@@ -4,6 +4,7 @@ Configure provider keys in AI_CONFIG below, or pass them at runtime via set_cred
 """
 import os, re, json, base64, html as _html, requests, time
 import email_style
+from platform_caps import UI_MODE_FILE
 import sign_in_code
 import step_review
 
@@ -12363,8 +12364,12 @@ def _progress_window(pkg):
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.Point2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 /** Live progress while tests run from IntelliJ (or mvn test on a desktop):
  *  current test and browser, a progress bar split into passed / failed /
@@ -12372,21 +12377,27 @@ import java.io.File;
  *  to one line (compact), minimized to the taskbar or hidden. It never takes
  *  keyboard focus by itself, so it can't steal typing from the browser under
  *  test. progress=off (config.properties, -Dqa.progress=off or the PROGRESS
- *  environment variable) turns it off; CI and headless machines never show it. */
+ *  environment variable) turns it off; CI and headless machines never show it.
+ *  It looks like QA Studio and follows its light / dark mode. */
 public final class ProgressWindow {
-    private static final Color BG = new Color(17, 23, 39), CARD = new Color(28, 36, 58),
-        LINE = new Color(48, 58, 86), INK = new Color(232, 236, 244), INK2 = new Color(164, 173, 192),
-        INK3 = new Color(112, 122, 145), TEAL = new Color(34, 184, 199), GREEN = new Color(63, 185, 80),
-        RED = new Color(248, 81, 73), GREY = new Color(118, 128, 150), HOVER = new Color(40, 50, 76);
-    private static final int W = 430;
+    // QA Studio's own colours (theme.py); colours() picks the light or dark set.
+    private static final Color GREEN = new Color(39, 168, 102), RED = new Color(224, 71, 77),
+        CYAN = new Color(25, 189, 220);
+    private static boolean dark;
+    private static Color INK, INK2, INK3, CARD, CARD_LINE, TRACK, EDGE, HOVER, SOFT, SOFT_INK, GREY;
+    /** Where qa-logo.png is. */
+    static File assets = new File("src/test/resources");
+    private static final int W = 430, IN = W - 60, ARC = 28;      // IN: text width inside the card
 
     private static JFrame frame;
     private static JPanel body;
     private static JLabel status, heading, current, ratio, elapsed;
     private static Pill browser;
-    private static Chip cPass, cFail, cSkip;
+    private static Stat cPass, cFail, cSkip;
     private static Bar bar, slim;
     private static Dot dot;
+    private static BufferedImage logo;
+    private static boolean smooth;
     private static IconButton collapseBtn;
     private static Timer ticker;
     private static boolean compact, finished, wrapping;
@@ -12419,7 +12430,7 @@ public final class ProgressWindow {
         synchronized (ProgressWindow.class) { ended = 0; }    // more tests than expected: the clock runs on
         SwingUtilities.invokeLater(() -> {
             if (frame == null) return;
-            fit(current, name, W - 36);
+            fit(current, name, IN);
             browser.set(browserName);
         });
     }
@@ -12479,7 +12490,7 @@ public final class ProgressWindow {
             if (ticker != null) ticker.stop();
             refresh();
             heading.setText("ALL TESTS RAN");
-            fit(current, "Writing the report...", W - 36);
+            fit(current, "Writing the report...", IN);
         });
     }
 
@@ -12496,7 +12507,7 @@ public final class ProgressWindow {
                 refresh();
                 status.setText("Finished");
                 heading.setText("RESULT");
-                fit(current, verdict, W - 36);
+                fit(current, verdict, IN);
                 dot.color = failed > 0 ? RED : GREEN;
                 dot.repaint();
                 Timer close = new Timer(1500, e -> { if (frame != null) { frame.dispose(); frame = null; } });
@@ -12507,8 +12518,56 @@ public final class ProgressWindow {
     }
 
     // ---------------------------------------------------------------- UI
+    /** The mode QA Studio is in: it keeps it in a small file of its own. */
+    private static boolean darkMode() {
+        try {
+            File f = new File(System.getProperty("user.home"), "__MODE_FILE__");
+            return "dark".equals(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim());
+        } catch (Exception e) { return false; }
+    }
+
+    private static void colours() {
+        dark = darkMode();
+        INK = new Color(dark ? 0xEAF6FB : 0x181A24);
+        INK2 = new Color(dark ? 0xC3D4E2 : 0x4A5166);
+        INK3 = new Color(dark ? 0x9DB2C6 : 0x5C647A);
+        CARD = new Color(255, 255, 255, dark ? 20 : 140);
+        CARD_LINE = new Color(255, 255, 255, dark ? 48 : 204);
+        TRACK = dark ? new Color(255, 255, 255, 38) : new Color(143, 163, 191, 90);
+        EDGE = new Color(255, 255, 255, dark ? 69 : 242);
+        HOVER = new Color(255, 255, 255, dark ? 31 : 120);
+        SOFT = dark ? new Color(34, 211, 238, 51) : new Color(34, 184, 216, 64);
+        SOFT_INK = new Color(dark ? 0x67E8F9 : 0x0B5F75);
+        GREY = new Color(dark ? 0x7F93A8 : 0x8FA3BF);
+    }
+
+    /** The soft picture behind QA Studio's dialogs, painted once per size. */
+    private static BufferedImage backdrop(int w, int h) {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setColor(new Color(dark ? 0x0D1530 : 0xD2E3F8));
+        g.fillRect(0, 0, w, h);
+        glow(g, w, h, 0.05, 0.10, dark ? 0x0B4A68 : 0x8FDDF0);
+        glow(g, w, h, 0.62, 0.00, dark ? 0x162A6B : 0xB9C7FC);
+        glow(g, w, h, 1.00, 0.55, dark ? 0x0A4756 : 0x9FE3EE);
+        glow(g, w, h, 0.50, 1.05, dark ? 0x251B5C : 0xD2C8F9);
+        g.setPaint(dark ? new GradientPaint(0, 0, new Color(42, 66, 116, 120), w, h, new Color(15, 27, 62, 130))
+                        : new GradientPaint(0, 0, new Color(255, 255, 255, 120), w, h, new Color(239, 246, 255, 90)));
+        g.fillRect(0, 0, w, h);
+        g.dispose();
+        return img;
+    }
+
+    private static void glow(Graphics2D g, int w, int h, double x, double y, int rgb) {
+        Color c = new Color(rgb);
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(w * x, h * y), w * 0.5f, new float[] {0f, 1f},
+            new Color[] {c, new Color(c.getRed(), c.getGreen(), c.getBlue(), 0)}));
+        g.fillRect(0, 0, w, h);
+    }
+
     private static void build() {
         try {
+            colours();
             frame = new JFrame("QA Studio - running tests");
             frame.setUndecorated(true);
             frame.setAlwaysOnTop(true);
@@ -12516,17 +12575,31 @@ public final class ProgressWindow {
             frame.setFocusableWindowState(false);
             frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
             try {
-                File logo = new File("src/test/resources/qa-logo.png");
-                if (logo.isFile()) frame.setIconImage(new ImageIcon(logo.getPath()).getImage());
+                File f = new File(assets, "qa-logo.png");
+                if (f.isFile()) { logo = javax.imageio.ImageIO.read(f); frame.setIconImage(logo); }
             } catch (Exception ignored) { }
+            // Smooth round corners where the system can do it, a cut shape elsewhere.
+            smooth = frame.getGraphicsConfiguration().getDevice()
+                .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)
+                && frame.getGraphicsConfiguration().isTranslucencyCapable();
+            if (smooth) frame.setBackground(new Color(0, 0, 0, 0));
 
             JPanel root = new JPanel(new BorderLayout()) {
+                private BufferedImage back;
                 @Override protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = aa(g);
-                    g2.setColor(BG);
-                    g2.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
-                    g2.setColor(LINE);
-                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 18, 18);
+                    int w = getWidth(), h = getHeight();
+                    if (back == null || back.getWidth() != w || back.getHeight() != h) back = backdrop(w, h);
+                    Graphics2D g2 = (Graphics2D) aa(g).create();      // g itself too: the labels are drawn with it
+                    if (smooth) {
+                        g2.setComposite(AlphaComposite.Clear);
+                        g2.fillRect(0, 0, w, h);
+                        g2.setComposite(AlphaComposite.SrcOver);
+                    }
+                    g2.setPaint(new TexturePaint(back, new Rectangle(0, 0, w, h)));
+                    g2.fill(new RoundRectangle2D.Double(0, 0, w, h, ARC, ARC));
+                    g2.setColor(EDGE);
+                    g2.draw(new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, ARC - 1, ARC - 1));
+                    g2.dispose();
                 }
             };
             root.setOpaque(false);
@@ -12535,7 +12608,7 @@ public final class ProgressWindow {
             body = new JPanel();
             body.setOpaque(false);
             body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-            body.setBorder(BorderFactory.createEmptyBorder(2, 18, 16, 18));
+            body.setBorder(BorderFactory.createEmptyBorder(2, 16, 14, 16));
             heading = label("NOW RUNNING", Font.BOLD, 10f, INK3);
             current = label("Starting the browser...", Font.BOLD, 14f, INK);
             browser = new Pill();
@@ -12543,17 +12616,21 @@ public final class ProgressWindow {
             JPanel meta = row();
             meta.add(browser, BorderLayout.WEST);
             meta.add(ratio, BorderLayout.EAST);
-            bar = new Bar(10);
-            cPass = new Chip(GREEN, "passed");
-            cFail = new Chip(RED, "failed");
-            cSkip = new Chip(GREY, "skipped");
-            JPanel chips = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            chips.setOpaque(false);
-            chips.add(cPass);
-            chips.add(Box.createHorizontalStrut(8));
-            chips.add(cFail);
-            chips.add(Box.createHorizontalStrut(8));
-            chips.add(cSkip);
+            bar = new Bar(8);
+            cPass = new Stat(GREEN, "Passed");
+            cFail = new Stat(RED, "Failed");
+            cSkip = new Stat(GREY, "Skipped");
+            JPanel stats = new JPanel(new GridLayout(1, 3, 8, 0));
+            stats.setOpaque(false);
+            stats.add(cPass);
+            stats.add(cFail);
+            stats.add(cSkip);
+            JPanel card = new JPanel() {
+                @Override protected void paintComponent(Graphics g) { glass(aa(g), getWidth(), getHeight()); }
+            };
+            card.setOpaque(false);
+            card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+            card.setBorder(BorderFactory.createEmptyBorder(12, 14, 14, 14));
             elapsed = label(" ", Font.PLAIN, 11f, INK3);
             lanes = new JPanel();
             lanes.setOpaque(false);
@@ -12563,23 +12640,24 @@ public final class ProgressWindow {
             lanesTitle.setAlignmentX(0f);
             lanes.add(Box.createVerticalStrut(12));
             lanes.add(lanesTitle);
-            for (JComponent c : new JComponent[] {heading, current, meta, bar, chips, lanes, elapsed}) c.setAlignmentX(0f);
-            body.add(heading);
-            body.add(Box.createVerticalStrut(4));
-            body.add(current);
-            body.add(Box.createVerticalStrut(10));
-            body.add(meta);
+            for (JComponent c : new JComponent[] {heading, current, meta, bar, lanes, card, stats, elapsed}) c.setAlignmentX(0f);
+            card.add(heading);
+            card.add(Box.createVerticalStrut(4));
+            card.add(current);
+            card.add(Box.createVerticalStrut(10));
+            card.add(meta);
+            card.add(Box.createVerticalStrut(9));
+            card.add(bar);
+            card.add(lanes);
+            body.add(card);
             body.add(Box.createVerticalStrut(8));
-            body.add(bar);
-            body.add(Box.createVerticalStrut(12));
-            body.add(chips);
-            body.add(lanes);
+            body.add(stats);
             body.add(Box.createVerticalStrut(10));
             body.add(elapsed);
             root.add(body, BorderLayout.CENTER);
 
             slim = new Bar(4);
-            slim.setBorder(BorderFactory.createEmptyBorder(0, 14, 10, 14));
+            slim.setBorder(BorderFactory.createEmptyBorder(0, 16, 12, 16));
             slim.setVisible(false);
             root.add(slim, BorderLayout.SOUTH);
 
@@ -12605,12 +12683,13 @@ public final class ProgressWindow {
     private static JPanel header() {
         JPanel h = new JPanel(new BorderLayout());
         h.setOpaque(false);
-        h.setBorder(BorderFactory.createEmptyBorder(10, 16, 8, 8));
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        h.setBorder(BorderFactory.createEmptyBorder(10, 10, 8, 10));
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
         left.setOpaque(false);
+        if (logo != null) left.add(new Logo());
+        left.add(label("QA Studio", Font.BOLD, 13f, INK));
         dot = new Dot();
         left.add(dot);
-        left.add(label("QA Studio", Font.BOLD, 13f, INK));
         status = label("Running tests", Font.PLAIN, 12f, INK2);
         left.add(status);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
@@ -12714,7 +12793,8 @@ public final class ProgressWindow {
     }
 
     private static void round() {
-        try { frame.setShape(new RoundRectangle2D.Double(0, 0, frame.getWidth(), frame.getHeight(), 18, 18)); }
+        if (smooth) return;
+        try { frame.setShape(new RoundRectangle2D.Double(0, 0, frame.getWidth(), frame.getHeight(), ARC, ARC)); }
         catch (Throwable ignored) { }
     }
 
@@ -12766,6 +12846,14 @@ public final class ProgressWindow {
         return l;
     }
 
+    /** A see-through card, like the ones in QA Studio. */
+    private static void glass(Graphics2D g, int w, int h) {
+        g.setColor(CARD);
+        g.fill(new RoundRectangle2D.Double(0, 0, w, h, 20, 20));
+        g.setColor(CARD_LINE);
+        g.draw(new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, 19, 19));
+    }
+
     private static JPanel row() {
         JPanel p = new JPanel(new BorderLayout());
         p.setOpaque(false);
@@ -12791,20 +12879,20 @@ public final class ProgressWindow {
         private int t = 1, p, f, s;
         Bar(int h) {
             this.h = h;
-            setPreferredSize(new Dimension(W - 36, h));
+            setPreferredSize(new Dimension(IN, h));
             setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
         }
         void set(int t, int p, int f, int s) { this.t = Math.max(t, 1); this.p = p; this.f = f; this.s = s; repaint(); }
         @Override public Dimension getPreferredSize() {
             Insets in = getInsets();
-            return new Dimension(W - 36, h + in.top + in.bottom);
+            return new Dimension(IN, h + in.top + in.bottom);
         }
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = aa(g.create());
             Insets in = getInsets();
             int x = in.left, y = in.top, w = getWidth() - in.left - in.right;
             Shape track = new RoundRectangle2D.Double(x, y, w, h, h, h);
-            g2.setColor(CARD);
+            g2.setColor(TRACK);
             g2.fill(track);
             g2.clip(track);
             int cx = x;
@@ -12820,37 +12908,50 @@ public final class ProgressWindow {
         }
     }
 
-    /** "12 passed" with a coloured dot on a rounded background. */
-    private static final class Chip extends JComponent {
+    /** One count as a small card: its name and dot, the number under them. */
+    private static final class Stat extends JComponent {
         private final Color color;
         private final String word;
-        private String text = "";
-        Chip(Color color, String word) { this.color = color; this.word = word; setFont(font(Font.BOLD, 12f)); set(0); }
-        void set(int n) { text = n + " " + word; revalidate(); repaint(); }
-        @Override public Dimension getPreferredSize() {
-            return new Dimension(getFontMetrics(getFont()).stringWidth(text) + 34, 26);
+        private int n;
+        Stat(Color color, String word) {
+            this.color = color;
+            this.word = word;
+            setPreferredSize(new Dimension(100, 54));
         }
+        void set(int n) { this.n = n; repaint(); }
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = aa(g);
-            g2.setColor(CARD);
-            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 13, 13);
+            glass(g2, getWidth(), getHeight());
             g2.setColor(color);
-            g2.fillOval(11, getHeight() / 2 - 4, 8, 8);
-            g2.setColor(INK);
-            FontMetrics fm = g2.getFontMetrics();
-            g2.drawString(text, 25, (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
+            g2.fillOval(getWidth() - 18, 13, 7, 7);
+            g2.setFont(font(Font.BOLD, 11f));
+            g2.setColor(INK2);
+            g2.drawString(word, 12, 20);
+            g2.setFont(font(Font.BOLD, 18f));
+            g2.setColor(n > 0 ? INK : INK3);
+            g2.drawString(String.valueOf(n), 12, 43);
         }
+    }
+
+    /** QA Studio's mark. */
+    private static final class Logo extends JComponent {
+        Logo() { setPreferredSize(new Dimension(22, 20)); }
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = aa(g);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g2.drawImage(small, 0, -1, 22, 22, null);
+        }
+        // Halved step by step first: one big jump from 300 px looks jagged.
+        private final Image small = logo.getScaledInstance(66, 66, Image.SCALE_SMOOTH);
+        { new ImageIcon(small); }        // waits until it is ready
     }
 
     /** Browser name badge (Chrome / Firefox / Edge). */
     private static final class Pill extends JComponent {
         private String text = "";
-        private Color color = TEAL;
         Pill() { setFont(font(Font.BOLD, 11f)); }
         void set(String name) {
             text = name == null ? "" : name;
-            String n = text.toLowerCase();
-            color = n.contains("firefox") ? new Color(255, 140, 50) : n.contains("edge") ? new Color(66, 150, 255) : TEAL;
             revalidate();
             repaint();
         }
@@ -12860,9 +12961,9 @@ public final class ProgressWindow {
         @Override protected void paintComponent(Graphics g) {
             if (text.isEmpty()) return;
             Graphics2D g2 = aa(g);
-            g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 46));
+            g2.setColor(SOFT);
             g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
-            g2.setColor(color);
+            g2.setColor(SOFT_INK);
             FontMetrics fm = g2.getFontMetrics();
             g2.drawString(text, 10, (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
         }
@@ -12870,7 +12971,7 @@ public final class ProgressWindow {
 
     /** Status dot: pulses while running, green / red when finished. */
     private static final class Dot extends JComponent {
-        Color color = TEAL;
+        Color color = CYAN;
         Dot() { setPreferredSize(new Dimension(12, 18)); }
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = aa(g);
@@ -12904,7 +13005,7 @@ public final class ProgressWindow {
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = aa(g);
             if (getModel().isRollover()) {
-                g2.setColor("close".equals(kind) ? new Color(120, 40, 46) : HOVER);
+                g2.setColor("close".equals(kind) ? new Color(224, 71, 77, 70) : HOVER);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
             }
             g2.setColor(INK2);
@@ -12919,7 +13020,7 @@ public final class ProgressWindow {
         }
     }
 }
-""".replace("__PKG__", pkg)
+""".replace("__PKG__", pkg).replace("__MODE_FILE__", UI_MODE_FILE)
 
 def _video_recorder(pkg):
     """Selenium has no video recorder: this one keeps a screenshot after every

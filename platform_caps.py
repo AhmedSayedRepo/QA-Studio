@@ -97,6 +97,11 @@ def app_data_dir():
     return os.path.join(os.path.expanduser("~"), ".qa_tool")
 
 
+# The app's light / dark mode on desktop, under the user's home. The progress
+# window of the generated test projects reads it, so it follows the app.
+UI_MODE_FILE = ".qa_tool/ui-mode.txt"
+
+
 def export_base_dir():
     """Base directory for generated export files (Regression/Sprint/Task
     Manager/AI Usage reports all build `<base>/QA Studio/<kind>/…`).
