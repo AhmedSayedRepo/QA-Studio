@@ -704,43 +704,44 @@ def _tm_export_json(app, res):
 
 def _tm_export_xlsx(app, res):
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+    import excel_style as X
+    from email_style import status_colors
     from datetime import datetime as _dt
     wb = Workbook()
     ws = wb.active
     ws.title = "Task Report"
-    head = Font(bold=True, color="FFFFFF", name="Segoe UI")
-    fill = PatternFill("solid", fgColor="3A57D6")
-    thin = Border(*[Side(style="thin", color="E6E8F1")] * 4)
-    _AR = Alignment(horizontal="right", vertical="center")
+    X.start(ws)
+    kinds = ["text", "text", "text", "center", "number", "number"]
+    formats = {5: X.HOURS, 6: X.HOURS}
     r = 1
     for k, v in (("Project", app.project), ("Sprint", res.get("iteration", "")),
                  ("Assigned to", res.get("assignee_name") or res.get("assignee", "")),
                  ("Generated", _dt.now().strftime("%Y-%m-%d %H:%M"))):
-        ws.cell(r, 1, k).font = Font(bold=True)
+        ws.cell(r, 1, k)
         ws.cell(r, 2, v)
         r += 1
+    X.info(ws, r - 1, len(kinds))
     r += 1
     cols = ["Task ID", "Title", "Story", "State", "Original Estimate (h)", "Completed Work (h)"]
     for c, name in enumerate(cols, 1):
-        cell = ws.cell(r, c, name)
-        cell.font = head
-        cell.fill = fill
+        ws.cell(r, c, name)
+    X.header(ws, r, kinds)
+    head_row = r
     r += 1
     for t in res.get("tasks", []):
         vals = [t["id"], t["title"], t.get("parent_title") or "", t["state"],
                 t["original_estimate"], t["completed_work"]]
         for c, v in enumerate(vals, 1):
-            cell = ws.cell(r, c, v)
-            cell.border = thin
-            if c in (1, 5, 6):
-                cell.alignment = _AR
+            ws.cell(r, c, v)
+        X.body(ws, r, kinds, formats, muted=(3,))
+        X.link(ws.cell(r, 1), backend_setup.item_url(app, t["id"]))
+        X.chip(ws.cell(r, 4), status_colors(t["state"]))
         r += 1
-    ws.cell(r, 4, "TOTAL").font = Font(bold=True)
-    ws.cell(r, 5, res.get("total_original_estimate", 0)).font = Font(bold=True)
-    ws.cell(r, 6, res.get("total_completed_work", 0)).font = Font(bold=True)
-    for c, w in zip("ABCDEF", [10, 46, 30, 14, 20, 20]):
-        ws.column_dimensions[c].width = w
+    ws.cell(r, 4, "TOTAL")
+    ws.cell(r, 5, res.get("total_original_estimate", 0))
+    ws.cell(r, 6, res.get("total_completed_work", 0))
+    X.total(ws, r, kinds, formats)
+    X.finish(ws, head_row, r - 1, [(14, 20), (30, 60), (24, 46), (14, 24), (16, 24), (16, 24)])
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".xlsx")
     E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)

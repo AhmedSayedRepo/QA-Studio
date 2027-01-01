@@ -7121,25 +7121,6 @@ def build_automation_report_email(target, summary, stats, project_dir=None, git_
         preheader_html=_automation_preheader(word, stats))
 
 
-def _sprint_state_colors(state):
-    """(text, background) of a status, in the emails and the attached page."""
-    S = email_style
-    s = (state or "").lower()
-    # The families of sprint_titles.status_dot_color, in tones that read on a light page.
-    for names, colors in (
-            (("done", "closed", "completed", "resolved", "accepted"), (S.GREEN, S.GREEN_SOFT)),
-            (("released",), ("#0F766E", "#D9F2EE")),
-            (("active", "in progress", "committed", "doing", "in development"), (S.BRAND_INK, S.BRAND_SOFT)),
-            (("new", "to do", "proposed", "open"), ("#4F56C9", "#E6E8FC")),
-            (("in qa", "testing", "in test", "in review", "code review"), ("#6D43C9", "#EDE7FB")),
-            (("in uat", "uat"), ("#2563C9", "#E0EBFD")),
-            (("dropped", "rejected", "won't fix", "cancelled", "canceled", "removed"), (S.RED, S.RED_SOFT)),
-            (("reopened", "re-opened"), ("#B42B76", "#FBE4F0"))):
-        if s in names:
-            return colors
-    return (S.INK2, "#E4E8F0")
-
-
 def _sprint_item_cell(title, ident, url):
     """A story or a bug: its title, and its id under it, both links when there is a url."""
     S = email_style
@@ -7155,7 +7136,7 @@ def _sprint_item_cell(title, ident, url):
 
 def _sprint_state_cell(state):
     S = email_style
-    return S.cell(S.pill(state, *_sprint_state_colors(state)) if state else "", "right", extra="white-space:nowrap")
+    return S.cell(S.pill(state, *email_style.status_colors(state)) if state else "", "right", extra="white-space:nowrap")
 
 
 def _sprint_stories_table(data, stories):
@@ -7187,7 +7168,7 @@ def _sprint_summary_parts(data):
                ("Stories", data.get("total_stories", 0), S.BRAND_INK, ""),
                ("Test cases", data.get("total_test_cases", 0), S.GREEN, ""), ("Statuses", len(by_state), S.INK, "")])
            + "</td></tr>")
-    cards = S.cards([(st, int(cnt), *_sprint_state_colors(st))
+    cards = S.cards([(st, int(cnt), *email_style.status_colors(st))
                      for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])]) if by_state else ""
     footer = email_footer_html(meta_html=_email_org_line(data.get("org", AZURE_ORG), data.get("project", "")))
     return top, cards, S.footer(footer)
@@ -7234,7 +7215,7 @@ def build_sprint_summary_page(data):
     opened = len(stories) <= 30
     body = S.fold("Status breakdown", cards) if cards else ""
     for state, items in sorted(groups.items(), key=lambda g: -len(g[1])):
-        body += S.fold(S.pill(state or "No status", *_sprint_state_colors(state)),
+        body += S.fold(S.pill(state or "No status", *email_style.status_colors(state)),
                        _sprint_stories_table(data, items), len(items), opened)
     if bugs:
         rows = "".join("<tr>" + _sprint_item_cell(b.get("title", ""), b.get("id", ""), b.get("url", ""))
@@ -7416,19 +7397,18 @@ def xlsx_literal_strings(wb):
 
 def export_usage_xlsx(report):
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    import excel_style as X
     wb = Workbook()
     ws = wb.active
     ws.title = "AI Usage"
-    head = Font(bold=True, color="FFFFFF", name="Segoe UI")
-    fill = PatternFill("solid", fgColor="3A57D6")
-    thin = Border(*[Side(style="thin", color="E6E8F1")] * 4)
+    X.start(ws)
+    kinds = ["text"] * 5 + ["number"] * 4
+    formats = {6: X.NUMBER, 7: X.NUMBER, 8: X.NUMBER, 9: X.MONEY}
     cols = ["Date", "User", "Provider", "Model", "Module", "Calls", "Input Tokens",
             "Output Tokens", "Cost (USD)"]
     for c, name in enumerate(cols, 1):
-        cell = ws.cell(1, c, name)
-        cell.font = head; cell.fill = fill; cell.border = thin
-        cell.alignment = Alignment(horizontal="center")
+        ws.cell(1, c, name)
+    X.header(ws, 1, kinds)
     r = 2
     for row in report["rows"]:
         vals = [row.get("date_range", row["date"]), row["user"], row["provider"], row["model"],
@@ -7436,20 +7416,22 @@ def export_usage_xlsx(report):
                 row["input_tokens"], row["output_tokens"],
                 (round(row["cost_usd"], 4) if row["cost_usd"] is not None else "—")]
         for c, v in enumerate(vals, 1):
-            ws.cell(r, c, v).border = thin
+            ws.cell(r, c, v)
+        X.body(ws, r, kinds, formats)
         r += 1
+    last = r - 1
     t = report["totals"]
-    ws.cell(r, 5, "TOTAL").font = Font(bold=True)
+    ws.cell(r, 5, "TOTAL")
     for c, v in ((6, t["calls"]), (7, t["input_tokens"]), (8, t["output_tokens"]),
                  (9, t["cost_usd"])):
-        cell = ws.cell(r, c, v)
-        cell.font = Font(bold=True)
+        ws.cell(r, c, v)
+    X.total(ws, r, kinds, formats)
     if report.get("unpriced_calls"):
         r += 2
         ws.cell(r, 1, f"{report['unpriced_calls']} call(s) use a model with no "
                        "published price and are excluded from the cost total above.")
-    for c, w in zip("ABCDEFGHI", (26, 28, 12, 22, 22, 8, 13, 13, 12)):
-        ws.column_dimensions[c].width = w
+        X.note(ws, ws.cell(r, 1))
+    X.finish(ws, 1, last, [(14, 36), (22, 40), (12, 20), (16, 36), (16, 34), (10, 14), (16, 18), (16, 18), (14, 16)])
     p = os.path.join(_usage_out_dir(), _usage_stamp(report) + ".xlsx")
     xlsx_literal_strings(wb)
     wb.save(p)

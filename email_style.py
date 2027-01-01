@@ -106,6 +106,24 @@ def pill(text, fg=BRAND_INK, bg=BRAND_SOFT):
             f"color:{fg};background:{bg}'>{_MSO_GAP}{esc(text)}{_MSO_GAP}</span>")
 
 
+def status_colors(state):
+    """(text, background) of a story or task status."""
+    s = (state or "").lower()
+    # The families of sprint_titles.status_dot_color, in tones that read on a light page.
+    for names, colors in (
+            (("done", "closed", "completed", "resolved", "accepted"), (GREEN, GREEN_SOFT)),
+            (("released",), ("#0F766E", "#D9F2EE")),
+            (("active", "in progress", "committed", "doing", "in development"), (BRAND_INK, BRAND_SOFT)),
+            (("new", "to do", "proposed", "open"), ("#4F56C9", "#E6E8FC")),
+            (("in qa", "testing", "in test", "in review", "code review"), ("#6D43C9", "#EDE7FB")),
+            (("in uat", "uat"), ("#2563C9", "#E0EBFD")),
+            (("dropped", "rejected", "won't fix", "cancelled", "canceled", "removed"), (RED, RED_SOFT)),
+            (("reopened", "re-opened"), ("#B42B76", "#FBE4F0"))):
+        if s in names:
+            return colors
+    return (INK2, "#E4E8F0")
+
+
 def hero(title_html, sub_html="", pill_html="", color=INK):
     return (f"<tr><td style='padding:22px 28px 0'>{pill_html}"
             f"<div style='font-size:24px;font-weight:700;letter-spacing:-.3px;line-height:1.25;color:{color};"
