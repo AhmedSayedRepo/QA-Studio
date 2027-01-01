@@ -3172,7 +3172,13 @@ def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_o
     # this with the authoritative selection so the dropdown's checkboxes + header
     # untick in place (no full render, and correct even while the panel is open).
     if app is not None and sync_key is not None:
-        def _sync_selected(new_keys):
+        def _sync_selected(new_keys, has_value=False):
+            nonlocal invalid
+            if invalid and has_value:
+                # a required field that now has a value is no longer an error
+                invalid = False
+                field_container.border = ft.Border.all(
+                    1, T.VIOLET if panel_wrap.visible else T.BORDER)
             new = {str(k) for k in (new_keys or [])}
             sel.clear()
             sel.update(new)
@@ -3584,7 +3590,7 @@ def _email_recipient_picker_body(app, state_key, *, is_open_key, sync_key, heigh
 
 
 def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
-                         invalid=False, on_change=None):
+                         invalid=False, on_change=None, fill=False):
     """Searchable multiselect for tester/resource names — same pattern as
     email_recipient_picker (and sourced from the SAME Azure DevOps project
     member directory), so 'Assign to Tester' gets a person's EXACT display
@@ -3600,6 +3606,8 @@ def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
     on_change  — optional callable invoked after every mutation (add/remove/
                  toggle/select-all/clear), for the caller's own side effects
                  (e.g. resetting a "calculated" flag, enabling a button).
+    fill       — stretch the type-a-name field to the picker's width, for a
+                 narrow card where its hint would be cut short.
     """
     def _get_list():
         return list(getattr(app, list_key, None) or [])
@@ -3646,7 +3654,7 @@ def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
     count_text = ft.Text(strings.t("reg_resource_count", n=len(sel_list)), size=11, color=T.INK_3,
                          weight=ft.FontWeight.BOLD, visible=bool(sel_list))
 
-    def _rebuild_chips():
+    def _rebuild_chips(changed=False):
         cur = _get_list()
         chips = []
         for nm in cur:
@@ -3672,12 +3680,12 @@ def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
             chips.append(_clear_chip(_clear_all))
         chip_row.controls = chips
         chip_wrap.visible = bool(cur)
-        count_text.value = f"{len(cur)} resource(s)"
+        count_text.value = strings.t("reg_resource_count", n=len(cur))
         count_text.visible = bool(cur)
         _sync = (getattr(app, "_dd_syncers", {}) or {}).get(sync_key)
         if _sync:
             try:
-                _sync([n for n in cur if n in member_names])
+                _sync([n for n in cur if n in member_names], has_value=changed and bool(cur))
             except Exception:
                 pass
         try:
@@ -3687,7 +3695,7 @@ def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
 
     def _mutate(cur):
         _set_list(cur)
-        _rebuild_chips()
+        _rebuild_chips(changed=True)
         if on_change:
             try:
                 on_change()
@@ -3753,12 +3761,14 @@ def resource_name_picker(app, list_key, *, is_open_key, sync_key, height=220,
         text_size=12.5, dense=True, border_color=T.BORDER,
         focused_border_color=T.VIOLET, border_radius=T.R_SM,
         content_padding=ft.Padding.symmetric(vertical=8, horizontal=10),
-        on_submit=_add_custom, on_blur=_add_custom)
+        on_submit=_add_custom, on_blur=_add_custom, expand=fill or None)
+    custom_field = hover_field(custom_tf)
 
     _rebuild_chips()   # populate initial chip state
     return ft.Column([
         picker,
-        ft.Container(hover_field(custom_tf), padding=ft.Padding.only(top=8)),
+        ft.Container(ft.Row([custom_field], spacing=0) if fill else custom_field,
+                     padding=ft.Padding.only(top=8)),
         chip_wrap,
         count_text,
     ], spacing=0, tight=True)
@@ -5537,36 +5547,11 @@ def screen(app):
         app._reg_export_msg = app._reg_calc_msg = None
         app.render()
 
-    def _add_name(e):
-        raw = (name_field.value or "")
-        # accept several names at once, separated by commas (or newlines)
-        for piece in re.split(r"[,\n]+", raw):
-            nm = piece.strip()
-            if nm and nm not in app._reg_res_names:
-                app._reg_res_names.append(nm)
-        name_field.value = ""
+    def _res_changed():
+        # Called by resource_name_picker after every change to the people list.
         app._reg_export_msg = None
-        if app._reg_res_names and getattr(app, "_reg_res_invalid", False):
+        if app._reg_res_names:
             app._reg_res_invalid = False
-            name_field.border_color = T.BORDER
-        try:   # in-place update keeps the scroll position (full render snaps to top)
-            name_chips.controls = [_res_chip(n, (lambda e, x=n: _remove_name(x)))
-                                   for n in app._reg_res_names]
-            name_chips_wrap.visible = bool(app._reg_res_names)
-            name_chips_wrap.update(); name_field.update()
-        except Exception:
-            app.render()
-
-    def _remove_name(nm):
-        app._reg_res_names = [n for n in app._reg_res_names if n != nm]
-        app._reg_export_msg = None
-        try:
-            name_chips.controls = [_res_chip(n, (lambda e, x=n: _remove_name(x)))
-                                   for n in app._reg_res_names]
-            name_chips_wrap.visible = bool(app._reg_res_names)
-            name_chips_wrap.update()
-        except Exception:
-            app.render()
 
     def _on_count(e):
         v = (count_field.value or "").strip()
@@ -6225,36 +6210,10 @@ def screen(app):
                       else T.BORDER), focused_border_color=T.VIOLET,
         border_radius=T.R,
         content_padding=ft.Padding.symmetric(vertical=12, horizontal=10))
-    name_field = ft.TextField(
-        hint_text=strings.t("reg_type_name"), on_submit=_add_name, on_blur=_add_name,
-        expand=True, text_size=13,
-        border_color=(T.RED if getattr(app, "_reg_res_invalid", False) else T.BORDER),
-        focused_border_color=T.VIOLET,
-        border_radius=T.R,
-        content_padding=ft.Padding.symmetric(vertical=12, horizontal=10))
-    def _res_chip(nm, on_close):
-        init, col = _av(nm)
-        return ft.Container(
-            ft.Row([
-                ft.Container(ft.Text(init, size=10, weight=ft.FontWeight.BOLD,
-                                     color="#FFFFFF"),
-                             width=20, height=20, bgcolor=col, border_radius=20,
-                             alignment=ft.Alignment.CENTER),
-                ft.Text(nm, size=12.5, weight=ft.FontWeight.BOLD, color=T.INK),
-                ft.GestureDetector(
-                    content=ft.Icon(ft.Icons.CLOSE, size=12, color=T.INK_3),
-                    on_tap=on_close, mouse_cursor=ft.MouseCursor.CLICK)],
-               spacing=7, tight=True),
-            padding=ft.Padding.only(left=5, right=9, top=4, bottom=4),
-            bgcolor=T.CARD_2, border_radius=999,
-            border=ft.Border.all(1, T.BORDER_2),
-            on_hover=_chip_hover, animate_scale=120)
-
-    name_chips = ft.Row(
-        [_res_chip(n, (lambda e, x=n: _remove_name(x))) for n in app._reg_res_names],
-        wrap=True, spacing=8, run_spacing=8)
-    name_chips_wrap = ft.Container(name_chips, padding=ft.Padding.only(top=10),
-                                   visible=bool(app._reg_res_names))
+    # Same people picker as the Sprint Plan (one shared control).
+    resource_picker = resource_name_picker(
+        app, "_reg_res_names", is_open_key="_reg_res_open", sync_key="reg_resources",
+        invalid=getattr(app, "_reg_res_invalid", False), on_change=_res_changed, fill=True)
 
     warn = ft.Container()
     if mismatch:
@@ -6262,8 +6221,7 @@ def screen(app):
                strings.t("reg_fewer_names")
         warn = ft.Container(
             ft.Row([ft.Icon(ft.Icons.WARNING_AMBER, size=15, color=T.AMBER),
-                    ft.Text(f"You set {count} resource(s) but added {len(names)} "
-                            f"name(s) — {more}. Match them to export.",
+                    ft.Text(strings.t("reg_mismatch", count=count, names=len(names), more=more),
                             size=12, color=T.AMBER, weight=ft.FontWeight.W_500,
                             expand=True)], spacing=8),
             padding=10, bgcolor=T.AMBER_SOFT, border_radius=T.R,
@@ -6275,14 +6233,9 @@ def screen(app):
         ft.Row([
             ft.Column([field_label(strings.t("reg_count"), req=True), hover_field(count_field)],
                       spacing=6, tight=True),
-            ft.Column([field_label(strings.t("reg_add_name"), req=True),
-                       ft.Row([hover_field(name_field),
-                               green_btn(strings.t("reg_add"), icon=ft.Icons.ADD,
-                                         on_click=_add_name)], spacing=8)],
+            ft.Column([field_label(strings.t("reg_resources"), req=True), resource_picker],
                       spacing=6, expand=True),
         ], spacing=14, vertical_alignment=ft.CrossAxisAlignment.START),
-        ft.Container(name_chips_wrap, padding=ft.Padding.only(top=0),
-                     visible=True),
         warn,
     ], spacing=0))
 
