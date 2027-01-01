@@ -14,7 +14,7 @@ Extensions > Manage > Advanced settings > Install Extension…
 | `list_stories` | The stories of the running sprint, or of a named one |
 | `get_run` | Totals and failed tests of the last run in the open project folder |
 | `explain_failure` | Steps, error, page outline, likely cause and next step of one failure |
-| `explore_question` | The question that Explore the site (see [SITE_EXPLORER.md](SITE_EXPLORER.md)) or an Automation run has for an AI |
+| `explore_question` | The question that QA Studio has for an AI, with its pictures |
 | `explore_answer` | Takes Claude's answer to it. The only tool that isn't read only |
 
 - `mcp_server.py` speaks MCP over stdin/stdout without an SDK: versions
@@ -37,27 +37,30 @@ Extensions > Manage > Advanced settings > Install Extension…
 - The extension holds only the path of this copy of QA Studio. If the folder
   moves, connect again.
 
-## Generate with Claude instead of an AI key
+## Claude instead of an API key
 
-"Generate with Claude" and "Write test cases with Claude" in Automation do the
-same run as the buttons above them. The questions that the run has for an AI go to
-Claude's desktop app (`claude_run.py`, over the files of `claude_writer.py`). The
-saved AI key isn't used, and the next run with the normal button uses it again.
+Settings > Claude > AI questions: "API key" or "Claude" (`creds["ai_source"]`, per account; the key
+stays the default). With Claude, every question that QA Studio has for an AI goes to Claude's desktop
+app, on the user's plan: Run, Automation, Explore the site, Sprint plan, Performance, translations.
+No key is needed, also not for Connect in Setup. All of them go through `engine.ai_complete`, which
+asks `claude_run.Route`; the files between the two apps are `claude_writer.py`.
 
-- The message to send in Claude shows above the Activity log when a question waits
-  and nobody reads it. It comes back when a question was read but not answered for
-  4 minutes (the plan's limit, a closed chat). The run waits, and goes on from there.
-- Questions of the same kind go together, up to 5 in one trip, with the shared
-  instructions sent once. A live inspection asks about all its cases before the
-  browser opens. Later questions (a close call between elements, a step that isn't
-  on the page) come one by one.
-- The questions are the ones an AI provider gets: titles, steps, acceptance criteria,
-  and names of elements on the page. The test user and password are replaced by
-  `{TEST_USER}` and `{TEST_PASSWORD}`, and put back in the answer.
-- Explore the site and a run can't use Claude at the same time.
-- The stories of a tracker need Connect in Setup, which still asks for an AI key. A
-  CSV or Excel file works without any key.
-- Healing in the generated project at run time still uses an AI key, if there is one.
+- The message to send in Claude shows over the open screen when a question waits and nobody reads it
+  (Explore shows it in its own dialog). It comes back when a question was read but not answered for
+  4 minutes (the plan's limit, a closed chat). The work waits, and goes on from there.
+- A run is one talk, from its start to its end. A question outside a run opens a talk that ends
+  30 seconds after the last one. There "Go on without an answer" does what a failed AI call does, for
+  example the Sprint plan's own estimate. A run has its Stop button.
+- Questions of the same kind go together, up to 5 in one trip, with the shared instructions sent
+  once. A live inspection asks about all its cases before the browser opens.
+- The questions are the ones an AI provider gets: titles, steps, acceptance criteria, screenshots of a
+  story, names of elements. The test user and password are replaced by `{TEST_USER}` and
+  `{TEST_PASSWORD}`, and put back in the answer.
+- The server takes JSON objects only. A list or plain text comes as `{"list": [...]}` or `{"text": "..."}`.
+- A new kind of question needs a usage tag, and its answer's key in `claude_writer.NEEDS`. Without
+  them the answer is taken as plain text, which works too but isn't checked at Claude's end.
+- Only the desktop app run from Python can do this. The phone, the single-file build and remote runs
+  use the key. Healing in the generated project at run time also uses an API key, if there is one.
 
 ## On the phone, with the PC off
 

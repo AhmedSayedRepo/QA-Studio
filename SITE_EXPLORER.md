@@ -34,7 +34,7 @@ cases check its business rules.
 
 ## With Claude instead of an AI key
 
-"Write with Claude" does the same exploration, but its questions go to Claude's desktop app, on the user's Claude plan.
+When Settings > Claude says so, the questions go to Claude's desktop app, on the user's Claude plan (see MCP_SERVER.md).
 Settings > Connect to Claude is needed once. The dialog gives a message to send there ("Open Claude" fills it in through
 `claude://claude.ai/new?q=`); Claude then calls `explore_question` and `explore_answer` (`mcp_server.py`) until it is done.
 

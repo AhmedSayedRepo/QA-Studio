@@ -45,7 +45,7 @@ def _ai_callable(verbose: bool = True):
         import engine  # noqa
         if verbose:
             print("[ai] using engine.ai_complete (falls back to heuristic if the model/key is unavailable)")
-        return lambda p: engine.ai_complete(p, tag="perf")
+        return lambda p: engine.ai_complete(p, usage_tag="perf")
     except Exception as e:
         if verbose:
             print(f"[ai] engine unavailable ({e}); using the offline heuristic extractor")

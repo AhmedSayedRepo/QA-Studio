@@ -39,14 +39,14 @@ class Bridge(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def writer(self, **kw):
-        w = W.Writer(lambda: self.stop, **kw)
+        w = W.Writer(**kw)
         self.addCleanup(w.finish, "")
         return w
 
-    def asking(self, w, prompt=ASK):
+    def asking(self, w, prompt=ASK, kind="", **kw):
         """ask() as the app runs it: in the background, waiting for Claude."""
         got = []
-        t = threading.Thread(target=lambda: got.append(w.ask(prompt)), daemon=True)
+        t = threading.Thread(target=lambda: got.append(w.ask(prompt, kind, stopped=lambda: self.stop, **kw)), daemon=True)
         t.start()
         self.addCleanup(t.join, 5)
         self.addCleanup(setattr, self, "stop", True)
@@ -57,10 +57,12 @@ class Bridge(unittest.TestCase):
         text = r["content"][0]["text"]
         return text if r["isError"] else json.loads(text)
 
+
+class Writing(Bridge):
     def test_a_question_reaches_claude_and_its_answer_comes_back(self):
         seen = []
-        w = self.writer(on_seen=lambda: seen.append(1))
-        t, got = self.asking(w)
+        w = self.writer()
+        t, got = self.asking(w, on_seen=lambda: seen.append(1))
         q = self.call("explore_question")
         self.assertEqual((q["status"], q["question"]), ("question", ASK))
         self.assertEqual(self.call("explore_question")["question_id"], q["question_id"])     # asked twice, the same one
@@ -88,6 +90,33 @@ class Bridge(unittest.TestCase):
         t.join(5)
         self.assertEqual(json.loads(got[0]), {"cases": [{"title": "A"}]})
 
+    def test_a_question_that_wants_a_list_or_plain_text(self):
+        """The server takes objects only. The app gets what it asked its AI for."""
+        for kind, key, value, got_back in (("sprint_plan_complexity", "list", [{"id": "S-1"}], '[{"id": "S-1"}]'), ("translation", "list", ["دفع"], '["دفع"]'),
+                                           ("perf", "list", [], "[]"), ("ui_description", "text", "صفحة بها زر", "صفحة بها زر")):
+            for answer in ({key: value}, value if key == "text" else json.dumps(value)):
+                t, got = self.asking(self.writer(), "Return ONLY what I ask.", kind)
+                q = self.call("explore_question")
+                self.assertIn('{"%s": ' % key, q["question"])
+                self.assertIn('"%s"' % key, self.call("explore_answer", question_id=q["question_id"], answer={"other": 1}))
+                self.call("explore_answer", question_id=q["question_id"], answer=answer)
+                t.join(5)
+                self.assertEqual(got, [got_back])
+
+    def test_pictures_go_along_as_pictures(self):
+        t, got = self.asking(self.writer(), "Describe the screen.", "ui_description", images=[{"media_type": "image/jpeg", "data": "QUJD"}])
+        r = M.answer({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "explore_question", "arguments": {}}})["result"]
+        self.assertEqual(r["content"][1:], [{"type": "image", "data": "QUJD", "mimeType": "image/jpeg"}])
+        self.assertNotIn("QUJD", r["content"][0]["text"])
+        self.call("explore_answer", question_id=json.loads(r["content"][0]["text"])["question_id"], answer={"text": "A form"})
+        t.join(5)
+        self.assertEqual(got, ["A form"])
+
+    def test_pictures_too_big_for_one_result_are_left_out(self):
+        self.asking(self.writer(), "Describe.", "ui_description", images=[{"media_type": "image/jpeg", "data": "A" * n} for n in (10, W.MAX_IMAGES, 20)])
+        r = M.answer({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "explore_question", "arguments": {}}})["result"]
+        self.assertEqual([len(c["data"]) for c in r["content"][1:]], [10, 20])
+
     def test_a_wrong_answer_is_refused_and_the_question_stays(self):
         self.asking(self.writer())
         q = self.call("explore_question")
@@ -100,25 +129,25 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.call("explore_question")["question_id"], q["question_id"])
 
     def test_nothing_waits_when_the_app_is_not_exploring(self):
-        self.assertIn("Explore the site", self.call("explore_question"))
+        self.assertIn("Settings", self.call("explore_question"))
         self.assertIn("explore_question", self.call("explore_answer", question_id="x", answer={"cases": []}))
 
     def test_a_question_of_an_app_that_was_closed_is_not_shown(self):
         self.asking(self.writer())
         self.call("explore_question")
         with mock.patch.object(W, "SILENT", -1):
-            self.assertIn("Explore the site", self.call("explore_question"))
+            self.assertIn("Settings", self.call("explore_question"))
 
     def test_an_old_end_is_not_told_as_a_new_one(self):
         self.writer().finish("3 test cases")
         with mock.patch.object(W, "OLD", -1):
-            self.assertIn("Explore the site", self.call("explore_question"))
+            self.assertIn("Settings", self.call("explore_question"))
 
     def test_stop_in_the_app_ends_the_wait(self):
         t, got = self.asking(self.writer())
         self.stop = True
         t.join(5)
-        self.assertEqual(got, ["{}"])
+        self.assertEqual(got, [None])
 
     def test_an_answer_to_an_earlier_run_is_not_used(self):
         w = self.writer()
@@ -154,7 +183,7 @@ class Bridge(unittest.TestCase):
         """The whole question of site_explorer goes out, and an invented page is dropped."""
         pages = [{"url": S + "/", "title": "Shop", "headings": ["Welcome"], "menu": ["Orders"], "links": [], "forms": [], "buttons": []}]
         out, w = [], self.writer()
-        t = threading.Thread(target=lambda: out.append(X.write_cases(pages, w.ask)), daemon=True)
+        t = threading.Thread(target=lambda: out.append(X.write_cases(pages, lambda p: w.ask(p, "site_explore"))), daemon=True)
         t.start()
         q = self.call("explore_question")
         self.assertIn(S + "/", q["question"])

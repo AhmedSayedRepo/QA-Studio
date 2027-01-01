@@ -412,7 +412,7 @@ def _translate_chunk(texts, target):
     # (or anything not a bare object), which is exactly what a translation
     # list is. We ask for JSON in the prompt and parse it defensively below,
     # so we don't need — and don't want — the provider's strict JSON grammar.
-    out = E.ai_complete(prompt, max_tokens=4096) or ""
+    out = E.ai_complete(prompt, max_tokens=4096, usage_tag="translation") or ""
     mapped = (_parse_json_items(out, len(texts))
               or _parse_json_array(out, len(texts))
               or _parse_numbered(out, len(texts)))

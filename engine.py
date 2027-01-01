@@ -339,6 +339,8 @@ _USAGE_TAG_LABELS = {
     "automation_match_element": "Automation · Element match",
     "site_explore":            "Automation · Site exploration",
     "sprint_plan_complexity":  "Sprint Plan · Complexity",
+    "translation":             "Sprint titles · Translation",
+    "perf":                    "Performance · Requests",
 }
 
 
@@ -1223,6 +1225,14 @@ class StopRequested(Exception):
     pass
 
 
+_ASKING = _threading.local()
+
+
+def asking_gone():
+    """An event that is set when nobody waits for this thread's call anymore, or None."""
+    return getattr(_ASKING, "gone", None)
+
+
 def _run_stopaware(fn, should_stop=None, on_slow=None, poll=0.3, slow_every=15):
     """Run a BLOCKING call fn() in a daemon thread and wait for it, but stay
     responsive: if should_stop() turns true we raise StopRequested immediately
@@ -1231,8 +1241,9 @@ def _run_stopaware(fn, should_stop=None, on_slow=None, poll=0.3, slow_every=15):
     effects). on_slow(elapsed_seconds) is called about every `slow_every` seconds
     so the UI can show a 'still working' heartbeat instead of looking frozen."""
     should_stop = should_stop or (lambda: False)
-    box = {}
+    box, gone = {}, _threading.Event()
     def _work():
+        _ASKING.gone = gone
         try: box["val"] = fn()
         except BaseException as e: box["err"] = e   # noqa: BLE001 — re-raised below
     t = _threading.Thread(target=_work, daemon=True)
@@ -1240,6 +1251,7 @@ def _run_stopaware(fn, should_stop=None, on_slow=None, poll=0.3, slow_every=15):
     start = last_hb = time.time()
     while t.is_alive():
         if should_stop() or _STOP_EVENT.is_set():
+            gone.set()
             raise StopRequested()
         now = time.time()
         if on_slow and (now - last_hb) >= slow_every:
@@ -1293,9 +1305,19 @@ def _retry_after_seconds(exc):
 _RL_GATE_LOCK = _threading.Lock()
 _RL_COOLDOWN_UNTIL = 0.0
 
-# Set while an Automation run works through Claude's desktop app instead of an
-# AI key (claude_run.py): answers the questions whose usage tag it names.
+# The app sets it at start (claude_run.py). While the user chose Claude instead of an
+# API key in Settings, it answers every question of ai_complete().
 AI_ROUTE = None
+
+
+def ai_route():
+    return AI_ROUTE if AI_ROUTE and AI_ROUTE.on() else None
+
+
+def ai_workers(normal):
+    """How many questions to ask at once: Claude gets several in one go."""
+    route = ai_route()
+    return route.together if route else normal
 
 
 def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
@@ -1321,9 +1343,9 @@ def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
     """
     global _RL_COOLDOWN_UNTIL
     images = images or []
-    route = AI_ROUTE
-    if route and usage_tag in route.tags and not images:
-        return route.ask(prompt_text, usage_tag)
+    route = ai_route()
+    if route:
+        return route.ask(prompt_text, usage_tag, images)
     # Per-category retry budgets. Rate-limit / overloaded clear on their own, so
     # we wait them out generously instead of surfacing an error to the user.
     _BUDGET = {"rate_limit": 8, "overloaded": 8, "server": 5,
@@ -5527,7 +5549,7 @@ def run_titles(project, plan_id, story_ids, cb, should_stop=lambda: False,
         return {"sid": sid, "title": title, "suite_id": suite_id,
                 "total": ps_total, "ok": ps_ok, "skipped": ps_skipped, "err": ps_err, "secs": ps_secs}
 
-    _TITLES_WORKERS = 2
+    _TITLES_WORKERS = ai_workers(2)
     import concurrent.futures as _cf_rt
     _futs = {}   # future -> story
 
@@ -5744,7 +5766,7 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
         # flight instead of one, not meant to multiply request volume). cb is
         # already lock-guarded from this point on (see _cb_lock above), so
         # concurrent dedupe_existing_suite calls logging through it is safe.
-        _DEDUP_WORKERS = 2
+        _DEDUP_WORKERS = ai_workers(2)
         _dedup_jobs = [(sid, suite_id) for sid, suite_id in story_suite_map.items() if suite_id]
         with _cf_rs.ThreadPoolExecutor(max_workers=_DEDUP_WORKERS) as _dedup_ex:
             _dedup_futs = {}
@@ -5990,7 +6012,7 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
     # LATENCY (waiting on the network) across a few cases, not multiply
     # request volume. (_cf_rs already imported above, for the dedup-check
     # worker pool.)
-    _STEPS_WORKERS = 2
+    _STEPS_WORKERS = ai_workers(2)
     _executor = _cf_rs.ThreadPoolExecutor(max_workers=_STEPS_WORKERS)
     _inflight = {}   # future -> None
     _fatal = {"hit": False}   # first fatal (credit/auth/bad_model/not_found/network) wins
@@ -9962,7 +9984,7 @@ def _compile_ahead(stories_payload, cb, should_stop):
     """{id(case): intents}, compiled before the browser opens. Only for a run
     through Claude's app: several cases go in one question there, instead of one
     trip per case while the browser waits. A case that fails is asked again later."""
-    if not AI_ROUTE:
+    if not ai_route():
         return {}
     import concurrent.futures as _cf
     jobs = [(tc, sp.get("story", {})) for sp in stories_payload or [] for tc in sp.get("test_cases") or []]
@@ -9976,7 +9998,7 @@ def _compile_ahead(stories_payload, cb, should_stop):
             if not isinstance(exc, StopRequested):
                 cb("  %s" % str(exc)[:160], "warn")
             return []
-    with _cf.ThreadPoolExecutor(max_workers=AI_ROUTE.together) as pool:
+    with _cf.ThreadPoolExecutor(max_workers=ai_workers(2)) as pool:
         return {id(tc): intents for (tc, _s), intents in zip(jobs, pool.map(one, jobs)) if intents}
 
 
@@ -14225,7 +14247,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
     _total = sum(len(sp.get("test_cases", []) or []) for sp in stories_payload)
     _done = 0
     _todo_running = 0
-    _COMPILE_WORKERS = AI_ROUTE.together if AI_ROUTE else 2     # Claude gets several cases in one go
+    _COMPILE_WORKERS = ai_workers(2)
     import concurrent.futures as _cf_vs
     log("Sequencing %d test case(s) — this is the slow part (one AI pass each)…"
         % _total, "info")

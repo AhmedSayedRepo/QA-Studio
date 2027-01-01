@@ -169,7 +169,7 @@ class SprintReportTranslation(unittest.TestCase):
         self.S = _sprint_titles()
         self.calls = []
 
-        def fake_ai(prompt, max_tokens=0):
+        def fake_ai(prompt, max_tokens=0, usage_tag=None):
             import json
             arr = json.loads(prompt[prompt.index("["):])
             self.calls.append(len(arr))

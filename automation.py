@@ -9,8 +9,6 @@ import theme as T
 import regression
 import strings
 import backend_setup
-import claude_link
-import claude_run
 import platform_caps
 import auto_wizard
 import failures_ui
@@ -102,13 +100,8 @@ def _build_action_buttons(app, ready):
             ft.Row([push_btn], spacing=0),
         ], spacing=10)
     # Side by side: the buttons stay pinned under the steps, so keep them short.
-    row = ft.Row([ft.Container(gen_btn, expand=3), ft.Container(push_btn, expand=2)], spacing=10,
-                 vertical_alignment=ft.CrossAxisAlignment.CENTER)
-    if not claude_link.available():
-        return row
-    return ft.Column([row, ft.Row([ghost_btn(
-        strings.t("cg_start"), icon=ft.Icons.FORUM_OUTLINED, expand=True, disabled=gen_disabled,
-        tooltip=strings.t("cg_note"), on_click=lambda e: app._start_automation(claude=True))], spacing=0)], spacing=8)
+    return ft.Row([ft.Container(gen_btn, expand=3), ft.Container(push_btn, expand=2)], spacing=10,
+                  vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
 
 def _refresh_auto_state(app):
@@ -137,11 +130,7 @@ def _refresh_auto_state(app):
 
 def _result_banner_content(app):
     """End-of-run banner body from app._auto_result, or None while running /
-    before any run. While a run's question waits for Claude: the message to send."""
-    if app._auto_running and claude_run.waiting(app):
-        return ft.Container(
-            site_explorer_ui.claude_message(app, strings.t("cg_send"), strings.t("cg_message")),
-            padding=12, bgcolor=T.VIOLET_SOFT, border_radius=T.R, border=ft.Border.all(1, T.VIOLET))
+    before any run."""
     _res = getattr(app, "_auto_result", None)
     if not _res or app._auto_running:
         return None
@@ -160,23 +149,6 @@ def _result_banner_content(app):
                spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         padding=ft.Padding.symmetric(horizontal=10, vertical=6),
         bgcolor=_bg, border_radius=T.R, border=ft.Border.all(1, _fg))
-
-
-def _banner_height(app):
-    return None if claude_run.waiting(app) else 48
-
-
-def paint_banner(app):
-    """The banner over the log, in place."""
-    rctr = getattr(app, "_auto_result_ctr", None)
-    if rctr is None:
-        return
-    body = _result_banner_content(app)
-    rctr.content, rctr.height, rctr.visible = body, _banner_height(app), body is not None
-    try:
-        rctr.update()
-    except Exception:
-        pass
 
 
 def _log_placeholder():
@@ -276,7 +248,15 @@ def refresh_run_ui(app, starting=False):
         app._auto_refresh_progress()
     except Exception:
         pass
-    paint_banner(app)
+    rctr = getattr(app, "_auto_result_ctr", None)
+    if rctr is not None:
+        try:
+            body = _result_banner_content(app)
+            rctr.content = body
+            rctr.visible = body is not None
+            rctr.update()
+        except Exception:
+            pass
     fctr = getattr(app, "_auto_failed_ctr", None)
     if fctr is not None:
         try:
@@ -1061,7 +1041,7 @@ def screen(app):
         # Containers, matching the same proven pattern.
         # End-of-run result banner (hidden while a run is active). Always built; refresh_run_ui() swaps its content / visibility in place.
         _banner_body = _result_banner_content(app)
-        app._auto_result_ctr = ft.Container(_banner_body, height=_banner_height(app), margin=ft.Margin.only(bottom=10),
+        app._auto_result_ctr = ft.Container(_banner_body, height=48, margin=ft.Margin.only(bottom=10),
                                             visible=_banner_body is not None)
         # "Review failed tests (3)": only when the last run in this folder had some.
         _failed_btn = failures_ui.button_content(app)

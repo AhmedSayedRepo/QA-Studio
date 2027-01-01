@@ -244,7 +244,7 @@ def _ai(app):
     try:
         import engine
         _logline(app, "Using engine.ai_complete for extraction.", "ok")
-        return lambda prompt: engine.ai_complete(prompt, tag="perf")
+        return lambda prompt: engine.ai_complete(prompt, usage_tag="perf")
     except Exception as ex:
         _logline(app, f"AI unavailable ({ex}); using heuristic.", "warn")
         return None

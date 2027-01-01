@@ -387,14 +387,6 @@ def fold(app, key, title, icon, value, body):
 
 # ── footer ─────────────────────────────────────────────────────────────────
 
-def _write_with_claude(app, step):
-    """The same as "Write test cases", without an AI key."""
-    import claude_link
-    return [ft.Row([ghost_btn(strings.t("cg_write"), icon=ft.Icons.FORUM_OUTLINED, expand=True,
-                              disabled=not complete(app, step), tooltip=strings.t("cg_note"),
-                              on_click=lambda e: write_cases(app, claude=True))], spacing=0)] if claude_link.available() else []
-
-
 def _redo_bar(app, step):
     kept = 1 not in changed(app) and is_ai(app)
     notes = [(True, "wz_kept")] if kept else []
@@ -409,8 +401,7 @@ def _redo_bar(app, step):
              ft.Text(strings.t(key), size=11, color=T.INK, expand=True)], spacing=6))
     state_ = state(app)
     target = next((n for n in range(state_["reached"], step, -1) if clickable(app, n)), step + 1)
-    write = step == 3 and is_ai(app) and missing_cases(app)
-    if write:
+    if step == 3 and is_ai(app) and missing_cases(app):
         button = primary_btn(strings.t("wz_write"), icon=ft.Icons.AUTO_AWESOME, expand=True,
                              disabled=not complete(app, 3), on_click=lambda e: write_cases(app))
     else:
@@ -418,8 +409,6 @@ def _redo_bar(app, step):
                              icon=ft.Icons.ARROW_FORWARD, expand=True,
                              disabled=not complete(app, step), on_click=lambda e: go(app, target))
     rows.append(button)
-    if write:
-        rows += _write_with_claude(app, step)
     return ft.Container(ft.Column(rows, spacing=4, tight=True), bgcolor=T.VIOLET_SOFT,
                         border=ft.Border.all(1, T.VIOLET), border_radius=T.R, padding=10)
 
@@ -459,7 +448,6 @@ def _footer(app):
         on_click=(lambda e: write_cases(app)) if write else (lambda e: go(app, step + 1)))
     controls = [button]
     if write:
-        controls += _write_with_claude(app, step)
         controls.append(ft.Text(strings.t("wz_write_note"), size=10.5, color=T.INK_3,
                                 text_align=ft.TextAlign.CENTER))
     return ft.Column(controls, spacing=4, tight=True,
@@ -793,10 +781,9 @@ def on_run(app, starting):
 
 # ── 'AI from story': write the cases, then open Check steps ────────────────
 
-def write_cases(app, claude=False):
+def write_cases(app):
     """Ask the AI for the selected stories' cases only (nothing is inspected or
-    generated yet), then show them on Check steps. claude: through Claude's app
-    instead of the saved key (claude_run.py)."""
+    generated yet), then show them on Check steps."""
     import engine as E
     import automation
     import claude_run
@@ -809,10 +796,8 @@ def write_cases(app, claude=False):
         return
     if not (complete(app, 1) and _text(app, "auto_local_path")):
         return
-    if not claude and not app.connected and not app._apply_saved_ai_creds():
+    if not app.connected and not app._apply_saved_ai_creds():
         app._toast(strings.t("main_api_key_required_provider"))
-        return
-    if claude and not claude_run.begin(app):
         return
     st = state(app)
     _cancel(st)
@@ -839,7 +824,7 @@ def write_cases(app, claude=False):
     def cb(msg, tone="dim"):
         app._auto_logmsg(msg, tone)
 
-    if claude:
+    if claude_run.on(app):
         cb(strings.t("cg_begin"), "info")
 
     def work():
@@ -868,8 +853,6 @@ def write_cases(app, claude=False):
             if app._auto_stop:
                 app._auto_result = ("stopped", "")
                 cb("Stopped.", "warn")
-            if claude:
-                claude_run.finish(app, "The test cases are ready in QA Studio, under Check steps. The user reviews them there." if ok else "")
             app._auto_running = False
             app._auto_stop = False
 
@@ -884,4 +867,4 @@ def write_cases(app, claude=False):
                     take_snapshot(app)
             app.ui_safe(done)
 
-    app._bg(work)
+    app._bg(claude_run.around(app, work))

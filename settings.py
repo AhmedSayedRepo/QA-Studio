@@ -200,43 +200,45 @@ def screen(app):
         # ── Security — every account controls its own idle-logout preference ──
         cur = app._idle_minutes()
 
-        def _idle_seg():
-            # Repainted in place on a pick (no render, no scroll jump).
-            idle_state = {"cur": cur}
-            opts = {}
+        def _seg(labels, chosen, save):
+            """One of several, painted in place on a pick (no render, no scroll jump)."""
+            now, opts = {"is": chosen}, {}
 
             def _paint(c, sel):
                 c.bgcolor = T.VIOLET_SOFT if sel else None
                 c.border = ft.Border.all(1, T.VIOLET if sel else ft.Colors.TRANSPARENT)
                 c.content.color = T.VIOLET_INK if sel else T.INK_2
 
-            def _pick(m):
-                if idle_state["cur"] == m:
+            def _pick(value):
+                if now["is"] == value:
                     return
-                app._set_idle_minutes(m, render=False)
-                idle_state["cur"] = m
-                for mm, c in opts.items():
-                    _paint(c, mm == m)
+                save(value)
+                now["is"] = value
+                for v, c in opts.items():
+                    _paint(c, v == value)
                     try:
                         c.update()
                     except Exception:
                         pass
 
-            def opt(label, mins):
+            def opt(label, value):
                 c = ft.Container(
                     ft.Text(label, size=12, weight=ft.FontWeight.BOLD),
                     height=34, alignment=ft.Alignment.CENTER,
                     padding=ft.Padding.symmetric(vertical=0, horizontal=14),
                     border_radius=T.R_SM,
-                    on_click=(None if ro else (lambda e, m=mins: _pick(m))))
-                _paint(c, cur == mins)
-                opts[mins] = c
+                    on_click=(None if ro else (lambda e: _pick(value))))
+                _paint(c, chosen == value)
+                opts[value] = c
                 return c
-            labels = [(strings.t("set_idle_off"), 0), ("5m", 5), ("15m", 15), ("30m", 30), ("60m", 60)]
             return ft.Container(
-                ft.Row([opt(l, m) for l, m in labels], spacing=4, tight=True),
+                ft.Row([opt(l, v) for l, v in labels], spacing=4, tight=True),
                 padding=4, bgcolor=T.CARD_2, border_radius=T.R,
                 border=ft.Border.all(1, T.BORDER))
+
+        def _idle_seg():
+            return _seg([(strings.t("set_idle_off"), 0), ("5m", 5), ("15m", 15), ("30m", 30), ("60m", 60)],
+                        cur, lambda m: app._set_idle_minutes(m, render=False))
 
         security = card(ft.Column([
             ft.Text(strings.t("set_security"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3),
@@ -375,6 +377,10 @@ def screen(app):
             link = [card(ft.Column([
                 ft.Text(strings.t("set_claude"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3),
                 ft.Container(height=4),
+                srow(strings.t("set_ai"), strings.t("set_ai_desc"),
+                     _seg([(strings.t("set_ai_key"), "key"), (strings.t("set_ai_claude"), "claude")],
+                          "claude" if app.creds.get("ai_source") == "claude" else "key", app._set_ai_source)),
+                divider(),
                 srow(strings.t("set_claude_title"), strings.t("set_claude_desc"),
                      ghost_btn(strings.t("set_claude_connect"), icon=_ic("CABLE", "LINK"), ignore_ro=True,
                                on_click=lambda e: claude_link_ui.connect(app))),
@@ -389,7 +395,7 @@ def screen(app):
                                on_click=lambda e: claude_phone_ui.open_dialog(app))),
             ], spacing=0))]
 
-        cards = ([profile, appearance, data, remote] + link + ([security] if security else [])
+        cards = ([profile, appearance] + link + [data, remote] + ([security] if security else [])
                  + ([device_security] if device_security else []) + [reset])
         body = ft.Column(cards, spacing=16, scroll=ft.ScrollMode.AUTO, expand=True)
         return app.shell(strings.t("settings"), strings.t("set_subtitle"), body)

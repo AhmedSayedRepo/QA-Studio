@@ -262,6 +262,7 @@ class QAStudio:
         except Exception:
             pass
         self.creds = store.load()
+        claude_run.install(self)
         self._migrate_key_slots()      # legacy per-provider keys → per-model slots
         # Restore the last-selected AI provider so it persists across app restarts.
         # Always resolve to a REAL provider (never None) — _connection_edit and
@@ -5357,17 +5358,25 @@ class QAStudio:
         _fields = [self._backend_cell]
 
         # AI provider section follows the test-management section.
-        _fields += [
-            ft.Container(height=6),
-            field_label(strings.t("au_ai_provider"), req=True, info=strings.t("au_ai_provider_info"),
-                        on_info=lambda e: self._show_help("provider")),
-            ft.Container(hover_field(self.prov_dd), padding=ft.Padding.only(top=4, bottom=12)),
-            self._model_label_cell,
-            ft.Container(hover_field(self.model_dd), padding=ft.Padding.only(top=4, bottom=12)),
-            field_label(strings.t("au_api_key"), req=True, info=strings.t("au_api_key_info"),
-                        on_info=lambda e: self._show_help("api_key")),
-            self._ai_key_cell,
-        ]
+        def _note(key):
+            return ft.Text(strings.t(key), size=12, color=T.INK_2, weight=ft.FontWeight.W_500)
+        import claude_link
+        if claude_run.on(self):
+            _fields += [ft.Container(height=6), field_label(strings.t("set_ai")),
+                        ft.Container(_note("cg_setup"), padding=ft.Padding.only(top=4, bottom=12))]
+        else:
+            _fields += [
+                ft.Container(height=6),
+                field_label(strings.t("au_ai_provider"), req=True, info=strings.t("au_ai_provider_info"),
+                            on_info=lambda e: self._show_help("provider")),
+                ft.Container(hover_field(self.prov_dd), padding=ft.Padding.only(top=4, bottom=12)),
+                self._model_label_cell,
+                ft.Container(hover_field(self.model_dd), padding=ft.Padding.only(top=4, bottom=12)),
+                field_label(strings.t("au_api_key"), req=True, info=strings.t("au_api_key_info"),
+                            on_info=lambda e: self._show_help("api_key")),
+                self._ai_key_cell,
+                *([ft.Container(_note("cg_hint"), padding=ft.Padding.only(bottom=12))] if claude_link.available() else []),
+            ]
         # Email setup is organization-owned. An Organization Manager sees only
         # their JWT-bound organization; a SuperAdmin first picks an existing
         # organization and the server verifies that choice before access.
@@ -5491,6 +5500,8 @@ class QAStudio:
         div = ft.Container(height=1, bgcolor=T.BORDER_2, margin=ft.Margin.symmetric(vertical=8))
         _model = self._saved_model(name)
         prov_val = f"{T.disp_name(name)}  ·  {_model}" if _model else T.disp_name(name)
+        if claude_run.on(self):
+            prov_val = strings.t("set_ai_claude")
 
         def _mask(v):
             return ("••••••••••" + (v[-4:] if len(v) >= 4 else "")) if v else "—"
@@ -7887,9 +7898,11 @@ class QAStudio:
         # Gather credentials — prefer typed value, fall back to saved store
         name = self._provider_choice
         key = self._field_or_saved("api_key_field", self._saved_key(name))
-        if not key:
+        claude = claude_run.on(self)
+        if not key and not claude:
             self._err(strings.t("main_api_key_required_provider")); return
-        self.creds["keys"][self._cred_slot(name)] = key
+        if key:
+            self.creds["keys"][self._cred_slot(name)] = key
         pat = self._field_or_saved("pat_field", self.creds.get("pat", ""))
         # The Azure DevOps PAT is required only on the Azure backend. Jira +
         # Zephyr / TestRail never use it, and the hybrids check their own Azure
@@ -7928,7 +7941,7 @@ class QAStudio:
         self.creds["gmail_sender"] = sender
         store.save(self.creds)
 
-        E.set_credentials(provider=name, api_key=key, pat=pat, gmail=gmail,
+        E.set_credentials(provider=name, api_key=(key or None), pat=pat, gmail=gmail,
                           org=org, gmail_sender=sender,
                           model=(self._saved_model(name) or None))
         self._err("")
@@ -7971,7 +7984,7 @@ class QAStudio:
                 if not alive():
                     return
                 self._set_connect_status(strings.t("main_checking_key"))
-                kok, kmsg = E.validate_api_key()
+                kok, kmsg = (True, "ok") if claude else E.validate_api_key()
                 if not alive():
                     return            # provider switched / re-connected mid-ping
                 if not kok:
@@ -9074,7 +9087,7 @@ class QAStudio:
             self.nav_state = {"setup": "done", "run": "done", "report": "active"}
             self.active = "report"
             self.render()
-        self._bg(work)
+        self._bg(claude_run.around(self, work, lambda: "The run is over. The user sees the result in QA Studio."))
 
     def _done_moment(self, rpt, hold=0.9):
         """A short "Run complete" badge over the Run screen before the Report
@@ -11823,21 +11836,28 @@ class QAStudio:
     def _apply_saved_ai_creds(self):
         """Push the saved AI provider, key and model to the engine — Connect
         normally does this; Automation/Performance can run without Connect.
-        Returns False when the provider needs a key and none is saved."""
-        name = self._provider_choice
+        Returns False when the provider needs a key and none is saved. None is
+        needed while Settings say that Claude answers (claude_run.py)."""
+        name, claude = self._provider_choice, claude_run.on(self)
         key = (self._saved_key(name) or "").strip()
         if not key and name != "ollama":
-            return False
+            return claude
         try:
             E.set_credentials(provider=name, api_key=(key or None),
                               model=(self._saved_model(name) or None))
         except Exception:
-            return False
+            return claude
         return True
 
-    def _start_automation(self, claude=False):
-        """claude: the run's AI questions go to Claude's app, not to the saved
-        provider (claude_run.py)."""
+    def _set_ai_source(self, source):
+        """Settings: who answers when the app needs an AI, "key" or "claude"."""
+        self.creds["ai_source"] = source
+        store.save(self.creds)
+        if not self._apply_saved_ai_creds():
+            self._toast(strings.t("main_api_key_required_provider"))
+            self._disconnect()          # it was connected without a key
+
+    def _start_automation(self):
         # Guard like the Regression/Sprint plans: don't run two heavy generators at
         # once (GIL contention freezes everything), and don't double-start.
         if self._auto_running:
@@ -11888,10 +11908,8 @@ class QAStudio:
             self.render()
             return
         # Without Connect, the saved AI provider/key never reached the engine.
-        if not claude and not self.connected and not self._apply_saved_ai_creds():
+        if not self.connected and not self._apply_saved_ai_creds():
             self._toast(strings.t("main_api_key_required_provider"))
-            return
-        if claude and not claude_run.begin(self):
             return
         # Commit an address still sitting in the recipients field (typed, no Enter).
         _flush = (getattr(self, "_email_flushers", None) or {}).get("auto_emails")
@@ -11934,7 +11952,7 @@ class QAStudio:
 
         def cb(msg, tone="dim"):
             self._auto_logmsg(msg, tone)
-        if claude:
+        if claude_run.on(self):
             cb(strings.t("cg_begin"), "info")
 
         def work():
@@ -12277,7 +12295,7 @@ class QAStudio:
                 # complete case of each duplicate set is just the only one
                 # carried forward into automation.
                 total_skipped = 0
-                _AUTO_DEDUP_WORKERS = 2
+                _AUTO_DEDUP_WORKERS = E.ai_workers(2)
                 _dedup_results = {}   # sid -> deduped tcs (only set when len(tcs) > 1)
                 with _cf.ThreadPoolExecutor(max_workers=_AUTO_DEDUP_WORKERS) as _ex:
                     _futs = {}
@@ -12620,7 +12638,7 @@ class QAStudio:
                 self._auto_paused = False
                 self.ui_safe(lambda: automation.refresh_run_ui(self) or self.render())
 
-        self._bg(claude_run.around(self, work) if claude else work)
+        self._bg(claude_run.around(self, work))
 
     def _remote_automation_params(self, file_mode):
         """Run options for a remote Automation run (remote_runs.params) — never

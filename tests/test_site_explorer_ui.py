@@ -12,6 +12,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend_setup as B  # noqa: E402
 import business_rules as R  # noqa: E402
+import claude_run as R_  # noqa: E402
 import site_explorer as X  # noqa: E402
 import strings  # noqa: E402
 from test_failures_ui import walk  # noqa: E402
@@ -130,24 +131,28 @@ class Dialog(unittest.TestCase):
 
     # ── with Claude instead of an AI key ──
     def with_claude(self, write=None):
-        """A press on the button for Claude. The questions go to a stand-in."""
+        """Claude is chosen in Settings. The questions go to a stand-in."""
         self.ends, self.opened, self.copied = [], [], []
         ends = self.ends
 
         class Writer:
-            def __init__(self, stopped, on_ask, on_seen):
-                self.on_ask, self.on_seen = on_ask, on_seen
+            kind, idle = "site_explore", False
 
-            def ask(self, prompt):
-                self.on_ask()
-                self.on_seen()
-                return "{}"
+            def __init__(self, on_idle=None):
+                pass
+
+            def ask(self, prompt, kind, images, stopped, on_seen, hide):
+                on_seen()
+                return None if stopped() else "{}"
 
             finish = staticmethod(ends.append)
-        self.app.key = False
+        self.app.__dict__.update(creds={"ai_source": "claude"}, _auto_running=False, _auto_stop=False, page=types.SimpleNamespace(overlay=[], update=lambda: None),
+                                 _apply_saved_ai_creds=lambda: R_.on(self.app))
+        self.addCleanup(setattr, U.E, "AI_ROUTE", None)
+        R_.install(self.app)
         self.app._open_url = self.opened.append
         self.app._copy_text_to_clipboard = lambda text, said="": self.copied.append(text)
-        patches = [mock.patch.object(U.claude_writer, "Writer", Writer), mock.patch.object(U.claude_link, "available", lambda: True)]
+        patches = [mock.patch.object(R_.claude_writer, "Writer", Writer), mock.patch.object(R_.claude_link, "available", lambda: True)]
         if write:
             patches.append(mock.patch.object(X, "write_cases", write))
         for p in patches:
@@ -157,7 +162,7 @@ class Dialog(unittest.TestCase):
 
     def test_claude_writes_the_cases_without_an_ai_key(self):
         self.with_claude()
-        self.press("sx_claude_start")
+        self.press("sx_start")
         self.assertEqual(len(self.explored), 1)
         self.assertIn("One", self.texts())
         self.assertEqual(self.app.files, [])            # still the user's choice
@@ -174,14 +179,28 @@ class Dialog(unittest.TestCase):
             ask("prompt")
             raise RuntimeError("no luck")
         self.with_claude(write)
-        self.press("sx_claude_start")
-        message = strings.t("sx_claude_message")
+        self.press("sx_start")
+        message = strings.t("cg_message")
         self.assertIn(message, shown[0])
         self.assertEqual(self.copied, [message])
         self.assertTrue(self.opened[0].startswith("claude://claude.ai/new?q="))
         self.assertNotIn(" ", self.opened[0])
         self.assertIn("no luck", self.ends[0])          # Claude hears of it too
         self.assertIn("no luck", self.texts())
+
+    def test_the_message_follows_when_the_dialog_is_closed(self):
+        """Inside the dialog while it is open, over the screen after that."""
+        def write(pages, ask, **k):
+            route = self.app._claude_route
+            route.writer.idle = True
+            R_.paint(self.app)
+            self.assertEqual(self.app.page.overlay, [])
+            self.app._site_explorer._close()
+            self.assertEqual(len(self.app.page.overlay), 1)
+            raise RuntimeError("enough")
+        self.with_claude(write)
+        self.press("sx_start")
+        self.assertIn("enough", self.ends[0])
 
     def test_stop_is_not_a_failure(self):
         """Pressed while a question is open: about the rules, or for the cases."""
@@ -193,7 +212,7 @@ class Dialog(unittest.TestCase):
             self.open()
             self.app._site_explorer.documents = [("BRD.txt", "A rule.")]
             with mock.patch.object(R, "find_rules", lambda *a, **k: (stop() if rules_question else None) or {"rules": [], "look_for": [], "cut": False}):
-                self.press("sx_claude_start")
+                self.press("sx_start")
             self.assertEqual(len(self.explored), 0 if rules_question else 1)    # the site isn't opened for nothing
             self.assertIn(strings.t("sx_stopped"), self.texts())
             self.assertNotIn(strings.t("sx_failed", err=""), self.texts())
@@ -204,16 +223,17 @@ class Dialog(unittest.TestCase):
     def test_stop_keeps_the_cases_written_so_far(self):
         whole = X.write_cases
         self.with_claude(write=lambda *a, **k: setattr(self.app._site_explorer, "stopping", True) or whole(*a, **k))
-        self.press("sx_claude_start")
+        self.press("sx_start")
         self.assertIn("One", self.texts())
         self.assertIn(strings.t("sx_stopped"), self.texts())
         self.assertIn("2 test cases", self.ends[-1])
 
-    def test_no_claude_button_where_claude_cannot_connect(self):
-        with mock.patch.object(U.claude_link, "available", lambda: False):
-            self.open()
-        with self.assertRaises(AssertionError):
-            self.press("sx_claude_start")
+    def test_where_claude_cannot_connect_the_key_is_needed(self):
+        self.with_claude()
+        with mock.patch.object(R_.claude_link, "available", lambda: False):
+            self.press("sx_start")
+        self.assertEqual(self.explored, [])
+        self.assertIn(strings.t("sx_need_ai"), self.texts())
 
     def test_a_viewer_gets_no_tracker_button(self):
         self.app.readonly = True

@@ -1,13 +1,20 @@
-"""The Automation run without an AI key: Generate, and writing the test cases of
-a story. While such a run works, engine.ai_complete hands the run's questions to
-Claude's desktop app (claude_writer.py). Questions of other screens still use
-the key, and so does every run that wasn't started with a Claude button."""
+"""Claude instead of an API key, as one choice in Settings (creds["ai_source"]).
+
+Every question for an AI goes through engine.ai_complete. While Claude is chosen
+it hands them to Route, which passes them to Claude's desktop app over the files
+of claude_writer.py. A run (Run, Automation, Explore the site) keeps one talk open
+from its start to its end. Any other question opens one by itself."""
 from __future__ import annotations
 
+import threading
+import time
+
+import claude_link
 import claude_writer
 import strings
 
-TAGS = frozenset(claude_writer.NEEDS)
+LINGER = 30             # seconds the talk stays open after a question outside a run: another may follow
+_APART = ("sprint_plan_complexity", "translation", "perf", "site_explore")      # not ended by Stop in Automation
 _ENDS = {
     "generated": "The test scripts are ready in QA Studio.",
     "generated_file": "The test scripts are ready in QA Studio.",
@@ -19,90 +26,154 @@ _ENDS = {
 }
 
 
+def on(app):
+    """Claude is chosen, and this kind of app can reach it: not the phone or the single-file build."""
+    return app.creds.get("ai_source") == "claude" and claude_link.available()
+
+
 class Route:
-    """What engine.AI_ROUTE needs: tags, together and ask()."""
-    tags, together = TAGS, claude_writer.TOGETHER
+    """What engine.AI_ROUTE needs: on(), together and ask()."""
+    together = claude_writer.TOGETHER
 
     def __init__(self, app):
-        self.app, self.seen = app, False
-        self.writer = claude_writer.Writer(
-            lambda: app._auto_stop, on_seen=self._on_seen, on_idle=self._on_idle,
-            hide={app.auto_login_pass: "TEST_PASSWORD", app.auto_login_user: "TEST_USER"})
+        self.app, self.lock = app, threading.RLock()
+        self.writer, self.box = None, None
+        self.runs = self.asking = 0
+        self.last, self.skipped = 0.0, float("-inf")
 
-    def ask(self, prompt, tag):
+    def on(self):
+        return on(self.app)
+
+    def ask(self, prompt, tag="", images=(), stopped=None, on_seen=None):
         import engine as E
-        reply = self.writer.ask(prompt, tag)
-        if self.app._auto_stop or self.writer.over.is_set():
-            raise E.StopRequested()
+        app, stopped = self.app, stopped or self._stop_of(tag)
+        with self.lock:
+            if not self.runs and time.monotonic() - self.skipped < 5:        # the next part of what the user skipped
+                raise RuntimeError(strings.t("cg_skipped"))
+            self.asking += 1
+        try:
+            with self.lock:
+                writer = self._open()
+            reply = writer.ask(prompt, tag or "", images, stopped, on_seen or self._on_seen,
+                               {app.auto_login_pass: "TEST_PASSWORD", app.auto_login_user: "TEST_USER"})
+        finally:
+            with self.lock:
+                self.asking -= 1
+                self._rest()
+        if reply is None:
+            raise E.StopRequested() if stopped() else RuntimeError(strings.t("cg_skipped"))
         return reply
 
+    def _stop_of(self, tag):
+        """Stop ends the wait for an answer: of the run that asks, not one pressed before."""
+        import engine as E
+        app, gone, before = self.app, E.asking_gone(), E._STOP_EVENT.is_set()
+        return lambda: bool(gone and gone.is_set() or not before and E._STOP_EVENT.is_set()
+                            or app._auto_running and app._auto_stop and tag not in _APART)
+
+    def _open(self):
+        if not self.writer:
+            self.writer = claude_writer.Writer(self._on_idle)
+        return self.writer
+
+    def begin(self):
+        with self.lock:
+            self.runs += 1
+            try:
+                self._open()
+            except OSError:
+                pass                    # said by the first question, which tries again
+
+    def finish(self, message):
+        with self.lock:
+            self.runs -= 1
+            if not self.runs and not self.asking:
+                self.close(message)
+
+    def _rest(self):
+        if self.writer and not self.runs and not self.asking:
+            self.last = time.monotonic()
+            timer = threading.Timer(LINGER, self._close_when_quiet)
+            timer.daemon = True
+            timer.start()
+
+    def _close_when_quiet(self):
+        with self.lock:
+            if not self.runs and not self.asking and time.monotonic() - self.last >= LINGER - .1:
+                self.close()
+
+    def close(self, message="QA Studio has what it needed. The user sees the result there."):
+        with self.lock:
+            writer, self.writer = self.writer, None
+        if writer:
+            try:
+                writer.finish(message)
+            except OSError:
+                pass
+
+    def skip(self, e=None):
+        """The user doesn't want to wait: what asked goes on as if the AI had failed."""
+        self.skipped = time.monotonic()
+        self.close("The user chose to go on without an answer.")
+
     def _on_seen(self):
-        if not self.seen:
-            self.seen = True
+        if self.app._auto_running:
             self.app._auto_logmsg(strings.t("cg_seen"), "ok")
 
     def _on_idle(self, idle):
-        if idle:
+        if idle and self.app._auto_running:
             self.app._auto_logmsg(strings.t("cg_wait"), "warn")
-        _paint(self.app)
+        paint(self.app)
 
 
-def waiting(app):
-    """The run has a question and nobody in Claude reads it."""
-    route = getattr(app, "_claude_route", None)
-    return bool(route and route.writer.idle)
-
-
-def start(app):
-    """Before the run's thread. Raises claude_writer.Busy or OSError."""
+def install(app):
     import engine as E
     app._claude_route = E.AI_ROUTE = Route(app)
+    return app._claude_route
 
 
 def begin(app):
-    """start(), or the reason on the screen and False."""
-    app._auto_stop = False              # of the run before
-    try:
-        start(app)
-        return True
-    except claude_writer.Busy:
-        app._toast(strings.t("cg_busy"))
-    except OSError as exc:
-        app._toast(str(exc)[:200])
-    return False
+    """Before a run. True when it uses Claude: then finish() must follow."""
+    if not on(app):
+        return False
+    app._claude_route.begin()
+    return True
 
 
 def finish(app, message=""):
-    import engine as E
-    route = getattr(app, "_claude_route", None)
-    if not route:
-        return
-    app._claude_route = E.AI_ROUTE = None
     if not message:
         kind, detail = getattr(app, "_auto_result", None) or ("", "")
         message = _ENDS.get(kind, "QA Studio is done. The user sees the result there.")
         if kind == "failed" and detail:
             message += " " + str(detail)
-    try:
-        route.writer.finish(message)
-    except OSError:
-        pass
-    _paint(app)
+    app._claude_route.finish(message)
 
 
-def around(app, work):
+def around(app, work, ending=lambda: ""):
     """work(), and then the end for Claude, whatever happens."""
     def run():
+        begun = begin(app)
         try:
             work()
         finally:
-            finish(app)
+            if begun:
+                finish(app, ending())
     return run
 
 
-def _paint(app):
-    def paint():
-        import automation
-        automation.paint_banner(app)
-    if getattr(app, "active", None) == "automation":
-        app.ui_safe(paint)
+def paint(app):
+    """The message to send in Claude's app, over whatever screen is open."""
+    def draw():
+        import site_explorer_ui as U
+        route = app._claude_route
+        with route.lock:
+            writer, page = route.writer, app.page
+            explorer = app.__dict__.get("_site_explorer")
+            show = bool(writer and writer.idle) and not (writer.kind == "site_explore" and explorer and explorer.visible)
+            if route.box in page.overlay:
+                page.overlay.remove(route.box)
+            route.box = U.claude_box(app, None if route.runs else route.skip) if show else None
+            if show:
+                page.overlay.append(route.box)
+        page.update()
+    app.ui_safe(draw)
