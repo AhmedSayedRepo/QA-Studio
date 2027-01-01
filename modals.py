@@ -862,9 +862,7 @@ def open_sprint_summary(app):
         except Exception: app.render()
 
         def work():
-            html = E.build_sprint_summary_email(app._sum_data)
-            plan = app._sum_data.get("plan_name", "")
-            ok, err = E.send_report(to, f"QA Studio — Sprint Summary — {plan}", html)
+            ok, err = E.send_sprint_summary(to, app._sum_data)
             def show():
                 if ok:
                     email_status.value = f"Summary emailed to {', '.join(to)}"

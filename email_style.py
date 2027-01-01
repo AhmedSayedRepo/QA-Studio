@@ -52,6 +52,16 @@ _PHONE = ("@media (max-width:600px){.cards,.cards tbody{display:block!important}
           ".cards td.card{display:inline-block!important;box-sizing:border-box;width:48%!important;"
           "margin:0 1% 8px!important;min-height:74px}}")
 
+# The sections of fold(). No script: mail filters distrust an attached page that has one.
+_FOLD = ("details>summary{list-style:none;cursor:pointer;border-radius:10px;padding:8px 10px;margin:0 -10px}"
+         "details>summary::-webkit-details-marker{display:none}details>summary:hover{background:rgba(255,255,255,.6)}"
+         "details>summary:focus-visible{outline:2px solid #0B7E9B;outline-offset:1px}"
+         "details>summary::before{content:'';display:inline-block;width:7px;height:7px;margin:0 12px 2px 3px;"
+         "border-right:2px solid #676B80;border-bottom:2px solid #676B80;transform:rotate(-45deg)}"
+         "details[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}"
+         # Printed whole, whatever is folded.
+         "@media print{details::details-content{content-visibility:visible!important;display:block!important}}")
+
 
 def esc(value):
     return _html.escape(str("" if value is None else value), quote=True)
@@ -59,14 +69,15 @@ def esc(value):
 
 def page(rows_html, width=WIDTH, bad=False, title="QA Studio", preheader_html="", rtl=False, email=True):
     """The whole document: gradient, glass card, and rows_html (<tr>s of one cell) in it.
-    email=False is for a page opened in a browser, which draws a richer background itself."""
+    email=False is for a page opened in a browser, which draws a richer background itself
+    and can hold fold()s."""
     back = GLASS["BACK_BAD" if bad else "BACK_OK"]
     way = "rtl" if rtl else "ltr"
     return (
         f"<!doctype html><html lang='en' dir='{way}'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{esc(title)}</title>"
         # In a mail client the table carries the gradient, down to the end of a short message.
-        f"<style>{GLASS['CSS']}{_PHONE}{'body::before{display:none}body>table{height:100vh}' if email else ''}</style></head>"
+        f"<style>{GLASS['CSS']}{_PHONE}{'body::before{display:none}body>table{height:100vh}' if email else _FOLD}</style></head>"
         f"<body class='{'bad' if bad else 'ok'}' style='margin:0;padding:0;{back};-webkit-text-size-adjust:100%'>\n"
         f"{preheader_html}"
         f"{_TABLE} style='{back + ';' if email else ''}padding:28px 10px'><tr><td align='center' valign='top'>"
@@ -173,6 +184,15 @@ def section(title, inner_html, count=None, desc="", aside_html=""):
     note = f"<div style='font-size:13px;color:{INK2};line-height:1.5;margin-top:3px'>{esc(desc)}</div>" if desc else ""
     return (f"<tr><td style='padding:22px 28px 0'>{head}{note}"
             f"<div style='margin-top:8px'>{inner_html}</div></td></tr>")
+
+
+def fold(title_html, inner_html, count=None, opened=True):
+    """section() that opens and closes by its title. For a page in a browser only
+    (page(email=False)): mail apps can't fold."""
+    number = f" <span style='font-weight:400;color:{INK3}'>{esc(count)}</span>" if count is not None else ""
+    return (f"<tr><td style='padding:10px 28px 0'><details{' open' if opened else ''}>"
+            f"<summary style='font-size:15px;font-weight:700;color:{INK}'>{title_html}{number}</summary>"
+            f"<div style='margin-top:8px'>{inner_html}</div></details></td></tr>")
 
 
 def more(count, where):
