@@ -11,6 +11,9 @@ Whether we're on a MOBILE Flet client is only knowable at runtime from the
 page, so main() records it once via set_flet_platform(page.platform).
 """
 import os
+import pathlib
+import subprocess
+import sys
 import strings
 
 _FLET_PLATFORM = ""   # "windows" | "macos" | "linux" | "android" | "ios"
@@ -113,16 +116,36 @@ def export_base_dir():
 
 
 def open_folder(path):
-    """Open a folder in the OS file explorer where supported (Windows
-    Explorer via os.startfile). Safe no-op elsewhere — returns True only if
-    an open was actually attempted, so callers can adjust their toast."""
+    """Open a folder in Windows Explorer, in front of the app. Safe no-op
+    elsewhere — returns True only if an open was actually attempted, so callers
+    can adjust their toast."""
+    return is_windows() and open_file(path)
+
+
+def open_file(path):
+    """Open a local file or folder in its own app (a report in the browser, a
+    CSV in Excel), in front of QA Studio. The one way to do it: os.startfile
+    from this Python process opens BEHIND the app, because Windows lets only the
+    window the person clicked (flet.exe) bring another one forward. Web links go
+    through app._open_url, which does the same. True once it was attempted."""
     try:
-        if is_windows():
-            os.startfile(path)  # noqa: S606 — Windows-only, guarded above
+        path = os.path.abspath(path) if path else ""
+        if not os.path.exists(path):
+            return False
+        if not is_windows():
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
             return True
+        # Not through the window: a type with no app (the launcher says nothing,
+        # os.startfile asks which app to use), and names that a file link misreads.
+        if (os.path.isdir(path) or opens_with_an_app(os.path.splitext(path)[1])) and not set(path) & set("#%"):
+            import mobile_url_launcher
+            if mobile_url_launcher.open_front(pathlib.Path(path).as_uri(),
+                                              fallback=lambda _url: os.startfile(path)):  # noqa: S606
+                return True
+        os.startfile(path)  # noqa: S606 — Windows-only, guarded above
+        return True
     except Exception:
-        pass
-    return False
+        return False
 
 
 def opens_with_an_app(extension):

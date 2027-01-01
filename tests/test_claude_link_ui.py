@@ -28,7 +28,7 @@ class Connect(unittest.TestCase):
             opened, shown = [], []
             app = types.SimpleNamespace(_show_dialog=shown.append, _close_dialog=lambda: None, _err=self.fail)
             with mock.patch.object(U.store, "CRED_DIR", d), mock.patch.object(platform_caps, "opens_with_an_app", lambda ext: known), \
-                    mock.patch.object(U.step_review_ui, "open_file", lambda p: opened.append(p) or True):
+                    mock.patch.object(platform_caps, "open_file", lambda p: opened.append(p) or True):
                 U.connect(app)
             self.assertTrue(shown)
             text = " ".join(str(c.value) for c in walk(shown[0]) if isinstance(c, ft.Text))

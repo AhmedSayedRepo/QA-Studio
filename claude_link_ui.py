@@ -4,7 +4,6 @@ import flet as ft
 
 import claude_link
 import platform_caps
-import step_review_ui
 import store
 import strings
 import theme as T
@@ -18,7 +17,7 @@ def connect(app):
     except OSError as ex:
         app._err(strings.t("set_claude_failed", err=str(ex)[:120]))
         return
-    opened = platform_caps.opens_with_an_app(".mcpb") and step_review_ui.open_file(path)
+    opened = platform_caps.opens_with_an_app(".mcpb") and platform_caps.open_file(path)
     steps = [_text("%d. %s" % (n, strings.t("set_claude_step%d" % n)), color=T.INK) for n in (1, 2, 3, 4)]
     app._show_dialog(ft.AlertDialog(
         modal=True, scrollable=True,

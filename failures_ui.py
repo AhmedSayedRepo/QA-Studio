@@ -192,8 +192,7 @@ class _Review:
         buttons[0].hint_text = strings.t("ft_your_verdict")
         buttons.append(ft.Container(expand=True))
         if shot:
-            from step_review_ui import open_file
-            buttons.append(ghost_btn(strings.t("ft_screenshot"), icon=ft.Icons.IMAGE_OUTLINED, on_click=lambda e: open_file(shot)))
+            buttons.append(ghost_btn(strings.t("ft_screenshot"), icon=ft.Icons.IMAGE_OUTLINED, on_click=lambda e: platform_caps.open_file(shot)))
         buttons.append(self._filed_link(done) if done else
                        ghost_btn(strings.t("ft_draft"), icon=ft.Icons.EDIT_NOTE, on_click=lambda e: self._draft(item)))
         name = item["title"] if item["title"] != "Setup" else strings.t("ft_setup")
