@@ -15,6 +15,7 @@ _SIM = textwrap.dedent("""
     sys.path.insert(0, %r)
     from unittest import mock
     class Ctl:
+        shadow = None
         def __init__(self, *a, **k):
             self.__dict__.update(k)
             self.args = a
@@ -40,7 +41,8 @@ _SIM = textwrap.dedent("""
                  'assigned_to': 'A'} for i in range(5)] +
                [{'id': 'SS-9%%d' %% i, 'title': 't', 'state': 'In QA', 'test_cases': 2,
                  'assigned_to': 'B'} for i in range(2)])
-    data = {'plan_name': 'P', 'iteration': 'Sprint 1', 'stories': stories, 'url_map': {}}
+    data = {'plan_name': 'P', 'iteration': 'Sprint 1', 'stories': stories, 'url_map': {},
+            'bugs': [{'id': 'B1', 'title': 'b', 'state': 'Open'}]}
     gate = threading.Event()
     def fake_summary(app, pid, progress=None):
         gate.wait(5)
@@ -80,12 +82,37 @@ _SIM = textwrap.dedent("""
         for t in threads: t.join(3)
     def cards(root):
         return [c for c in walk(root) if type(c).__name__ == 'Container'
-                and callable(c.__dict__.get('on_click')) and c.__dict__.get('ink')
+                and callable(c.__dict__.get('on_click'))
                 and str(c.__dict__.get('tooltip', '')).startswith(('Released', 'In QA'))]
     def ids(root): return [v for v in texts(root) if str(v).startswith('SS-')]
     cs = cards(dlg)
     assert len(cs) == 2, len(cs)
     assert len([c for c in walk(dlg) if type(c).__name__ == 'IconButton']) >= 7
+    # The email part is one line until it is opened.
+    line = [c for c in walk(dlg) if type(c).__name__ == 'Container' and callable(c.__dict__.get('on_click'))
+            and strings.t('mdl_email_summary') in texts(c)][0]
+    part = [c for c in walk(dlg) if type(c).__name__ == 'Column' and c.__dict__.get('visible') is False][-1]
+    line.on_click(None); assert part.visible is True
+    line.on_click(None); assert part.visible is False
+    # Status cards and bug chips rise under the mouse, like the Report's cards.
+    def outer(c): return [o for o in walk(dlg) if o.__dict__.get('content') is c and callable(o.__dict__.get('on_hover'))]
+    chips = [c for c in walk(dlg) if type(c).__name__ == 'Container' and callable(c.__dict__.get('on_click'))
+             and c.__dict__.get('tooltip') == strings.t('sum_bugs_chip_tip', status='Open', n=1)]
+    assert len(chips) == 1, chips
+    for c in cs + chips:
+        outer(c)[0].on_hover(type('E', (), {'data': True})); assert fl.Offset.call_args[0][1] < 0
+        outer(c)[0].on_hover(type('E', (), {'data': False})); assert fl.Offset.call_args[0][1] == 0
+    # Nine statuses go over rows of five and four, never one left alone.
+    had = list(data['stories'])
+    data['stories'] += [dict(had[0], state='S%%d' %% i) for i in range(7)]
+    [c for c in cards(dlg) if c.tooltip.startswith('In QA')][0].on_click(None)
+    [c for c in cards(dlg) if c.tooltip.startswith('In QA')][0].on_click(None)
+    rows = [len(c.controls) for c in walk(dlg) if type(c).__name__ == 'Row' and c.__dict__.get('intrinsic_height')]
+    assert rows == [5, 4], rows
+    data['stories'][:] = had
+    [c for c in cards(dlg) if c.tooltip.startswith('In QA')][0].on_click(None)
+    [c for c in cards(dlg) if c.tooltip.startswith('In QA')][0].on_click(None)
+    cs = cards(dlg)
     qa = [c for c in cs if c.tooltip.startswith('In QA')][0]
     qa.on_click(None)
     show = strings.t('sum_filter_showing', status='In QA', n=2, total=7)
