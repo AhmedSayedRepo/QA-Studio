@@ -7120,71 +7120,145 @@ def build_automation_report_email(target, summary, stats, project_dir=None, git_
         preheader_html=_automation_preheader(word, stats))
 
 
-def build_sprint_summary_email(data):
-    """Sprint Summary, in the look every email shares."""
-    import datetime as _dt
+def _sprint_state_colors(state):
+    """(text, background) of a status, in the emails and the attached page."""
     S = email_style
-    by_state = data.get("by_state", {})
-    stories = data.get("stories", [])
-    _proj = data.get("project", "")
-    _org = data.get("org", AZURE_ORG)
+    s = (state or "").lower()
+    # The families of sprint_titles.status_dot_color, in tones that read on a light page.
+    for names, colors in (
+            (("done", "closed", "completed", "resolved", "accepted"), (S.GREEN, S.GREEN_SOFT)),
+            (("released",), ("#0F766E", "#D9F2EE")),
+            (("active", "in progress", "committed", "doing", "in development"), (S.BRAND_INK, S.BRAND_SOFT)),
+            (("new", "to do", "proposed", "open"), ("#4F56C9", "#E6E8FC")),
+            (("in qa", "testing", "in test", "in review", "code review"), ("#6D43C9", "#EDE7FB")),
+            (("in uat", "uat"), ("#2563C9", "#E0EBFD")),
+            (("dropped", "rejected", "won't fix", "cancelled", "canceled", "removed"), (S.RED, S.RED_SOFT)),
+            (("reopened", "re-opened"), ("#B42B76", "#FBE4F0"))):
+        if s in names:
+            return colors
+    return (S.INK2, "#E4E8F0")
 
-    def _state_colors(state):
-        s = (state or "").lower()
-        # The families of sprint_titles.status_dot_color, in tones that read on a light page.
-        for names, colors in (
-                (("done", "closed", "completed", "resolved", "accepted"), (S.GREEN, S.GREEN_SOFT)),
-                (("released",), ("#0F766E", "#D9F2EE")),
-                (("active", "in progress", "committed", "doing", "in development"), (S.BRAND_INK, S.BRAND_SOFT)),
-                (("new", "to do", "proposed", "open"), ("#4F56C9", "#E6E8FC")),
-                (("in qa", "testing", "in test", "in review", "code review"), ("#6D43C9", "#EDE7FB")),
-                (("in uat", "uat"), ("#2563C9", "#E0EBFD")),
-                (("dropped", "rejected", "won't fix", "cancelled", "canceled", "removed"), (S.RED, S.RED_SOFT)),
-                (("reopened", "re-opened"), ("#B42B76", "#FBE4F0"))):
-            if s in names:
-                return colors
-        return (S.INK2, "#E4E8F0")
 
-    sections = ""
-    if by_state:
-        sections += S.section("Status breakdown", S.cards(
-            [(st, int(cnt), *_state_colors(st)) for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])]))
+def _sprint_item_cell(title, ident, url):
+    """A story or a bug: its title, and its id under it, both links when there is a url."""
+    S = email_style
+    way, side = ("rtl", "right") if _starts_rtl(title) else ("ltr", "left")
+    title, ident = S.esc(title), "#" + S.esc(ident)
+    if url:
+        title = f"<a href='{S.esc(url)}' style='color:{S.INK};text-decoration:none'>{title}</a>"
+        ident = f"<a href='{S.esc(url)}' style='color:{S.BRAND_INK};text-decoration:none'>{ident} &rarr;</a>"
+    return S.cell(
+        f"<div dir='{way}' style='font-weight:600;direction:{way};text-align:{side}'>{title}</div>"
+        f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>{ident}</div>", extra="word-break:break-word")
 
-    # Cut like every email's list: a big sprint has hundreds of stories, and some
-    # inboxes clip long mail. The Sprint Report screen shows them all.
+
+def _sprint_state_cell(state):
+    S = email_style
+    return S.cell(S.pill(state, *_sprint_state_colors(state)) if state else "", "right", extra="white-space:nowrap")
+
+
+def _sprint_stories_table(data, stories):
+    S = email_style
+    proj, org = data.get("project", ""), data.get("org", AZURE_ORG)
     rows = ""
-    for s in stories[:150]:
+    for s in stories:
         sid = s.get("id", "")
-        way, side = ("rtl", "right") if _starts_rtl(s.get("title", "")) else ("ltr", "left")
         # data["url_map"] (non-Azure: Jira issue links) wins; the dev.azure.com
         # form only when the data came from Azure (an org is set).
         wi = ((data.get("url_map") or {}).get(str(sid))
-              or (f"https://dev.azure.com/{_org}/{_proj}/_workitems/edit/{sid}"
-                  if (_org and _proj and sid and not data.get("url_map")) else ""))
-        title, ident = S.esc(s.get("title", "")), "#" + S.esc(sid)
-        if wi:
-            title = f"<a href='{S.esc(wi)}' style='color:{S.INK};text-decoration:none'>{title}</a>"
-            ident = f"<a href='{S.esc(wi)}' style='color:{S.BRAND_INK};text-decoration:none'>{ident} &rarr;</a>"
-        state = str(s.get("state", ""))
-        rows += ("<tr>" + S.cell(
-            f"<div dir='{way}' style='font-weight:600;direction:{way};text-align:{side}'>{title}</div>"
-            f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>{ident}</div>", extra="word-break:break-word")
+              or (f"https://dev.azure.com/{org}/{proj}/_workitems/edit/{sid}"
+                  if (org and proj and sid and not data.get("url_map")) else ""))
+        rows += ("<tr>" + _sprint_item_cell(s.get("title", ""), sid, wi)
             + S.cell(S.esc(s.get("assigned_to") or "Unassigned"), color=S.INK2 if s.get("assigned_to") else S.INK3)
             + S.cell(int(s.get("test_cases", 0) or 0), "right")
-            + S.cell(S.pill(state, *_state_colors(state)) if state else "", "right", extra="white-space:nowrap") + "</tr>")
-    if stories:
-        sections += S.section("Stories", S.table(
-            [("Story", "left"), ("Assigned", "left"), ("Test cases", "right"), ("Status", "right")], rows, 480)
-            + S.more(len(stories) - 150, "see the full list in the Sprint Report screen"), len(stories))
+            + _sprint_state_cell(str(s.get("state", ""))) + "</tr>")
+    return S.table([("Story", "left"), ("Assigned", "left"), ("Test cases", "right"), ("Status", "right")], rows, 480)
 
-    footer = email_footer_html(meta_html=_email_org_line(_org, _proj))
-    return S.page(
-        S.masthead("Sprint summary", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
-        + S.hero(S.esc(data.get("plan_name", "")), S.esc(data.get("iteration", "") or "\u2014"))
-        + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
-            ("Stories", data.get("total_stories", 0), S.BRAND_INK, ""),
-            ("Test cases", data.get("total_test_cases", 0), S.GREEN, ""), ("Statuses", len(by_state), S.INK, "")])
-        + "</td></tr>" + sections + S.footer(footer), title="QA Studio \u2014 Sprint summary")
+
+def _sprint_summary_parts(data):
+    """(top rows, status cards, footer row) shared by the email and the attached page."""
+    import datetime as _dt
+    S = email_style
+    by_state = data.get("by_state", {})
+    top = (S.masthead("Sprint summary", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
+           + S.hero(S.esc(data.get("plan_name", "")), S.esc(data.get("iteration", "") or "\u2014"))
+           + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
+               ("Stories", data.get("total_stories", 0), S.BRAND_INK, ""),
+               ("Test cases", data.get("total_test_cases", 0), S.GREEN, ""), ("Statuses", len(by_state), S.INK, "")])
+           + "</td></tr>")
+    cards = S.cards([(st, int(cnt), *_sprint_state_colors(st))
+                     for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])]) if by_state else ""
+    footer = email_footer_html(meta_html=_email_org_line(data.get("org", AZURE_ORG), data.get("project", "")))
+    return top, cards, S.footer(footer)
+
+
+def build_sprint_summary_email(data, attached=False):
+    """Sprint Summary, in the look every email shares. attached: build_sprint_summary_page
+    goes with it, so the email points there."""
+    S = email_style
+    stories = data.get("stories", [])
+    top, cards, footer = _sprint_summary_parts(data)
+    sections = S.section("Status breakdown", cards) if cards else ""
+    # Cut like every email's list: a big sprint has hundreds of stories, and some
+    # inboxes clip long mail. The attached page shows them all.
+    if stories:
+        sections += S.section(
+            "Stories", _sprint_stories_table(data, stories[:150])
+            + S.more(len(stories) - 150, "see the attached file" if attached
+                     else "see the full list in the Sprint Report screen"), len(stories),
+            "The attached file opens in your browser and lists every story by status, "
+            "in sections you can open and close." if attached else "")
+    return S.page(top + sections + footer, title="QA Studio \u2014 Sprint summary")
+
+
+def build_sprint_summary_page(data):
+    """The page attached to the Sprint Summary email: every story, grouped by status, in
+    sections that open and close. One file with everything in it, and no script."""
+    S = email_style
+    stories, bugs = data.get("stories", []), data.get("bugs") or []
+    top, cards, footer = _sprint_summary_parts(data)
+    # A page outside the mail has no cid: pictures.
+    logo = ""
+    try:
+        with open(_logo_path(), "rb") as f:
+            logo = "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
+    except OSError:
+        pass
+    top, footer = (part.replace(f"cid:{LOGO_CID}", logo) for part in (top, footer))
+
+    groups = {}
+    for s in stories:
+        groups.setdefault(str(s.get("state", "")), []).append(s)
+    # A long sprint starts folded: the statuses and their counts first.
+    opened = len(stories) <= 30
+    body = S.fold("Status breakdown", cards) if cards else ""
+    for state, items in sorted(groups.items(), key=lambda g: -len(g[1])):
+        body += S.fold(S.pill(state or "No status", *_sprint_state_colors(state)),
+                       _sprint_stories_table(data, items), len(items), opened)
+    if bugs:
+        rows = "".join("<tr>" + _sprint_item_cell(b.get("title", ""), b.get("id", ""), b.get("url", ""))
+                       + _sprint_state_cell(str(b.get("state", ""))) + "</tr>" for b in bugs)
+        body += S.fold("Bugs", S.table([("Bug", "left"), ("Status", "right")], rows, 320), len(bugs), opened)
+    return S.page(top + body + footer, title=f"Sprint summary \u2014 {data.get('plan_name', '')}", email=False)
+
+
+def send_sprint_summary(to_addrs, data):
+    """Email the Sprint Summary with its page attached. Returns (ok, error_msg).
+    When the page can't be written, the email still goes, without a word about it."""
+    import datetime as _dt, tempfile
+    plan = str(data.get("plan_name", "") or "")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        name = re.sub(r"[^\w-]+", "_", plan)[:60].strip("_")
+        path = os.path.join(folder, "_".join(filter(None, (
+            "Sprint_Summary", name, _dt.date.today().isoformat()))) + ".html")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(build_sprint_summary_page(data))
+            files = [path]
+        except Exception:
+            files = []
+        return send_report(to_addrs, f"QA Studio \u2014 Sprint Summary \u2014 {plan}",
+                           build_sprint_summary_email(data, attached=bool(files)), attachments=files)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
