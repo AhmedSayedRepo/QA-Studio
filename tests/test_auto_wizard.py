@@ -103,6 +103,22 @@ class Moving(Base):
             self.app.started[-1]()
         self.assertEqual(st["step"], 2)
 
+    def test_leaving_a_field_by_a_click_keeps_the_tab_or_button_under_the_cursor(self):
+        """The press leaves the field first. New tabs at that moment lost the click."""
+        st = self.build()
+        W.go(self.app, 2)
+        field = next(c for c in _walk(st["ui"]["panels"][2], []) if isinstance(c, ft.TextField))
+        event = types.SimpleNamespace(control=field)
+        self.app.auto_site_url = "https://x.example"
+        for name in ("on_focus", "on_change"):
+            getattr(field, name)(event)
+        self.assertTrue(W._busy(self.app))
+        before = st["ui"]["stepper"].content, st["ui"]["footer"].content
+        field.on_blur(event)
+        self.assertFalse(W._busy(self.app))             # the countdown goes on
+        self.assertIs(st["ui"]["stepper"].content, before[0])
+        self.assertIs(st["ui"]["footer"].content, before[1])
+
     def test_stay_here_and_a_step_already_passed_do_not_move_on(self):
         self.app._auto_selected = []
         self.app._auto_buttons_ready = False

@@ -8583,7 +8583,114 @@ def _is_negative_assertion(intent):
     return ("not_visible" in text or "not visible" in text or
             any(phrase in text for phrase in ("disappears", "disappear", "removed",
                                                "no longer displayed", "no longer visible")) or
+            bool(_GONE_RE.search(_QUOTED_RE.sub(" ", "%s ; %s" % (intent.get("target") or "", expected)))) or
             bool(re.search(r"\b(?:not|no longer) (?:shown|displayed)\b", _norm(_QUOTED_RE.sub(" ", expected)))))
+
+
+_GONE_RE = re.compile(
+    r"\b(?:is|are)\s+(?:now\s+)?(?:gone|hidden|removed|no longer\b|not\s+(?:shown|visible|displayed|there|present)\b)|"
+    r"\b(?:isn't|aren't)\s+(?:shown|visible|displayed|there|present)\b|\bdisappear(?:s|ed)?\b|\bgoes\s+away\b|\bno longer\s+(?:shown|visible|displayed|there|present)\b|"
+    r"(?:\u0644\u0627|\u0644\u0645 \u064a\u0639\u062f|\u0644\u0645 \u062a\u0639\u062f) [\u064a\u062a]\u0638\u0647\u0631|[\u064a\u062a]\u062e\u062a\u0641\u064a|\u0627\u062e\u062a\u0641", re.I)
+_AR_VERB = (r"(?:\u0644\u0627|\u0644\u0645|\u0644\u064a\u0633\u062a?|[\u064a\u062a]\u0638\u0647\u0631|[\u064a\u062a]\u062e\u062a\u0641\u064a|"
+            r"[\u064a\u062a]\u0639\u0631\u0636|[\u064a\u062a]\u0641\u062a\u062d|[\u064a\u062a]\u062a\u0645|[\u064a\u062a]\u0628\u0642\u0649|[\u064a\u062a]\u0635\u0628\u062d|[\u064a\u062a]\u0643\u0648\u0646)")
+_PART_SEP_RE = re.compile(r"\s*[;\n\u061b]+\s*|[.!?](?:\s+|$)|\s*[,\u060c]\s*(?:(?:and|but|while)\s+)?|\s+(?:and|but|while)\s+|\s+\u0648(?=" + _AR_VERB + r"\b)", re.I)
+_SAYS_RE = re.compile(r"\b(?:is|are|was|were|has|have|isn't|aren't|shows?|appears?|disappears?|opens?|closes?|contains?|says?|stays?|changes?|becomes?|"
+                      r"confirms?|offers?|sees?|displays?|loads?|reads?|goes|can|cannot|" + _AR_VERB + r")\b", re.I)
+
+
+def _result_parts(text):
+    """[(part, whether it says that something is gone)] of an expected result:
+    'The help is shown and "Saved" is gone' says two things. Words in quotes
+    never separate, and a list ("name, email and phone are shown") is one part."""
+    text = str(text or "")
+    masked, parts, start = _QUOTED_RE.sub(lambda m: "\x01" * len(m.group(0)), text), [], 0
+    for m in list(_PART_SEP_RE.finditer(masked)) + [None]:
+        end = m.start() if m else len(text)
+        if not m or _SAYS_RE.search(masked[start:end]) and (_SAYS_RE.search(masked[m.end():]) or not masked[m.end():].strip()):
+            part = text[start:end].strip(" .,;")
+            if part:
+                parts.append((part, bool(_GONE_RE.search(masked[start:end]))))
+            start = m.end() if m else end
+    return parts
+
+
+_RESULT_GENERIC = {"page", "text", "message", "shown", "visible", "displayed", "there", "gone", "longer", "button", "field", "with", "that", "this",
+                   "from", "have", "been", "shows", "appears", "user"}
+
+
+def _said_words(*texts):
+    words = re.split(r"[^\w\u0600-\u06ff]+", _norm(" ".join(str(t or "") for t in texts)))
+    return {w for w in words if (len(w) >= 4 or len(w) == 3 and w >= "\u0600") and w not in _RESULT_GENERIC}
+
+
+def _own_side(intent, parts):
+    """Of a result that says one thing is shown and another is gone: whether this
+    check is about what is gone. None when that can't be told."""
+    if str(intent.get("check") or "").strip().lower() in ("hidden", "not_visible"):
+        return True
+    for of in ([intent.get("target")], intent.get("keywords") or []):
+        words = _said_words(*of)
+        shown, away = (sum(w in _norm(" ".join(p for p, gone in parts if gone == side)) for w in words) for side in (False, True))
+        if shown != away:
+            return away > shown
+    return None
+
+
+def _opposite(parts):
+    return len({gone for _, gone in parts}) == 2
+
+
+def _split_opposite_results(intent):
+    """One check can't prove that a text is shown AND that another is gone. The
+    compiler sometimes returns both as one, and the second was never checked."""
+    if intent.get("role") != "assertion":
+        return [intent]
+    whole, target, extra = _result_parts(intent.get("expected")), _result_parts(intent.get("target")), []
+    if _opposite(target):
+        whole, own = whole if _opposite(whole) else target, False
+        keep = dict(intent, target=" and ".join(p for p, gone in target if not gone))
+        if str(intent.get("check") or "").lower() in ("hidden", "not_visible"):
+            keep["check"] = "visible"
+        for part, gone in whole:
+            phrases = _quoted_phrases(part) if gone else []
+            if len(phrases) == 1:
+                extra.append(dict(intent, target=phrases[0], keywords=[phrases[0]], kind="text", check="hidden", expected=part))
+    elif _opposite(whole):
+        own = _own_side(intent, whole)
+        if own is None:
+            return [intent]
+        keep = dict(intent)
+    else:
+        return [intent]
+    keep["expected"] = " and ".join(p for p, gone in whole if gone == own)
+    mine, others = _norm(keep["expected"]), _norm(" ".join(p for p, gone in whole if gone != own))
+    keep["keywords"] = [k for k in intent.get("keywords") or [] if _norm(k) not in others or _norm(k) in mine] or list(intent.get("keywords") or [])
+    return [keep, *extra]
+
+
+def unchecked_results(intents, steps):
+    """[(step number, the part of its expected result that nothing checks)].
+    The compiler may use its own words, so as many checks as parts is enough."""
+    out = []
+    for n, step in enumerate(steps or [], 1):
+        parts = _result_parts((step or {}).get("expected"))
+        mine = [it for it in intents or [] if it.get("role") == "assertion" and n in (it.get("from_steps") or [])]
+        for side in (False, True):
+            wanted = [p for p, gone in parts if gone == side]
+            checks = [it for it in mine if _is_negative_assertion(it) == side]
+            if len(checks) < len(wanted):
+                words = _said_words(*[x for it in checks for x in [it.get("target"), it.get("value"), *(it.get("keywords") or [])]])
+                out += [(n, p) for p in wanted if not any(w in _norm(p) for w in words)]
+    return sorted(out, key=lambda x: x[0])
+
+
+def _say_unchecked(sequenced, cb):
+    for pack in sequenced or []:
+        for case in pack.get("cases") or []:
+            missing = unchecked_results(case.get("intents"), (case.get("tc") or {}).get("steps"))
+            if missing:
+                cb("Not checked in '%s': %s. Write the exact text in quotes to have it checked." % (
+                    case.get("title", ""), "; ".join("step %d: %s" % x for x in missing)), "warn")
 
 
 def _own_clause(intent):
@@ -8591,6 +8698,10 @@ def _own_clause(intent):
     '"Help text" is shown and "Saved" is not visible' says two opposite things.
     The whole text when that can't be told."""
     expected = str(intent.get("expected") or "")
+    parts = _result_parts(expected)
+    own = _own_side(intent, parts) if _opposite(parts) else None
+    if own is not None:
+        return " and ".join(p for p, gone in parts if gone == own)
     found = [(m, _norm(next(g for g in m.groups() if g))) for m in _QUOTED_RE.finditer(expected)]
     if len(found) < 2:
         return expected
@@ -8765,6 +8876,7 @@ def _split_by_quoted_expected(intent, steps=None):
             if isinstance(n, int) and 1 <= n <= len(steps):
                 src.extend(p for p in _quoted_phrases((steps[n - 1] or {}).get("expected"))
                            if p not in src)
+                src = [p for p in src if not any(gone and p in part for part, gone in _result_parts((steps[n - 1] or {}).get("expected")))]
         if len(src) > len(phrases):
             phrases = src
     # 'The URL contains "/digest-auth". "Congratulations" is shown': the URL
@@ -8821,8 +8933,21 @@ def _split_composite_positive_assertion(intent):
 _KIND_WORD = r"(?:button|link|field|checkbox|heading|title|message|text|label|tab|option|icon|image|error)"
 _PLAIN_RESULT_RE = re.compile(
     r"(?:^|[.;,]\s*|\band\s+)(?:the\s+)?(?:" + _KIND_WORD + r"\s+)?[\"\u201c]([^\"\u201d{}]+)[\"\u201d]\s*(?:(" + _KIND_WORD + r")\s+)?"
-    r"(?:is|are)\s+(?:(?:now|still)\s+)?(?:(not|no longer)\s+)?(?:shown|visible|displayed)(?:\s+on\s+the\s+page)?"
+    r"(?:(?:is|are)\s+(?:(?:now|still)\s+)?(?:(not|no longer)\s+)?(?:shown|visible|displayed|there)(?:\s+on\s+the\s+page)?|"
+    r"((?:is|are)\s+(?:now\s+)?gone|(?:has\s+)?disappear(?:s|ed)|goes\s+away))"
     r"(?=\s*(?:$|[.;,]|and\b))", re.I)
+
+
+def _checks_text(intent, name, gone):
+    """Whether this check is about the text `name`, and expects the same of it."""
+    if intent.get("role") != "assertion" or _is_negative_assertion(intent) != gone:
+        return False
+    named = _norm(" ".join(str(x or "") for x in [intent.get("target"), intent.get("value"), *(intent.get("keywords") or [])]))
+    if _norm(name) in named:
+        return True
+    # only in the copied sentence, which also names what the check is really about
+    return _norm(name) in _norm(intent.get("expected")) and not any(
+        _norm(p) in named for p in _quoted_phrases(intent.get("expected")) if _norm(p) != _norm(name))
 
 
 def _with_authored_results(intents, tc, story):
@@ -8833,10 +8958,9 @@ def _with_authored_results(intents, tc, story):
         return intents
     out = list(intents)
     for n, step in enumerate(tc.get("steps") or [], 1):
-        for name, kind, gone in _PLAIN_RESULT_RE.findall(str((step or {}).get("expected") or "")):
-            if any(it.get("role") == "assertion" and n in (it.get("from_steps") or []) and _norm(name) in _norm(
-                    " ".join([str(it.get(k) or "") for k in ("target", "expected", "value")] + [str(k) for k in it.get("keywords") or []]))
-                    for it in out):
+        for name, kind, no, away in _PLAIN_RESULT_RE.findall(str((step or {}).get("expected") or "")):
+            gone = bool(no or away)
+            if any(n in (it.get("from_steps") or []) and _checks_text(it, name, gone) for it in out):
                 continue
             at = max((i + 1 for i, it in enumerate(out) if (it.get("from_steps") or [n + 1])[0] <= n), default=0)
             out.insert(at, {"role": "assertion", "verb": "", "target": name, "keywords": [name],
@@ -8890,9 +9014,9 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
                            "field), 1 click action (submit), then exactly 1 assertion "
                            "that the error/validation message is visible."),
         "interaction": ("INTERACTION case. Typical shape: one action per distinct "
-                        "UI operation the user performs, then 1-2 assertions TOTAL "
-                        "for the outcome — not one assertion per step."),
-    }.get(case_type, "One action per distinct UI operation, then 1-2 assertions total.")
+                        "UI operation the user performs, then 1-2 assertions "
+                        "for the outcome, and more when the expected results state more."),
+    }.get(case_type, "One action per distinct UI operation, then an assertion for each stated outcome.")
     prompt = (
         "ROLE\n"
         "You convert ONE UI test case into an ordered list of atomic INTENTS that a "
@@ -8930,8 +9054,11 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
         "   • action = exactly ONE real UI operation. Collapse repeated/restated steps "
         "for the SAME operation into a single action; never emit the same action twice in a row.\n"
         "   • assertion = a verification of an outcome. Collapse hard: at most ONE per "
-        "distinct observable outcome; most cases need 1-2 assertions TOTAL, not one per "
+        "distinct observable outcome; most cases need 1-2 assertions, not one per "
         "step. An assertion is never a click.\n"
+        "   • But never leave out a part of an expected result. One that states several outcomes "
+        "('X is shown and \"Y\" is gone') is several assertions, each with only its own outcome in "
+        "target, keywords and expected. What must be gone has check=\"hidden\".\n"
         "2) VERB WORDS THAT MEAN ASSERTION, NOT ACTION — if a step's wording is "
         "verify/check/confirm/expect/تأكد/تحقق/يظهر/تظهر (\"appears\"/\"shows\"), that step "
         "is role=assertion with verb=\"\", NEVER an action. Verb synonyms for real "
@@ -9079,6 +9206,8 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
             source_url = _navigation_url_from_source(tc, intent)
             if source_url:
                 intent["value"] = source_url
+        clean = [expanded for intent in clean
+                 for expanded in _split_opposite_results(intent)]
         clean = [expanded for intent in clean
                  for expanded in _split_composite_negative_assertion(intent)]
         clean = [expanded for intent in clean
@@ -9493,30 +9622,47 @@ def _semantic_target_matches(intent, element, pool):
         text = " ".join([str(intent.get("target") or ""),
                          *[str(k) for k in (intent.get("keywords") or [])]])
     tokens = []
+    # The compiler never sees the page, so its keywords hold other names the
+    # control might have ("Add note", "New note", "Save note"). The action word
+    # of such a guess isn't a requirement: see _has_the_action below.
+    wanted = _action_words(intent.get("target"))
+    guesses = (_action_words(" ".join(str(k) for k in intent.get("keywords") or [])) - wanted
+               if intent.get("role") == "action" else set())
     for token in re.split(r"[^\w\u0600-\u06ff]+", _norm(text)):
-        if len(token) >= 4 and token not in _LOCATOR_GENERIC_TOKENS and token not in tokens:
+        if len(token) >= 4 and token not in _LOCATOR_GENERIC_TOKENS and token not in guesses and token not in tokens:
             tokens.append(token)
+    element_haystack = _el_haystack(element)
+    if not _has_the_action(intent, wanted, element_haystack):
+        return False
     if not tokens:
         return True
-    element_haystack = _el_haystack(element)
     supported = [token for token in tokens
                  if any(token in _el_haystack(candidate) for candidate in pool)]
     if not all(token in element_haystack for token in supported):
         return False
-    # A product can legitimately be represented by either its title or its
-    # button, but opposite action labels must never be interchangeable.  This
-    # prevents an "Add to cart" step from binding the existing "Remove"
-    # button when a preceding case leaked cart state into the next walk.
-    action_words = ({
-        word for word in ("add", "remove", "delete", "save", "cancel", "submit")
-        if re.search(r"(?:^|[^a-z])" + word + r"(?:$|[^a-z])", _norm(
-            " ".join([str(intent.get("target") or ""),
-                      *[str(k) for k in (intent.get("keywords") or [])]])))
-    } if intent.get("role") == "action" else set())
-    for word in action_words:
-        if not re.search(r"(?:^|[^a-z])" + word + r"(?:$|[^a-z])", element_haystack):
-            return False
     return True
+
+
+def _action_words(text):
+    return {word for word in ("add", "remove", "delete", "save", "cancel", "submit")
+            if re.search(r"(?:^|[^a-z])" + word + r"(?:$|[^a-z])", _norm(str(text or "")))}
+
+
+def _has_the_action(intent, wanted, element_haystack):
+    """A product can legitimately be represented by either its title or its
+    button, but opposite action labels must never be interchangeable.  This
+    prevents an "Add to cart" step from binding the existing "Remove" button
+    when a preceding case leaked cart state into the next walk.
+
+    The target's own action word must be there. A target without one ("note
+    button") needs the word of one of its keywords, not of all of them."""
+    if intent.get("role") != "action":
+        return True
+    has = _action_words(element_haystack)
+    if wanted:
+        return wanted <= has
+    named = _action_words(" ".join(str(k) for k in intent.get("keywords") or []))
+    return not named or bool(named & has)
 
 
 def _tiebreak_with_ai(intent, shortlist, cb):
@@ -23011,6 +23157,7 @@ def generate_and_push_selfhealing(out_dir, stories_payload, base_url, login=None
                                                 gate=gate)
     if should_stop():
         return []
+    _say_unchecked(sequenced, cb)
     # Original test cases per story → recorded in the manifest for resume support.
     _orig_tcs = {str(sp.get("story", {}).get("id")): (sp.get("test_cases", []) or [])
                  for sp in stories_payload}

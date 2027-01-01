@@ -96,7 +96,8 @@ class Writing(Bridge):
                                            ("perf", "list", [], "[]"), ("ui_description", "text", "صفحة بها زر", "صفحة بها زر")):
             for answer in ({key: value}, value if key == "text" else json.dumps(value)):
                 t, got = self.asking(self.writer(), "Return ONLY what I ask.", kind)
-                q = self.call("explore_question")
+                with mock.patch.object(W, "WAIT", 5):       # the app first gathers questions, for as long as WAIT is here
+                    q = self.call("explore_question")
                 self.assertIn('{"%s": ' % key, q["question"])
                 self.assertIn('"%s"' % key, self.call("explore_answer", question_id=q["question_id"], answer={"other": 1}))
                 self.call("explore_answer", question_id=q["question_id"], answer=answer)

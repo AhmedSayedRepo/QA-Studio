@@ -301,8 +301,10 @@ def watch_fields(app, root):
             def blur(e, k=key, prev=old_blur):
                 if prev:
                     prev(e)
+                # No repaint here: a click on a tab or button leaves the field
+                # first, and lost its target when that was replaced. What the
+                # field holds was shown on change; the countdown sees the rest.
                 st["focused"].discard(k)
-                poke(app)
 
             def change(e, prev=old_change):
                 if prev:
