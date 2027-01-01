@@ -259,6 +259,7 @@ def pass_code(driver, codes, now, cb=None, should_stop=None, sleep=time.sleep):
     """Get past the code page that after_password() returned. A refused code is
     tried once more with the next one: many sites take each code only once."""
     import engine as E
+    from selenium.common.exceptions import WebDriverException
     cb, should_stop = cb or (lambda *a, **k: None), should_stop or (lambda: False)
     kind, secret = codes.kind(now["sent"]), codes.secret
     used = _last.get(secret, 0) if secret in _once else 0
@@ -281,14 +282,17 @@ def pass_code(driver, codes, now, cb=None, should_stop=None, sleep=time.sleep):
         again = kind == "app" and _last.get(secret) == used
         if kind == "app":
             _last[secret] = used
-        type_code(driver, now["n"], code)
-        sleep(1)                                    # many pages send it by themselves
-        if look(driver)["ask"]:
-            button = driver.find_elements("css selector", "[data-qa-code-send]")
-            if button:
-                E._login_click(driver, button[0])
-            else:
-                driver.find_element("css selector", "[data-qa-code]").send_keys("\n")
+        try:
+            type_code(driver, now["n"], code)
+            sleep(1)                                # many pages send it by themselves
+            if look(driver)["ask"]:
+                button = driver.find_elements("css selector", "[data-qa-code-send]")
+                if button:
+                    E._login_click(driver, button[0])
+                else:
+                    driver.find_element("css selector", "[data-qa-code]").send_keys("\n")
+        except WebDriverException:                  # the page moved on meanwhile: see where it went
+            driver.current_url                      # raises when the browser itself is gone
         end, passed = time.monotonic() + ANSWER, 0
         while time.monotonic() < end and passed < 2 and not should_stop():
             sleep(.3)

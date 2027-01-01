@@ -2214,7 +2214,7 @@ async function codePage(page, tried) {
 
 async function typeCode(page, now, code) {
   for (let i = 0; i < (now.n >= 4 ? Math.min(now.n, code.length) : 1); i++) {
-    await page.locator('[data-qa-code="' + i + '"]').fill(now.n >= 4 ? code[i] : code);
+    await page.locator('[data-qa-code="' + i + '"]').fill(now.n >= 4 ? code[i] : code, { timeout: 5000 });
   }
 }
 
@@ -2250,12 +2250,16 @@ async function passCodePage(page, has, mark) {
     }
     now = await codePage(page, true);
     if (!now.ask) return;
-    await typeCode(page, now, code);
-    await sleep(1000);                  // many pages send it by themselves
-    if ((await codePage(page)).ask) {
-      const send = page.locator('[data-qa-code-send]');
-      if (await send.count()) await send.first().click();
-      else await page.locator('[data-qa-code]').first().press('Enter');
+    try {
+      await typeCode(page, now, code);
+      await sleep(1000);                // many pages send it by themselves
+      if ((await codePage(page)).ask) {
+        const send = page.locator('[data-qa-code-send]');
+        if (await send.count()) await send.first().click({ timeout: 5000 });
+        else await page.locator('[data-qa-code]').first().press('Enter', { timeout: 5000 });
+      }
+    } catch (moved) {                   // the page moved on meanwhile: see where it went
+      if (page.isClosed()) throw moved;
     }
     end = Date.now() + 10000;
     for (let passed = 0; Date.now() < end;) {

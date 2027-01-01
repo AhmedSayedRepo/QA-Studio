@@ -21258,14 +21258,18 @@ public abstract class BaseTest {
             }
             page = codePage(true);
             if (!isTrue(page, "ask")) return;
-            typeCode(page, code);
-            pause(1000);                        // many pages send it by themselves
-            if (isTrue(codePage(false), "ask")) {
-                java.util.List<org.openqa.selenium.WebElement> send =
-                    driver.findElements(org.openqa.selenium.By.cssSelector("[data-qa-code-send]"));
-                if (send.isEmpty()) driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code]"))
-                    .sendKeys(org.openqa.selenium.Keys.ENTER);
-                else ((JavascriptExecutor) driver).executeScript("arguments[0].click();", send.get(0));
+            try {
+                typeCode(page, code);
+                pause(1000);                    // many pages send it by themselves
+                if (isTrue(codePage(false), "ask")) {
+                    java.util.List<org.openqa.selenium.WebElement> send =
+                        driver.findElements(org.openqa.selenium.By.cssSelector("[data-qa-code-send]"));
+                    if (send.isEmpty()) driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code]"))
+                        .sendKeys(org.openqa.selenium.Keys.ENTER);
+                    else ((JavascriptExecutor) driver).executeScript("arguments[0].click();", send.get(0));
+                }
+            } catch (org.openqa.selenium.WebDriverException moved) {
+                driver.getCurrentUrl();         // the page moved on meanwhile; throws when the browser is gone
             }
             end = System.currentTimeMillis() + 10000;
             for (int passed = 0; System.currentTimeMillis() < end; ) {

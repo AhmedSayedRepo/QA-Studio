@@ -137,7 +137,7 @@ class OneRunButton(unittest.TestCase):
         with mock.patch.object(P, "_refresh_performance"), \
                 mock.patch.object(P.threading, "Thread") as thread:
             next(n for n in _walk(yes) if getattr(n, "on_click", None)).on_click(None)
-        P._job_worker(*thread.call_args.kwargs["args"])
+        thread.call_args.kwargs["target"]()
         self.assertEqual(self.run_.call_args.kwargs["remote_hosts"], "10.0.0.5")
         self.assertEqual(self.run_.call_args.args[2].users, 5)
 
