@@ -32,14 +32,13 @@ _DONE = {"done", "closed", "completed", "resolved", "accepted"}
 # separate from _DONE (which still colours the state-distribution chips).
 _REPORT_DONE = {"product owner review"}
 
-# Bug-status dot colours on the Sprint Report (Done = green, New = amber come
-# from the theme). Known Jira/Azure statuses map to fixed colours; any other
+# Bug-status dot colours on the Sprint Report (Done = green comes from the theme).
+# No orange or amber here: it looks muddy on the dark theme (Ahmed's ask). Known Jira/Azure statuses map to fixed colours; any other
 # status picks from _DOT_PALETTE by name, so it's the same colour every time.
 _STATUS_DOT = {
     "released": "#14B8A6",                       # teal
     "dropped": "#E0474D", "rejected": "#E0474D", "won't fix": "#E0474D",
     "cancelled": "#E0474D", "canceled": "#E0474D", "removed": "#E0474D",
-    "waiting": "#F97316", "on hold": "#F97316", "blocked": "#F97316",  # orange
     "in qa": "#8B5CF6", "testing": "#8B5CF6", "in test": "#8B5CF6",  # purple
     "in uat": "#3B82F6", "uat": "#3B82F6",       # blue
     "in progress": "#0E9CC0", "active": "#0E9CC0", "committed": "#0E9CC0",
@@ -47,19 +46,36 @@ _STATUS_DOT = {
     "reopened": "#EC4899", "re-opened": "#EC4899",    # pink
     "in review": "#A855F7", "code review": "#A855F7",
 }
-_DOT_PALETTE = ["#6366F1", "#84CC16", "#EAB308", "#06B6D4", "#D946EF",
+_DOT_PALETTE = ["#6366F1", "#84CC16", "#BE9BFF", "#06B6D4", "#D946EF",
                 "#F43F5E", "#10B981", "#0EA5E9"]
+
+
+def open_color():
+    """The colour of work that isn't finished (carried-over stories, New bugs):
+    indigo, in a tone that reads on the theme in use."""
+    return "#A5B4FC" if T.MODE == "dark" else "#4F56C9"
+
+
+def _done_color():
+    """Green for text and icons: the theme's own green is too dark to read on the dark theme."""
+    return "#5FD79A" if T.MODE == "dark" else T.GREEN
+
+
+def _open_soft():
+    return ft.Colors.with_opacity(0.14, open_color())
 
 
 def status_dot_color(state):
     """One colour per bug/story status — shared by the Sprint Report and the
     Sprint Summary so a status looks the same on both. Done = green,
-    New/To Do = amber, known statuses fixed, any other a stable palette pick."""
+    New/To Do = indigo, Waiting = slate, known statuses fixed, any other a stable palette pick."""
     s = (state or "").strip().lower()
     if s in _DONE:
         return T.GREEN
     if s in ("new", "to do", "proposed", "open"):
-        return T.AMBER
+        return open_color()
+    if s in ("waiting", "on hold", "blocked"):
+        return "#94A3B8" if T.MODE == "dark" else "#64748B"
     fg = _STATUS_DOT.get(s)
     if fg is None:
         import zlib
@@ -169,7 +185,7 @@ def _init(app):
                  ("_st_busy", False), ("_st_report", None),
                  ("_st_done", False), ("_st_msg", None),
                  ("_st_prog", None), ("_st_prog_ui", None),
-                 ("_st_bug_open", set())):
+                 ("_st_bug_open", set()), ("_st_folded", set())):
         if not hasattr(app, k):
             setattr(app, k, v)
 
@@ -607,6 +623,7 @@ def _generate(app):
     app._st_report = None
     app._st_msg = None
     app._st_bug_open = set()
+    app._st_folded = set()      # a new report opens with every section showing
     app._st_prog = (strings.t("spr_p_fetch", i=1, n=len(paths)), None)
     app.ui_safe(app.render)
 
@@ -1003,6 +1020,21 @@ def _export_docx(app):
             p.alignment = align
         return p
 
+    def _heading(level, *a, **kw):
+        # A paragraph with an outline level: Word shows a small arrow beside it that
+        # opens and closes everything under it, and lists it in the Navigation pane.
+        p = _para(*a, **kw)
+        lvl = OxmlElement("w:outlineLvl")
+        lvl.set(qn("w:val"), str(level))
+        pPr = p._p.get_or_add_pPr()
+        _rpr = pPr.find(qn("w:rPr"))       # the schema wants it before the run properties
+        if _rpr is not None:
+            _rpr.addprevious(lvl)
+        else:
+            pPr.append(lvl)
+        p.paragraph_format.keep_with_next = True
+        return p
+
     def _bullet(text, size=11, bold=True, color=None):
         # RTL reports: bidi paragraph + RTL run so the bullet sits on the RIGHT
         # (like the reference). LTR reports: normal left bullet. Hanging indent
@@ -1112,8 +1144,8 @@ def _export_docx(app):
           rtl_p=rtl, before=10, after=4)
 
     def _section(label, rows):
-        _para(f"{label}:", size=13, bold=True, underline=True, color=BLUE,
-              rtl_p=rtl, before=8, after=4)
+        _heading(0, f"{label}:", size=13, bold=True, underline=True, color=BLUE,
+                 rtl_p=rtl, before=8, after=4)
         if not rows:
             _para(L["none"], size=11, color=INK, rtl_p=rtl)
             return
@@ -1122,8 +1154,8 @@ def _export_docx(app):
         for gi, (epic, grp) in enumerate(groups):
             if show_groups:
                 ordn = _ORD.get(lang, _ORD["en"])[gi] if gi < len(_ORD.get(lang, _ORD["en"])) else str(gi + 1)
-                _para(f"{ordn}: {epic or L['other']}:", size=12, bold=True,
-                      underline=True, color=INK, rtl_p=rtl, before=6, after=2)
+                _heading(1, f"{ordn}: {epic or L['other']}:", size=12, bold=True,
+                         underline=True, color=INK, rtl_p=rtl, before=6, after=2)
             for s in grp:
                 _bullet(s.get("t") or s.get("title") or "")
 
@@ -1131,7 +1163,8 @@ def _export_docx(app):
     _section(L["carried"], r.get("carried", []))
 
     # ── Bugs summary table (reference layout: merged Total cell, blue labels) ─
-    _para("", before=6, after=0)
+    _heading(0, f"{L['bugs']}:", size=13, bold=True, underline=True, color=BLUE,
+             rtl_p=rtl, before=10, after=4)
     statuses = list((r.get("bug_by_state") or {}).items())
     tbl = doc.add_table(rows=2 + len(statuses), cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.LEFT
@@ -1300,7 +1333,7 @@ def screen(app):
         kind, text = app._st_msg
         _col, _soft, _ico = {
             "ok": (T.GREEN, T.GREEN_SOFT, ft.Icons.CHECK_CIRCLE),
-            "warn": (T.AMBER, T.AMBER_SOFT, ft.Icons.WARNING_AMBER_ROUNDED),
+            "warn": (open_color(), _open_soft(), ft.Icons.INFO_OUTLINE),
         }.get(kind, (T.RED, T.RED_SOFT, ft.Icons.ERROR_OUTLINE))
         body_children += [ft.Container(
             ft.Row([ft.Icon(_ico, color=_col, size=18),
@@ -1337,11 +1370,17 @@ def screen(app):
     elif app._st_done and app._st_report:
         r = app._st_report
 
-        _cross = ft.CrossAxisAlignment.END if rtl else ft.CrossAxisAlignment.START
-        _main = ft.MainAxisAlignment.END if rtl else ft.MainAxisAlignment.START
+        import platform_caps as _pc_sr
+        # The report follows its own language. Under an Arabic app the page already
+        # mirrors every row, so only a report in the OTHER direction is turned here.
+        _flip = rtl != strings.ui_is_rtl()
+        _cross = ft.CrossAxisAlignment.END if _flip else ft.CrossAxisAlignment.START
+        _main = ft.MainAxisAlignment.END if _flip else ft.MainAxisAlignment.START
+        # Flutter turns this icon round itself on a right-to-left page.
+        _closed_icon = ft.Icons.CHEVRON_LEFT if _flip else ft.Icons.CHEVRON_RIGHT
 
         def _drow(kids, **kw):
-            return ft.Row(list(reversed(kids)) if rtl else kids, **kw)
+            return ft.Row(list(reversed(kids)) if _flip else kids, **kw)
 
         def _item(text_val, accent, stripe):
             bullet = ft.Container(width=7, height=7, border_radius=999, bgcolor=accent,
@@ -1355,6 +1394,56 @@ def screen(app):
                 border_radius=T.R_SM,
                 bgcolor=(T.CARD_2 if stripe else ft.Colors.TRANSPARENT))
 
+        # Every section, and every epic inside one, opens and closes from its title.
+        # Folded ones live in app._st_folded, so a redraw (theme, language) keeps them.
+        folds = {}
+        _fold_btn = ft.Container(expand=_pc_sr.is_mobile())
+
+        def _fold(key, head_kids, body, **head_style):
+            """`head_kids` as a title bar with a chevron that shows or hides `body`."""
+            chev = ft.Icon(ft.Icons.EXPAND_MORE, size=20, color=T.INK_3)
+
+            def _apply():
+                shut = key in app._st_folded
+                body.visible = not shut
+                chev.icon = _closed_icon if shut else ft.Icons.EXPAND_MORE
+
+            def _click(e):
+                (app._st_folded.discard if key in app._st_folded
+                 else app._st_folded.add)(key)
+                _apply()
+                box.update()
+                _sync_fold_btn()
+                _fold_btn.update()
+
+            head = ft.Container(
+                _drow([*head_kids, ft.Container(expand=True), chev], spacing=10,
+                      vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ink=True, on_click=_click, **head_style)
+            box = ft.Column([head, body], spacing=0,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+            folds[key] = (_apply, box)
+            _apply()
+            return box
+
+        def _sync_fold_btn():
+            # "Collapse all" until everything is closed, then "Expand all".
+            opened = any(k not in app._st_folded for k in folds)
+            _fold_btn.content = ghost_btn(
+                strings.t("spr_collapse_all" if opened else "spr_expand_all"),
+                icon=(ft.Icons.UNFOLD_LESS if opened else ft.Icons.UNFOLD_MORE),
+                on_click=lambda e: _fold_all(opened), ignore_ro=True,
+                expand=_pc_sr.is_mobile())
+
+        def _fold_all(shut):
+            app._st_folded = set(folds) if shut else set()
+            for apply, _ in folds.values():
+                apply()
+            _sync_fold_btn()
+            _fold_btn.update()
+            for _, box in folds.values():
+                box.update()
+
         def _epic_head(ordn, epic, accent):
             # Ordinal, an explicit ":" separator, and the (often English) epic
             # name as THREE separate spans in a direction-aware row — not one
@@ -1363,33 +1452,28 @@ def screen(app):
             # LEFT ("ثانياً : Member Portal"); for English it reads naturally.
             _mk = lambda v: R._txt(v, color=accent, weight=ft.FontWeight.W_800,
                                    size=12)
-            return ft.Container(
-                _drow([_mk(ordn), _mk(":"), _mk(epic)], spacing=4, alignment=_main),
-                padding=ft.Padding.symmetric(vertical=6, horizontal=10),
-                bgcolor=ft.Colors.with_opacity(0.10, accent),
-                border_radius=999,
-                margin=ft.Margin.only(top=14, bottom=6))
+            return _drow([_mk(ordn), _mk(":"), _mk(epic)], spacing=4, tight=True)
 
-        _sec_icon = {T.GREEN: ft.Icons.CHECK_CIRCLE_ROUNDED,
-                     T.AMBER: ft.Icons.SCHEDULE_ROUNDED}
+        def _count(n, accent):
+            return ft.Container(R._txt(f"{n}", size=11, weight=ft.FontWeight.W_800, color=accent),
+                                padding=ft.Padding.symmetric(vertical=2, horizontal=9),
+                                bgcolor=ft.Colors.with_opacity(0.16, accent), border_radius=999)
 
-        def _sec(label, rows, accent, soft):
-            header = ft.Container(
-                _drow([
-                    ft.Icon(_sec_icon.get(accent, ft.Icons.LABEL_ROUNDED),
-                            color=accent, size=17),
-                    R._txt(label, color=T.INK, weight=ft.FontWeight.W_900, size=14),
-                    ft.Container(expand=True),
-                    ft.Container(R._txt(f"{len(rows)}", size=11, weight=ft.FontWeight.W_800,
-                                        color=accent),
-                                 padding=ft.Padding.symmetric(vertical=2, horizontal=9),
-                                 bgcolor=ft.Colors.with_opacity(0.16, accent),
-                                 border_radius=999),
-                ], spacing=10, alignment=_main,
-                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        _sec_icon = {_done_color(): ft.Icons.CHECK_CIRCLE_ROUNDED,
+                     open_color(): ft.Icons.SCHEDULE_ROUNDED}
+
+        def _section(key, label, icon, accent, soft, body, count=None):
+            return _fold(
+                key,
+                [ft.Icon(icon, color=accent, size=17),
+                 R._txt(label, color=T.INK, weight=ft.FontWeight.W_900, size=14)]
+                + ([_count(count, accent)] if count is not None else []),
+                ft.Container(body, padding=ft.Padding.only(top=10)),
                 padding=ft.Padding.symmetric(vertical=11, horizontal=13),
                 bgcolor=soft, border_radius=T.R_SM,
                 border=ft.Border.all(1, ft.Colors.with_opacity(0.35, accent)))
+
+        def _sec(key, label, rows, accent, soft):
             if not rows:
                 body = [ft.Container(R._txt(L["none"], color=T.INK_3, size=12.5),
                                      padding=ft.Padding.symmetric(vertical=9, horizontal=12))]
@@ -1400,31 +1484,40 @@ def screen(app):
                 for gi, (epic, grp) in enumerate(groups):
                     if show_groups:
                         ordn = _ORD.get(lang, _ORD["en"])[gi] if gi < len(_ORD.get(lang, _ORD["en"])) else str(gi + 1)
-                        body.append(_epic_head(ordn, epic or L['other'], accent))
+                    items = []
                     for s in grp:
-                        body.append(_item(s.get("t") or s.get("title") or "",
-                                          accent, stripe % 2 == 1))
+                        items.append(_item(s.get("t") or s.get("title") or "",
+                                           accent, stripe % 2 == 1))
                         stripe += 1
-            return ft.Column([header, ft.Container(height=8),
-                              ft.Column(body, spacing=2)], spacing=0)
+                    if show_groups:
+                        body.append(ft.Container(_fold(
+                            (key, epic), [_epic_head(ordn, epic or L['other'], accent),
+                                          _count(len(grp), accent)],
+                            ft.Column(items, spacing=2),
+                            padding=ft.Padding.symmetric(vertical=5, horizontal=12),
+                            bgcolor=ft.Colors.with_opacity(0.10, accent), border_radius=999),
+                            margin=ft.Margin.only(top=(6 if gi else 0), bottom=4)))
+                    else:
+                        body += items
+            return _section(key, label, _sec_icon.get(accent, ft.Icons.LABEL_ROUNDED),
+                            accent, soft, ft.Column(body, spacing=2), len(rows))
 
         # Same tile the Regression/Sprint Plan KPI strip uses (R._kpi_tile) —
         # gradient mono numbers on a shadowed card, instead of this screen's
         # own flatter, unshadowed `_stat` tile — so all three "plan" screens
         # share one visual language for a labeled headline number.
-        import platform_caps as _pc_sr
         bug_stats = _drow(R.kpi_tiles_mobile([
             R._kpi_tile(L["total_bugs"].upper(), str(r["total_bugs"]), T.VIOLET_INK),
             R._kpi_tile(L["regression_bugs"].upper(), str(r["regression_bugs"]), T.RED),
-            R._kpi_tile(L["sprint_bugs"].upper(), str(r["sprint_bugs"]), T.AMBER),
+            R._kpi_tile(L["sprint_bugs"].upper(), str(r["sprint_bugs"]), open_color()),
         ]), spacing=10, wrap=_pc_sr.is_mobile(), run_spacing=10)
 
         def _state_pair(st):
             s = (st or "").lower()
             if s in _DONE:
-                return T.GREEN, T.GREEN_SOFT
+                return _done_color(), T.GREEN_SOFT
             if s in ("new", "to do", "proposed", "open"):
-                return T.AMBER, T.AMBER_SOFT
+                return open_color(), _open_soft()
             # Every other status gets its OWN dot colour (mid-tones that read in
             # dark and light mode); the row stays neutral so only Done/New tint.
             return status_dot_color(st), T.CARD_2
@@ -1467,7 +1560,7 @@ def screen(app):
             items = _bugs_by.get(st, [])
             body = ft.Column([], spacing=2, visible=False)
             shown = [0]
-            chev = ft.Icon(ft.Icons.CHEVRON_RIGHT, size=18, color=T.INK_3)
+            chev = ft.Icon(_closed_icon, size=18, color=T.INK_3)
             # The chevron slot shows a small spinner while a big group's rows
             # are built (off the UI thread), so the click gets instant feedback.
             chev_slot = ft.Container(chev, width=18, height=18,
@@ -1504,7 +1597,7 @@ def screen(app):
                 for _a in ("icon", "name"):    # Flet renamed Icon.name -> Icon.icon
                     try:
                         setattr(chev, _a, ft.Icons.EXPAND_MORE if is_open
-                                else ft.Icons.CHEVRON_RIGHT)
+                                else _closed_icon)
                     except Exception:
                         pass
                 if is_open:
@@ -1568,7 +1661,7 @@ def screen(app):
             head = ft.Container(
                 _drow([ft.Container(width=8, height=8, border_radius=999, bgcolor=fg),
                        R._txt(str(st), color=T.INK, size=13, weight=ft.FontWeight.W_700),
-                       ft.Container(R._txt(str(n), color=fg, size=12,
+                       ft.Container(R._txt(str(n), color=T.INK, size=12,
                                            weight=ft.FontWeight.W_800),
                                     padding=ft.Padding.symmetric(vertical=1, horizontal=8),
                                     bgcolor=ft.Colors.with_opacity(0.14, fg),
@@ -1586,11 +1679,7 @@ def screen(app):
         status_items = [_bug_group(st, n)
                         for st, n in (r.get("bug_by_state") or {}).items()]
         bug_section = ft.Column([
-            _drow([ft.Icon(ft.Icons.BUG_REPORT_ROUNDED, color=T.VIOLET, size=17),
-                   R._txt(L["bugs"], color=T.INK, weight=ft.FontWeight.W_900, size=14)],
-                  spacing=10, alignment=_main,
-                  vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Container(height=12), bug_stats, ft.Container(height=16),
+            ft.Container(height=2), bug_stats, ft.Container(height=16),
             R._txt(L["by_status"], color=T.INK_3, size=11, weight=ft.FontWeight.BOLD,
                    text_align=_ral),
             ft.Container(height=8),
@@ -1729,11 +1818,13 @@ def screen(app):
                 sec_head("2", strings.t("spr_sec_report")),
                 ft.Container(height=10),
                 ft.Row([_copy_btn, _dl_btn], spacing=10),
+                ft.Container(height=10),
+                ft.Row([_fold_btn]),
             ], spacing=0)
         else:
             _report_header = ft.Row(
                 [sec_head("2", strings.t("spr_sec_report")), ft.Container(expand=True),
-                 _copy_btn, _dl_btn],
+                 _fold_btn, _copy_btn, _dl_btn],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER)
         _logo_status = (strings.t("spr_logo_custom") if _has_custom_logo()
                         else strings.t("spr_logo_default"))
@@ -1763,12 +1854,14 @@ def screen(app):
             ft.Container(height=12),
             title_band,
             ft.Container(height=14),
-            _panel(_sec(L["completed"], r["completed"], T.GREEN, T.GREEN_SOFT)),
+            _panel(_sec("completed", L["completed"], r["completed"], _done_color(), T.GREEN_SOFT)),
             ft.Container(height=12),
-            _panel(_sec(L["carried"], r["carried"], T.AMBER, T.AMBER_SOFT)),
+            _panel(_sec("carried", L["carried"], r["carried"], open_color(), _open_soft())),
             ft.Container(height=12),
-            _panel(bug_section),
+            _panel(_section("bugs", L["bugs"], ft.Icons.BUG_REPORT_ROUNDED, T.VIOLET_INK,
+                            T.VIOLET_SOFT, bug_section, r["total_bugs"])),
         ], spacing=0))
+        _sync_fold_btn()
         body_children += [ft.Container(height=16), results]
 
     body = ft.Column(body_children, spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)

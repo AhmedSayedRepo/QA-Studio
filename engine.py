@@ -7131,17 +7131,24 @@ def build_sprint_summary_email(data):
 
     def _state_colors(state):
         s = (state or "").lower()
-        if s in ("done", "closed", "completed", "resolved"): return (S.GREEN, S.GREEN_SOFT)
-        if s in ("active", "in progress", "committed", "doing"): return (S.BRAND_INK, S.BRAND_SOFT)
-        if s in ("new", "to do", "proposed", "open"): return (S.AMBER, S.AMBER_SOFT)
-        return (S.INK2, S.GREY_SOFT)
+        # The families of sprint_titles.status_dot_color, in tones that read on a light page.
+        for names, colors in (
+                (("done", "closed", "completed", "resolved", "accepted"), (S.GREEN, S.GREEN_SOFT)),
+                (("released",), ("#0F766E", "#D9F2EE")),
+                (("active", "in progress", "committed", "doing", "in development"), (S.BRAND_INK, S.BRAND_SOFT)),
+                (("new", "to do", "proposed", "open"), ("#4F56C9", "#E6E8FC")),
+                (("in qa", "testing", "in test", "in review", "code review"), ("#6D43C9", "#EDE7FB")),
+                (("in uat", "uat"), ("#2563C9", "#E0EBFD")),
+                (("dropped", "rejected", "won't fix", "cancelled", "canceled", "removed"), (S.RED, S.RED_SOFT)),
+                (("reopened", "re-opened"), ("#B42B76", "#FBE4F0"))):
+            if s in names:
+                return colors
+        return (S.INK2, "#E4E8F0")
 
     sections = ""
     if by_state:
-        sections += S.section("Status breakdown", S.panel("".join(
-            f"<span style='display:inline-block;margin:5px 14px 5px 0;white-space:nowrap'>{S.pill(st, *_state_colors(st))} "
-            f"<b style='font-size:14px;color:{S.INK}'>{int(cnt)}</b></span>"
-            for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])), "6px 12px"))
+        sections += S.section("Status breakdown", S.cards(
+            [(st, int(cnt), *_state_colors(st)) for st, cnt in sorted(by_state.items(), key=lambda x: -x[1])]))
 
     # Cut like every email's list: a big sprint has hundreds of stories, and some
     # inboxes clip long mail. The Sprint Report screen shows them all.
@@ -7501,7 +7508,7 @@ def build_ai_usage_email(report):
             ("Output tokens", f"{t.get('output_tokens', 0):,}", S.INK, ""),
             ("Est. cost", f"${t.get('cost_usd', 0):.2f}", S.GREEN, "")])
         + "</td></tr>" + S.section("By date, user and model", listing, len(rows)) + S.footer(footer),
-        width=860, title="QA Studio \u2014 AI usage report")
+        title="QA Studio \u2014 AI usage report")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -22021,7 +22028,7 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         String fg = "app_bug".equals(v.kind) ? RED : "test_problem".equals(v.kind) ? AMBER : "environment".equals(v.kind) ? BRAND_INK : INK2;
         String bg = "app_bug".equals(v.kind) ? RED_SOFT : "test_problem".equals(v.kind) ? AMBER_SOFT : "environment".equals(v.kind) ? BRAND_SOFT : GREY_SOFT;
         return "<div style=\\"margin-top:8px\\"><span style=\\"display:inline-block;padding:3px 10px;border-radius:11px;font-size:12px;font-weight:700;color:"
-            + fg + ";background:" + bg + "\\">" + esc(v.label) + "</span>"
+            + fg + ";background:" + bg + "\\">" + GAP + esc(v.label) + GAP + "</span>"
             + (v.ai ? "<span style=\\"font-size:12px;color:" + INK2 + "\\">&nbsp; AI opinion</span>" : "") + "</div>";
     }
 
@@ -22510,7 +22517,10 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         return "<tr><td style=\\"padding:22px 28px 0\\"><div style=\\"font-size:15px;font-weight:700;color:" + INK
             + ";margin-bottom:8px\\">" + title + "</div>" + inner + "</td></tr>";
     }
-    private static String panel(String inner) { return "<div style=\\"" + PANEL + ";padding:4px 8px\\">" + inner + "</div>"; }
+    // A cell, not a padded div: in Outlook for Windows a full-width table sticks out of one.
+    private static String panel(String inner) { return "<table width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"" + PANEL + "\\"><tr><td style=\\"padding:4px 8px\\">" + inner + "</td></tr></table>"; }
+    // Outlook for Windows drops the padding of an inline element: a space on both sides stands in for it.
+    private static final String GAP = "<!--[if mso]>&nbsp;<![endif]-->";
     private static final String TH = "style=\\"padding:8px 6px;text-align:left;font-size:12px;font-weight:600;color:" + INK3
         + ";border-bottom:1px solid " + LINE + "\\"";
     private static final String TD = "style=\\"padding:9px 6px;font-size:13px;color:" + INK
@@ -22519,12 +22529,12 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
         String fg = "passed".equals(s) ? GREEN : "failed".equals(s) ? RED : INK2;
         String bg = "passed".equals(s) ? GREEN_SOFT : "failed".equals(s) ? RED_SOFT : GREY_SOFT;
         return "<span style=\\"display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700;color:"
-            + fg + ";background:" + bg + "\\">" + Character.toUpperCase(s.charAt(0)) + s.substring(1) + "</span>";
+            + fg + ";background:" + bg + "\\">" + GAP + Character.toUpperCase(s.charAt(0)) + s.substring(1) + GAP + "</span>";
     }
 
     private String html(String mode, String detailRel) {
         boolean email = "email".equals(mode);
-        int width = email ? 680 : 1040, shotWidth = email ? 560 : 760;   // the page is as wide as the detailed report
+        int width = 1040, shotWidth = 760;   // the page and the email are as wide as the detailed report
         int total = passed + failed + skipped;
         long dur = System.currentTimeMillis() - start;
         String logo = LOGO.isFile() ? (email ? "cid:qa-logo" : dataUri(LOGO)) : "";
@@ -22641,9 +22651,12 @@ public class ReportMailer implements ISuiteListener, IExecutionListener, ITestLi
 
         String back = bad() ? BACK_BAD : BACK_OK;
         String body = "<table role=\\"presentation\\" width=\\"100%\\" cellpadding=\\"0\\" cellspacing=\\"0\\" style=\\"" + (email ? back + ";" : "")
-            + "padding:28px 10px\\"><tr><td align=\\"center\\"><table class=\\"glass\\" role=\\"presentation\\" width=\\"" + width + "\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
+            + "padding:28px 10px\\"><tr><td align=\\"center\\">"
+            // Desktop Outlook ignores max-width: it gets a table of a fixed width around the card.
+            + (email ? "<!--[if mso]><table role=\\"presentation\\" width=\\"920\\" align=\\"center\\"><tr><td><![endif]-->" : "")
+            + "<table class=\\"glass\\" role=\\"presentation\\" width=\\"" + (email ? "100%" : width) + "\\" cellpadding=\\"0\\" cellspacing=\\"0\\" "
             + "style=\\"max-width:" + width + "px;width:100%;" + OUTER + ";font-family:" + FONT + "\\">"
-            + h + "</table></td></tr></table>";
+            + h + "</table>" + (email ? "<!--[if mso]></td></tr></table><![endif]-->" : "") + "</td></tr></table>";
         if (email) return body;
         return "<!doctype html><html lang=\\"en\\"><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
             + "<title>QA Studio — Selenium report</title><style>" + GLASS_CSS + "</style></head><body class=\\"" + (bad() ? "bad" : "ok")

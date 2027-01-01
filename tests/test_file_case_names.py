@@ -17,7 +17,7 @@ STORY = {"id": "12", "title": "Add notes"}
 
 def table_lines_up(test, html):
     """The headings of "Results by file" stand as the numbers below them: centered, and the time at the end."""
-    table = re.search(r"Results by .*?</table>", html, re.S).group(0)
+    table = re.search(r"Results by .*?</table>", html, re.S).group(0).rpartition("<table")[2]      # the panel around it is a table too
     heads = [re.search(r"text-align:(\w+)", h).group(1) for h in re.findall(r"<th [^>]*>", table)]
     test.assertEqual(heads, ["left", "center", "center", "center", "right"])
     for row in re.findall(r"<tr><td .*?</tr>", table, re.S):

@@ -17510,3 +17510,16 @@ _CLAUDE_CHAT_I18N = {
 }
 for _language, _values in _CLAUDE_CHAT_I18N.items():
     _STRINGS[_language].update(_values)
+
+# Sprint Report: its sections open and close from their titles.
+_SPR_FOLD_I18N = {
+    "en": ("Collapse all", "Expand all"),
+    "ar": ("طي الكل", "فتح الكل"),
+    "fr": ("Tout replier", "Tout déplier"),
+    "tr": ("Tümünü daralt", "Tümünü genişlet"),
+    "es": ("Contraer todo", "Expandir todo"),
+    "de": ("Alle einklappen", "Alle ausklappen"),
+    "nl": ("Alles inklappen", "Alles uitklappen"),
+}
+for _language, (_shut, _open) in _SPR_FOLD_I18N.items():
+    _STRINGS[_language].update(spr_collapse_all=_shut, spr_expand_all=_open)

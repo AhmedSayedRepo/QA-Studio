@@ -1470,7 +1470,7 @@ def _plan_html(d):
         + f"<tr><td style='padding:18px 28px 0'>{S.metrics(numbers)}</td></tr>"
         + S.section("Stories in scope", stories + S.more(
             len(d["stories"]) - shown, "see the attached document for the full list"), len(d["stories"]))
-        + team + S.footer(footer), width=720, title=f"QA Studio — {kind}")
+        + team + S.footer(footer), title=f"QA Studio — {kind}")
 
 
 def _out_dir():

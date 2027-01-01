@@ -823,7 +823,7 @@ def _tm_report_html(app, res):
             ("Original estimate", f"{res.get('total_original_estimate', 0):g}h", S.BRAND_INK, ""),
             ("Completed", f"{res.get('total_completed_work', 0):g}h", S.GREEN, "")]) + "</td></tr>"
         + S.section("Tasks", listing + S.more(len(tasks) - cap, "see the attached files for the full list"), len(tasks))
-        + S.footer(footer), width=720, title="QA Studio — " + kind)
+        + S.footer(footer), title="QA Studio — " + kind)
 
 
 def _tm_export_row(app, res):
