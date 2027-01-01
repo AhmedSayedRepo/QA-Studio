@@ -369,20 +369,6 @@ class Places(Base_):
         t.join(5)
         self.assertEqual(got, [["Payment", "Sign in"]])
 
-    def test_performance(self):
-        """It also never reached the AI with a key: ai_complete has no parameter named tag."""
-        import performance
-        from perf.extract import AIExtractor
-        self.app.connected, self.app._perf_extractor = True, "ai"
-        with mock.patch.object(performance, "_logline"):
-            ai = performance._ai(self.app)
-        t, got = self.background(lambda: AIExtractor(ai).extract("1", "Pay", [{"action": "Press Pay", "expected": "Paid"}]))
-        self.reply({"list": [{"method": "POST", "url": "/pay"}]})
-        t.join(5)
-        self.assertEqual([(r.method, r.url) for r in got[0].requests], [("POST", "/pay")])
-        self.app.creds = {}
-        self.assertEqual(ai("x"), "from the key")
-
     def test_screenshots_of_a_story(self):
         t, got = self.background(lambda: E.describe_story_ui([{"media_type": "image/jpeg", "b64": "QUJD"}], "Pay"))
         self.reply({"text": "زر الدفع"})

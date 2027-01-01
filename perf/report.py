@@ -128,6 +128,23 @@ def _clock(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def _explained(result: PerfResult):
+    """What the AI said about the run, in its own language. '' without it."""
+    said = dict(result.explanation)
+    if said.get("state") != "done":
+        return ""
+    side = "dir='rtl' style='text-align:right" if said.get("rtl") else "dir='ltr' style='text-align:left"
+    text = f"<p style='margin:0'>{_esc(_mask_secrets(said['summary']))}</p>"
+    for key, title in (("causes", "Likely reasons"), ("next", "What to check next")):
+        if said.get(key):
+            items = "".join(f"<li style='margin-top:4px'>{_esc(_mask_secrets(x))}</li>" for x in said[key])
+            text += (f"<div dir='ltr' style='text-align:left;font-weight:700;color:{S.INK};margin-top:12px'>{title}</div>"
+                     f"<ul style='margin:4px 0 0;padding:0 20px'>{items}</ul>")
+    return S.section("What the numbers mean", S.panel(
+        f"<div {side};font-size:13.5px;line-height:1.6;color:{S.INK2}'>{text}</div>", "14px 16px"),
+        desc="Written by an AI from the numbers in this report. Check it before you act on it.")
+
+
 def _failures_section(result: PerfResult):
     """Grouped failure reasons (status code + message + count) so the reader can
     see WHY requests failed, not just how many. '' when there are none."""
@@ -198,7 +215,7 @@ def render_html(result: PerfResult, profile: Optional[LoadProfile] = None,
         + f"<tr><td style='padding:16px 28px 0'>{verdict}</td></tr>"
         f"<tr><td style='padding:14px 28px 0'>{_numbers(result)}"
         f"<div style='font-size:12.5px;color:{S.INK3};margin-top:8px;line-height:1.6'>{load_line}</div></td></tr>"
-        + S.section("Response times", _pctile_bars(result)) + _timeline(result)
+        + _explained(result) + S.section("Response times", _pctile_bars(result)) + _timeline(result)
         + S.section("Requests", _request_rows(result), len(result.per_request or []))
         + _failures_section(result) + S.section("Reading this report", _glossary()) + S.footer(footer),
         width=860, bad=result.threshold_pass is False, title="QA Studio — Performance report", email=email)

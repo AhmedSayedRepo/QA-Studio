@@ -28,7 +28,7 @@ from perf import service
 from perf import har as har_import
 from perf import curl as curl_import
 from perf import report as perf_report
-from perf import reasons, token_prefetch
+from perf import explain, reasons, token_prefetch
 from perf.registry import get_target
 from diagnostic_safety import mask_query_secrets
 from perf.models import DataSource, LoadProfile, WORKLOAD_PRESETS
@@ -232,22 +232,40 @@ def _log_action_error(app, action, ex):
     _logline(app, strings.t("perf_log_action_failed", reason=str(ex)[:180]), "err")
 
 
-def _ai(app):
-    if _get(app, "_perf_extractor", "heuristic") != "ai":
-        return None
-    # Without Connect the saved AI key never reached the engine; load it now.
-    if not getattr(app, "connected", False):
-        apply = getattr(app, "_apply_saved_ai_creds", None)
-        if callable(apply) and not apply():
-            _logline(app, "No AI key saved in Setup; using heuristic extraction.", "warn")
-            return None
-    try:
-        import engine
-        _logline(app, "Using engine.ai_complete for extraction.", "ok")
-        return lambda prompt: engine.ai_complete(prompt, usage_tag="perf")
-    except Exception as ex:
-        _logline(app, f"AI unavailable ({ex}); using heuristic.", "warn")
-        return None
+def _explain(app, res, profile, trial=False):
+    """Ask the AI that Settings name what this result means. The result is on the
+    page already; the words follow when they arrive. A new run ends the question."""
+    import engine
+
+    def say(now):
+        res.explanation.clear()
+        res.explanation.update(now)
+    apply = getattr(app, "_apply_saved_ai_creds", None)
+    if not (getattr(app, "connected", False) or callable(apply) and apply()):
+        say({"state": "off"})
+        _queue_performance_refresh(app)
+        return
+    language = engine.LANGUAGES.get(_get(app, "run_lang", None) or _get(app, "lang", None)) or engine.LANGUAGES["en"]
+    say({"state": "asking"})
+
+    def gone():
+        return res is not _get(app, "_perf_result", None) and res is not _get(app, "_perf_trial", None)
+
+    def work():
+        try:
+            said = engine._run_stopaware(lambda: engine.ai_complete(
+                explain.question(res, profile, language["name"], trial), max_tokens=1500, want_json=True,
+                usage_tag="perf_explain"), should_stop=gone)
+            say(dict(explain.answer(engine.parse_json_robust(said)), state="done", rtl=language["rtl"]))
+            _logline(app, strings.t("pfx_ai_done"), "ok")
+        except engine.StopRequested:
+            say({})
+        except Exception as ex:             # the result itself is not touched by this
+            say({"state": "failed", "detail": mask_query_secrets(ex)[:200]})
+            _logline(app, strings.t("pfx_ai_failed"), "warn")
+        _queue_performance_refresh(app)
+    threading.Thread(target=work, daemon=True).start()
+    _queue_performance_refresh(app)
 
 
 def _profile(app):
@@ -699,6 +717,7 @@ def _job_worker(app, job):
                 for f in trial.failures:
                     _logline(app, f"{mask_query_secrets(f.label)}: {_why(f)}", "warn")
                 _end_run(app)
+                _explain(app, trial, job["profile"], trial=True)
                 return
             _logline(app, strings.t("pfx_log_trial_ok"), "ok")
 
@@ -795,7 +814,7 @@ def _jmeter_event(app, ev, errors_only=False):
 
 def _run_worker(app, engines=None):
     """The load itself, from the plan that was just written."""
-    notice = None
+    notice = res = None
     try:
         _logline(app, strings.t("perf_log_run_started"), "info")
         hosts = ((_get(app, "_perf_remote_hosts", "") or "") if engines is None else engines).strip()
@@ -837,6 +856,8 @@ def _run_worker(app, engines=None):
         notice = ("pfx_run_failed", str(ex)[:300])
     finally:
         _end_run(app, *(notice or ()))
+    if res is not None:
+        _explain(app, res, app._perf_profile)
 
 
 def _preview_worker(app):
@@ -1134,7 +1155,41 @@ def _slowest_rows(per_request, limit=5):
     return ft.Column(rows, spacing=9)
 
 
-def _result_parts(r, profile):
+def _explained(r, again):
+    """What the AI says about the run, or where that stands. again: asks it once more."""
+    said = dict(r.explanation)          # as it is now: the answer may arrive meanwhile
+    state = said.get("state")
+    if not state:
+        return []
+    small = lambda text: ft.Text(text, size=11, color=T.INK_3)
+    if state == "asking":
+        lines = [small(strings.t("pfx_ai_asking"))]
+    elif state == "off":
+        lines = [small(strings.t("pfx_ai_off"))]
+    elif state == "failed":
+        lines = [ft.Text(strings.t("pfx_ai_failed"), size=12, color=T.INK_2),
+                 ft.Text(said.get("detail", ""), size=11, color=T.INK_3, selectable=True),
+                 ft.Row([ghost_btn(strings.t("pfx_ai_again"), icon=ft.Icons.REFRESH, on_click=lambda e: again(), ignore_ro=True)])]
+    else:
+        rtl = bool(said.get("rtl"))
+        # The answer may be in another language than the page, with its own direction.
+        keep = "\u2066%s\u2069" if not rtl and strings.ui_is_rtl() else "%s"
+        body = lambda text: ft.Row([ft.Text(keep % text, size=12.5, color=T.INK_2, selectable=True, expand=True, rtl=rtl,
+                                            text_align=ft.TextAlign.RIGHT if rtl else ft.TextAlign.LEFT)])
+        lines = [body(said["summary"])]
+        for key, title in (("causes", "pfx_ai_causes"), ("next", "pfx_ai_next")):
+            if said.get(key):
+                lines += [ft.Container(_title(strings.t(title)), padding=ft.Padding.only(top=6))]
+                lines += [body("• " + text) for text in said[key]]
+        lines.append(small(strings.t("pfx_ai_note")))
+    return [ft.Container(height=14), ft.Container(
+        ft.Column([ft.Row([ft.Icon(ft.Icons.AUTO_AWESOME, size=16, color=T.VIOLET), _title(strings.t("pfx_ai_title"))], spacing=8)] + lines,
+                  spacing=6),
+        bgcolor=T.CARD_2, border=ft.Border.all(1, T.BORDER), border_radius=T.R,
+        padding=ft.Padding.symmetric(vertical=12, horizontal=14))]
+
+
+def _result_parts(r, profile, again=None):
     """The finished run: verdict, main numbers, two charts, the slowest requests
     and why requests failed."""
     gate, tone = {True: ("pfx_badge_pass", "green"), False: ("pfx_badge_fail", "red"),
@@ -1156,7 +1211,7 @@ def _result_parts(r, profile):
                   strings.t("perf_stat_error_rate_tip"), err_col),
             _stat(strings.t("pfx_requests"), f"{r.samples:,}", strings.t("perf_stat_samples_tip")),
         ], spacing=10),
-    ]
+    ] + _explained(r, again)
     if len(r.timeline or []) >= 3:
         parts += [
             ft.Container(height=14),
@@ -2020,12 +2075,14 @@ def screen(app, _fragment=False):
             app._perf_bar,
         ]
     elif _res is not None:
-        result_children = _result_parts(_res, _get(app, "_perf_profile", None))
+        result_children = _result_parts(_res, _get(app, "_perf_profile", None),
+                                        lambda: _explain(app, _res, _get(app, "_perf_profile", None)))
     elif trial is not None and not trial.threshold_pass:
         result_children = [
             _note(strings.t("pfx_trial_failed"), "red", strings.t("pfx_trial_failed_d")),
             ft.Container(height=10),
             _failure_rows(trial.failures),
+            *_explained(trial, lambda: _explain(app, trial, None, trial=True)),
             ft.Container(height=12),
             ft.Row([_tip(ghost_btn(strings.t("pfx_load_anyway"), icon=ft.Icons.PLAY_ARROW,
                                    on_click=lambda e: do_run(skip_trial=True), disabled=busy),

@@ -341,6 +341,7 @@ _USAGE_TAG_LABELS = {
     "sprint_plan_complexity":  "Sprint Plan · Complexity",
     "translation":             "Sprint titles · Translation",
     "perf":                    "Performance · Requests",
+    "perf_explain":            "Performance · Explain the result",
 }
 
 

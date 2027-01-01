@@ -14,7 +14,7 @@ import claude_writer
 import strings
 
 LINGER = 30             # seconds the talk stays open after a question outside a run: another may follow
-_APART = ("sprint_plan_complexity", "translation", "perf", "site_explore")      # not ended by Stop in Automation
+_APART = ("sprint_plan_complexity", "translation", "perf_explain", "site_explore")      # not ended by Stop in Automation
 _ENDS = {
     "generated": "The test scripts are ready in QA Studio.",
     "generated_file": "The test scripts are ready in QA Studio.",

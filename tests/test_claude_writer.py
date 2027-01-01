@@ -93,7 +93,7 @@ class Writing(Bridge):
     def test_a_question_that_wants_a_list_or_plain_text(self):
         """The server takes objects only. The app gets what it asked its AI for."""
         for kind, key, value, got_back in (("sprint_plan_complexity", "list", [{"id": "S-1"}], '[{"id": "S-1"}]'), ("translation", "list", ["دفع"], '["دفع"]'),
-                                           ("perf", "list", [], "[]"), ("ui_description", "text", "صفحة بها زر", "صفحة بها زر")):
+                                           ("translation", "list", [], "[]"), ("ui_description", "text", "صفحة بها زر", "صفحة بها زر")):
             for answer in ({key: value}, value if key == "text" else json.dumps(value)):
                 t, got = self.asking(self.writer(), "Return ONLY what I ask.", kind)
                 with mock.patch.object(W, "WAIT", 5):       # the app first gathers questions, for as long as WAIT is here
@@ -186,7 +186,8 @@ class Writing(Bridge):
         out, w = [], self.writer()
         t = threading.Thread(target=lambda: out.append(X.write_cases(pages, lambda p: w.ask(p, "site_explore"))), daemon=True)
         t.start()
-        q = self.call("explore_question")
+        with mock.patch.object(W, "WAIT", 5):       # as above: the app gathers first
+            q = self.call("explore_question")
         self.assertIn(S + "/", q["question"])
         self.call("explore_answer", question_id=q["question_id"],
                   answer={"cases": [case("Good", HOME), case("Invented", ("Open %s/nowhere" % S, '"X" is shown'))]})

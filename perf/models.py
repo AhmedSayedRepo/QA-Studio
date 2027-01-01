@@ -197,6 +197,8 @@ class PerfResult:
     timeline: List[TimePoint] = field(default_factory=list)
     # Optional diagnostics; old constructors/history and all metrics remain valid.
     failure_analysis: tuple[FailureAnalysis, ...] = ()
+    # What an AI says about the run (explain.py): {"state": "asking" | "done" | "failed" | "off", ...}.
+    explanation: dict = field(default_factory=dict)
 
     @property
     def error_rate(self) -> float:

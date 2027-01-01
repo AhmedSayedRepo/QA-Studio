@@ -34,14 +34,14 @@ MAX_IMAGES = 900_000    # characters of pictures with one question: Claude's app
 # What the answer to a question must hold, by its usage tag in engine.py. The server takes
 # objects only, so a list or plain text comes back under a name of our own.
 NEEDS = {"evaluate_existing_steps": "adequate", "dedupe_titles_ai": "duplicate_numbers",
-         "sprint_plan_complexity": "list", "translation": "list", "perf": "list",
+         "sprint_plan_complexity": "list", "translation": "list", "perf_explain": "summary",
          "automation_compile": "intents", "automation_match_element": "idx", "automation_tiebreak": "idx",
          "propose_steps": "steps", "failure_triage": "verdict", "dedupe_ai_clusters": "groups",
          "generate_titles": "titles", "generate_steps": "steps"}
 
 _WRAPPED = {"list": '\n\nPass the JSON array as `answer` like this: {"list": [...]}',
             "text": '\n\nPass your whole answer as `answer` like this: {"text": "..."}'}
-_ONE = ("idx", "verdict", "adequate", "text")       # not a list
+_ONE = ("idx", "verdict", "adequate", "summary", "text")       # not a list
 _LIST = re.compile(r'JSON object only:\s*\{"(\w+)": \[')        # the list that the question asks for
 
 
