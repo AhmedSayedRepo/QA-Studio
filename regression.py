@@ -2074,11 +2074,11 @@ def _chip_hover(e):
         pass
 
 
-def _clear_chip(on_click, label="Clear all"):
+def _clear_chip(on_click):
     """Small trailing 'clear all' pill placed after a row of selection chips."""
     return ft.Container(
         ft.Row([ft.Icon(ft.Icons.CLOSE_ROUNDED, size=12, color=T.INK_3),
-                ft.Text(label, size=11, weight=ft.FontWeight.BOLD, color=T.INK_3)],
+                ft.Text(strings.t("perf_btn_clear_all"), size=11, weight=ft.FontWeight.BOLD, color=T.INK_3)],
                spacing=4, tight=True),
         padding=ft.Padding.symmetric(vertical=4, horizontal=10),
         border_radius=999, border=ft.Border.all(1, T.BORDER_2),
@@ -2945,7 +2945,7 @@ def _sprint_sort_key(it):
 
 
 def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_open,
-                          placeholder="Select…", height=240, empty="No options.",
+                          placeholder, empty, height=240,
                           page=None, app=None, invalid=False, sync_key=None,
                           disabled=False, searchable=True):
     """Collapsible checkbox multiselect.
@@ -2979,13 +2979,13 @@ def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_o
 
     # refs we need to mutate on tick / open
     field_label_ref = ft.Text(
-        (f"{len(sel)} selected" if sel else placeholder),
+        (strings.t("run_n_selected", n=len(sel)) if sel else placeholder),
         size=13, color=(T.INK if sel else T.INK_3), expand=True)
     arrow_icon = ft.Icon(
         ft.Icons.KEYBOARD_ARROW_UP if is_open else ft.Icons.KEYBOARD_ARROW_DOWN,
         size=20, color=T.INK_3)
     select_all_cb = ft.Checkbox(value=_all_on())
-    count_text = ft.Text(f"{len(sel)} selected", size=11.5, color=T.INK_3,
+    count_text = ft.Text(strings.t("run_n_selected", n=len(sel)), size=11.5, color=T.INK_3,
                          weight=ft.FontWeight.BOLD)
 
     # per-row checkbox refs keyed by option key
@@ -2994,9 +2994,9 @@ def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_o
 
     def _refresh_header():
         n = len(sel)
-        field_label_ref.value = f"{n} selected" if sel else placeholder
+        field_label_ref.value = strings.t("run_n_selected", n=n) if sel else placeholder
         field_label_ref.color = T.INK if sel else T.INK_3
-        count_text.value = f"{n} selected"
+        count_text.value = strings.t("run_n_selected", n=n)
         select_all_cb.value = _all_on()
 
     def _do_toggle(kk, checked):

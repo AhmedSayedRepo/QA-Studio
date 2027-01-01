@@ -6959,8 +6959,8 @@ class QAStudio:
             # Jira backends: say where the stories came from (backlog fallback)
             # or why there are none - backend_setup.fetch_stories_for_plan.
             _note = getattr(self, "_stories_source_note", "") or ""
-            _ph = ((f"Select stories · {_note}" if _note else "Select stories") if _ss
-                   else ((_note or "No stories in this plan") if self.plan_id
+            _ph = ((strings.t("reg_select_stories") + (f" · {_note}" if _note else "")) if _ss
+                   else ((_note or strings.t("reg_no_stories_plans")) if self.plan_id
                          else strings.t("main_select_plan_first")))
             return regression._checkbox_multiselect(
                 [(str(s["id"]), f"[{s['id']}] {(s['title'] or '')[:60]}"
@@ -6968,7 +6968,7 @@ class QAStudio:
                 [str(s) for s in self.story_ids],
                 _toggle_setup_story, _all_setup_stories,
                 is_open=self._setup_story_open, on_open=_open_setup_stories,
-                placeholder=_ph, height=260, empty="No stories found in this plan.",
+                placeholder=_ph, height=260, empty=strings.t("reg_no_stories_plans"),
                 page=self.page, app=self, sync_key="setup_stories",
                 disabled=not _ss)
 
