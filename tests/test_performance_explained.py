@@ -123,8 +123,9 @@ class AfterARun(_Run):
         self.addCleanup(gate.set)
         self.ai.side_effect = lambda *a, **k: gate.wait(5) and json.dumps(SAID)
         app = self.start()
-        app.creds = dict(app.creds)
-        self.assertTrue(wait_for(lambda: app._perf_result.explanation == {}))
+        res = app._perf_result
+        P.forget_account(app)
+        self.assertTrue(wait_for(lambda: res.explanation == {}))
 
     def test_a_failed_try_is_explained_too(self):
         self.trial.return_value = _result(**SLOW)

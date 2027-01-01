@@ -83,6 +83,53 @@ def _get(app, key, default):
     return getattr(app, key, default)
 
 
+class _Work:
+    """The app, for work in the background. When another account signs in
+    meanwhile (forget_account), the work goes on with what the page had then:
+    it neither sees nor changes what belongs to the new account."""
+
+    def __init__(self, app):
+        self.__dict__.update(app=app, account=app.__dict__.setdefault("_perf_account", {}))
+
+    def __getattr__(self, name):
+        left = self.account.get("left")
+        if left is not None:
+            if name.startswith("_perf_"):
+                if name in left:
+                    return left[name]
+                raise AttributeError(name)
+            if name in ("creds", "active"):         # nothing to save, no page to repaint
+                return None
+        return getattr(self.app, name)
+
+    def __setattr__(self, name, value):
+        left = self.account.get("left")
+        if left is None:
+            setattr(self.app, name, value)
+        else:
+            left[name] = value
+
+
+def _work(app):
+    return app if isinstance(app, _Work) else _Work(app)
+
+
+def _left(app):
+    """Another account signed in since this work began."""
+    return isinstance(app, _Work) and app.account.get("left") is not None
+
+
+def forget_account(app):
+    """Another account signs in, or this one signs out: a run stops, and the page starts empty."""
+    mine = {k: v for k, v in vars(app).items() if k.startswith("_perf_")}
+    mine.pop("_perf_account", {})["left"] = mine
+    for name in mine:
+        delattr(app, name)
+    vars(app).pop("_perf_account", None)
+    if mine.get("_perf_cancel_event"):
+        mine["_perf_cancel_event"].set()
+
+
 def _log_widget(msg, tone):
     """One activity-log line: a tone icon + coloured text, matching the Run and
     Automation logs (see main._auto_log_line) so a non-technical reader can scan
@@ -236,6 +283,7 @@ def _explain(app, res, profile, trial=False):
     """Ask the AI that Settings name what this result means. The result is on the
     page already; the words follow when they arrive. A new run ends the question."""
     import engine
+    app = _work(app)
 
     def say(now):
         res.explanation.clear()
@@ -248,10 +296,8 @@ def _explain(app, res, profile, trial=False):
     language = engine.LANGUAGES.get(_get(app, "run_lang", None) or _get(app, "lang", None)) or engine.LANGUAGES["en"]
     say({"state": "asking"})
 
-    creds = getattr(app, "creds", None)
-
     def gone():                             # a new run, or another account
-        return getattr(app, "creds", None) is not creds or res is not _get(app, "_perf_result", None) and res is not _get(app, "_perf_trial", None)
+        return _left(app) or res is not _get(app, "_perf_result", None) and res is not _get(app, "_perf_trial", None)
 
     def work():
         try:
@@ -604,7 +650,7 @@ def _move_run_bar(app):
 
 
 def _show_run_time(app):
-    threading.Thread(target=_move_run_bar, args=(app,), daemon=True).start()
+    threading.Thread(target=_move_run_bar, args=(_work(app),), daemon=True).start()
 
 
 def _stopped(app):
@@ -628,6 +674,7 @@ def _is_big(profile, engines):
 
 def _start_worker(app, skip_trial=False):
     """Run, first part: read the page into one job. A big load waits for a yes."""
+    app = _work(app)
     try:
         app._perf_stage = "prepare"
         out = _workspace(app)
@@ -654,7 +701,7 @@ def _start_worker(app, skip_trial=False):
 
 def _start_job(app, job):
     """The yes to a big load."""
-    if _get(app, "_perf_running", False):
+    if _left(app) or _get(app, "_perf_running", False):
         return
     app._perf_running = True
     app._perf_cancelling = False
@@ -714,6 +761,9 @@ def _job_worker(app, job):
                 job["scenarios"], os.path.join(job["out"], "trial"), target, data=job["data"],
                 on_event=lambda ev: _jmeter_event(app, ev, errors_only=True),
                 cancel_check=lambda: _stopped(app))
+            if _stopped(app):
+                _end_run(app, "perf_cancelled")
+                return
             if not trial.threshold_pass:
                 _logline(app, strings.t("pfx_trial_failed"), "err")
                 for f in trial.failures:
@@ -1314,21 +1364,21 @@ def screen(app, _fragment=False):
         app._perf_running = True
         app._perf_stage = "prepare"
         _show_run_time(app)
-        threading.Thread(target=_emit_worker, args=(app,), daemon=True).start()
+        threading.Thread(target=_emit_worker, args=(_work(app),), daemon=True).start()
         _refresh_performance(app)
 
     def do_add(e=None):
         if _get(app, "_perf_adding", False) or _get(app, "_perf_running", False):
             return
         app._perf_adding = True
-        threading.Thread(target=_add_worker, args=(app,), daemon=True).start()
+        threading.Thread(target=_add_worker, args=(_work(app),), daemon=True).start()
         _refresh_performance(app)
 
     def do_preview(e=None):
         if _get(app, "_perf_previewing", False) or _get(app, "_perf_running", False):
             return
         app._perf_previewing = True
-        threading.Thread(target=_preview_worker, args=(app,), daemon=True).start()
+        threading.Thread(target=_preview_worker, args=(_work(app),), daemon=True).start()
         _refresh_performance(app)
 
     def do_clear_basket(e=None):
@@ -1355,7 +1405,7 @@ def screen(app, _fragment=False):
         app._perf_result = app._perf_trial = app._perf_notice = None
         app._perf_stage = "prepare"
         _show_run_time(app)
-        threading.Thread(target=_start_worker, args=(app, skip_trial), daemon=True).start()
+        threading.Thread(target=_start_worker, args=(_work(app), skip_trial), daemon=True).start()
         _refresh_performance(app)
 
     def do_cancel(e=None):
@@ -1404,7 +1454,7 @@ def screen(app, _fragment=False):
         if not res:
             return
 
-        def work():
+        def work(app=_work(app)):
             try:
                 path = _perf_tmp("qastudio_perf_report.html")
                 with open(path, "w", encoding="utf-8") as f:
@@ -1434,8 +1484,8 @@ def screen(app, _fragment=False):
         if not res:
             return
 
-        def _selected(path):
-            def work():
+        def _selected(path, app=_work(app)):
+            def work(app=_work(app)):
                 out_path = path if path.lower().endswith(".html") else path + ".html"
                 try:
                     with open(out_path, "w", encoding="utf-8") as f:
@@ -1482,7 +1532,7 @@ def screen(app, _fragment=False):
                 pass
         app._toast(strings.t("perf_toast_sending"))
 
-        def work():
+        def work(app=_work(app)):
             try:
                 import shutil
                 import engine as E
@@ -1529,7 +1579,7 @@ def screen(app, _fragment=False):
     def _pick_into(attr, title, extensions):
         # Field is built by _auto_field (bound to attr), so set the attr and
         # refresh only the mounted Performance panels from the UI thread.
-        def _selected(path):
+        def _selected(path, app=_work(app)):
             setattr(app, attr, path)
             _queue_performance_refresh(app)
         image_assets.choose_file(app, title, extensions, _selected,
@@ -1542,7 +1592,7 @@ def screen(app, _fragment=False):
         _pick_into("_perf_har_path", strings.t("perf_dlg_select_har"), ["har"])
 
     def do_browse_out(e=None):
-        def _selected(path):
+        def _selected(path, app=_work(app)):
             app._perf_out_dir = path
             _persist_out_dir(app)              # remember it like Automation does
             _queue_performance_refresh(app)
@@ -1556,13 +1606,13 @@ def screen(app, _fragment=False):
         if _get(app, "_perf_tok_running", False) or _get(app, "_perf_running", False):
             return
         app._perf_tok_running = True
-        threading.Thread(target=_tokens_worker, args=(app,), daemon=True).start()
+        threading.Thread(target=_tokens_worker, args=(_work(app),), daemon=True).start()
         _refresh_performance(app)
 
     def do_detect_login(e=None):
         # Pick a login HAR and auto-fill the login config from it.
-        def _selected(p):
-            def work():
+        def _selected(p, app=_work(app)):
+            def work(app=_work(app)):
                 app._perf_tok_login_har = p
                 try:
                     cfg = token_prefetch.detect_login_config_from_har(p)
