@@ -17,7 +17,16 @@ cases check its business rules.
 - Signs in with the test account, then only opens links with a plain page load. It never clicks, types or sends a form.
 - Stays on the same site. At most 50 pages and 10 minutes, and two pages of a kind (`/p/1`, `/p/2`).
 - Skips links that sign out, delete, cancel, approve or download, in the seven UI languages, by their text and address. A site where an innocent-looking link changes data can still be changed, so use a test account.
-- Sign-in with a two-factor code isn't supported yet.
+- When the site asks for a code after the password, it types the one of the authenticator app, from "Authenticator secret" (or `OTP_SECRET` in the project's `.env`). See below.
+
+## The verification code (`sign_in_code.py`)
+
+- One page script finds the code field: one field, one box per digit, or a field beside the password. Explore, inspection, replay and the generated Selenium, Playwright and Cypress projects share it.
+- The secret is the text under the QR code (or the whole `otpauth://` link), never the 6 digits. Codes are the usual kind: 6 digits, 30 seconds, SHA-1.
+- A refused code is tried once more with the next one, up to 30 seconds later: many sites take each code only once. After two it stops and says so.
+- When the page says that it sent the code by email or SMS, nothing is typed and the run stops with that reason. A page that first asks to choose a method, a code page in an iframe, security keys and CAPTCHA aren't handled.
+- A test case with its own `{{OTP}}` step types the code itself: the automatic sign-in stays out of it.
+- The secret is never sent to the AI.
 
 ## Business rules
 

@@ -4,6 +4,7 @@ Configure provider keys in AI_CONFIG below, or pass them at runtime via set_cred
 """
 import os, re, json, base64, html as _html, requests, time
 import email_style
+import sign_in_code
 import step_review
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -8031,6 +8032,12 @@ def _is_login_flow_action(intent):
     return is_user_field or is_password_field or is_login_submit or is_login_navigation
 
 
+def _types_code(case):
+    """Whether the case has its own step for the verification code ({{OTP}})."""
+    return any(i.get("role") == "action" and re.search(r"\{\{\s*otp\s*\}\}", str(i.get("value") or ""), re.I)
+               for i in case.get("intents") or [])
+
+
 def _login_steps_as_authored(case, is_login_action):
     """A login case whose username/password/submit steps were all verified on the
     live page is generated exactly as written (its own 'Open .../login', its
@@ -8039,6 +8046,8 @@ def _login_steps_as_authored(case, is_login_action):
     is just one page under test (the-internet /login)."""
     if not case.get("explicit_login_flow"):
         return False
+    if _types_code(case):       # performLogin() would use up the code that this case types
+        return True
     acts = [i for i in (case.get("intents") or [])
             if is_login_action(i) and i.get("verb") != "navigate"]
     return bool(acts) and all((i.get("live_locator") or {}).get("verified") for i in acts)
@@ -10744,6 +10753,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     if p is None:
                         raise RuntimeError("password field did not appear")
                     p.clear(); p.send_keys(login["password"])
+                    sign_in_code.beside_password(driver, _otp_secret(login))
                     submit_sel = login.get("submit_locator") or (
                         "#kc-login,button[type=submit],input[type=submit],button")
                     btn = find_first(submit_sel, timeout=10)
@@ -10755,20 +10765,33 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                     try:
                         WebDriverWait(driver, 20).until(
                             lambda d: (d.current_url or "").rstrip("/") != login_url.rstrip("/")
-                                      or not d.find_elements(By.CSS_SELECTOR, "input[type=password]"))
+                                      or not d.find_elements(By.CSS_SELECTOR, "input[type=password]")
+                                      or sign_in_code.look(d)["ask"])
                     except Exception:
                         pass
                     wait_dom_ready()
                 except Exception as e:
                     raise RuntimeError(f"Login step failed: {str(e)[:160]}")
+                try:
+                    secret = _otp_secret(login)
+                    code_page = sign_in_code.after_password(driver, *((6,) if secret else (3, 1)))
+                    if code_page:
+                        sign_in_code.pass_code(driver, secret, code_page, cb, should_stop)
+                except sign_in_code.CodeProblem as e:
+                    return False, str(e)
                 return _verify_logged_in(driver, login_url, cb)
 
             have_creds = True
             ok, reason = do_login()
-            if not ok:
+            if not ok and reason in sign_in_code.CodeProblem.TEXT.values():
+                # Cases about the login form itself can still be walked; the
+                # others stop at their own sign-in, with this reason.
+                cb("Signing in stopped: %s." % reason, "err")
+            elif not ok:
                 raise RuntimeError(f"Login could not be verified — {reason}. "
                                    f"Aborting so locators aren't captured from the wrong page.")
-            cb(f"Login verified — {reason}", "ok")
+            else:
+                cb(f"Login verified — {reason}", "ok")
         else:
             have_creds = False
             cb("No login provided — exploring as anonymous user.", "warn")
@@ -11152,7 +11175,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                                "post-login page instead: " + landing, "dim")
                             driver.get(landing); _t.sleep(wait_secs)
                     except Exception as e:
-                        cb(f"    could not establish case start state: {str(e)[:90]}", "warn")
+                        cb(f"    could not establish case start state: {str(e)[:220]}", "warn")
                         continue
 
                 last_before = None   # snapshot keys just before the latest action
@@ -18727,12 +18750,17 @@ def replay_sequenced(sequenced, base_url, login, make_driver, By, cb=None,
                     el.clear()
                     if val:
                         el.send_keys(val)
+                secret = _otp_secret(login)
+                sign_in_code.beside_password(driver, secret)
                 before = driver.current_url
                 el, _, why = find([("css", _REPLAY_SUBMIT)])
                 if el is None:
                     raise RuntimeError("login-" + why)
                 _login_click(driver, el)
-                poll(lambda: driver.current_url != before, wait)
+                poll(lambda: driver.current_url != before or (secret and sign_in_code.look(driver)["ask"]), wait)
+                code_page = secret and sign_in_code.after_password(driver, 6)
+                if code_page:
+                    sign_in_code.pass_code(driver, secret, code_page, cb, should_stop)
 
             def locs_for(intent, app_page):
                 seed_by, seed_val, _known = _seed_locator_for_intent(intent, app_page=app_page)
@@ -20548,7 +20576,7 @@ public final class Healer {
     }
 
     /** The current 6-digit authenticator code (RFC 6238) from OTP_SECRET. */
-    static String totp(String secret) {
+    public static String totp(String secret) {
         String s = secret == null ? "" : secret.toUpperCase().replaceAll("[^A-Z2-7]", "");
         if (s.isEmpty()) return null;
         String alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -21077,6 +21105,9 @@ public abstract class BaseTest {
         heal.act("login.password", "type",
             Healer.toBy("cssSelector", "#password,input[type=password]"),
             "{\\"target\\":\\"password field\\",\\"kind\\":\\"input\\"}", Config.PASS);
+        String secret = Config.getenv("OTP_SECRET");
+        java.util.Map<?, ?> page = secret == null ? null : codePage(false);
+        if (page != null && codeInputs(page) > 0 && isTrue(page, "password")) typeCode(page, secret);
         String beforeUrl = driver.getCurrentUrl();
         heal.act("login.submit", "click",
             Healer.toBy("cssSelector", "#kc-login,button[type=submit],input[type=submit]"),
@@ -21085,12 +21116,88 @@ public abstract class BaseTest {
         long end = System.currentTimeMillis() + 12000;
         while (System.currentTimeMillis() < end) {
             try { if (!driver.getCurrentUrl().equals(beforeUrl)) break; } catch (Exception ignored) {}
+            if (secret != null && isTrue(codePage(false), "ask")) break;
             try { Thread.sleep(250); } catch (InterruptedException e) { break; }
         }
+        if (secret != null) passCodePage(secret);
+    }
+
+    // ── the verification code after the password (OTP_SECRET) ──
+    private static final String CODE_JS = __CODE_JS__;
+
+    /** What the page shows: n (code inputs), ask, password, sent, fresh, ready. */
+    private java.util.Map<?, ?> codePage(boolean tried) {
+        try {
+            Object o = ((JavascriptExecutor) driver).executeScript(CODE_JS, tried);
+            if (o instanceof java.util.Map) return (java.util.Map<?, ?>) o;
+        } catch (Exception ignored) {}          // the page is being replaced
+        return new java.util.HashMap<String, Object>();
+    }
+    private static boolean isTrue(java.util.Map<?, ?> page, String key) { return Boolean.TRUE.equals(page.get(key)); }
+    private static int codeInputs(java.util.Map<?, ?> page) {
+        return page.get("n") instanceof Number ? ((Number) page.get("n")).intValue() : 0;
+    }
+    private static void pause(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+    private void typeCode(java.util.Map<?, ?> page, String secret) {
+        String code = Healer.totp(secret);
+        if (code == null) throw new IllegalStateException("OTP_SECRET is not a valid authenticator secret");
+        int n = codeInputs(page);
+        for (int i = 0; i < (n >= 4 ? Math.min(n, code.length()) : 1); i++) {
+            org.openqa.selenium.WebElement box =
+                driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code='" + i + "']"));
+            box.clear();
+            box.sendKeys(n >= 4 ? code.substring(i, i + 1) : code);
+        }
+    }
+    /** Types the authenticator code when the site asks for one after the password.
+     *  A refused code is tried once more with the next one: many sites take each
+     *  code only once. */
+    private void passCodePage(String secret) {
+        long end = System.currentTimeMillis() + 8000, gone = 0;
+        java.util.Map<?, ?> page = codePage(false);
+        while (!isTrue(page, "ask")) {
+            long now = System.currentTimeMillis();
+            if (isTrue(page, "password") || !isTrue(page, "ready")) gone = 0;
+            else if (gone == 0) gone = now;
+            if (now > end || (gone > 0 && now - gone > 3000)) return;
+            pause(300);
+            page = codePage(false);
+        }
+        if (isTrue(page, "sent")) throw new IllegalStateException("__CODE_MESSAGE__");
+        long used = 0;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            while (System.currentTimeMillis() / 30000 <= used || 30000 - System.currentTimeMillis() % 30000 < 3000) pause(500);
+            used = System.currentTimeMillis() / 30000;
+            page = codePage(true);
+            if (!isTrue(page, "ask")) return;
+            typeCode(page, secret);
+            pause(1000);                        // many pages send it by themselves
+            if (isTrue(codePage(false), "ask")) {
+                java.util.List<org.openqa.selenium.WebElement> send =
+                    driver.findElements(org.openqa.selenium.By.cssSelector("[data-qa-code-send]"));
+                if (send.isEmpty()) driver.findElement(org.openqa.selenium.By.cssSelector("[data-qa-code]"))
+                    .sendKeys(org.openqa.selenium.Keys.ENTER);
+                else ((JavascriptExecutor) driver).executeScript("arguments[0].click();", send.get(0));
+            }
+            end = System.currentTimeMillis() + 10000;
+            for (int passed = 0; System.currentTimeMillis() < end; ) {
+                pause(300);
+                page = codePage(false);
+                if (isTrue(page, "ask") && isTrue(page, "fresh")) break;
+                passed = isTrue(page, "ready") && !isTrue(page, "ask") ? passed + 1 : 0;
+                if (passed >= 2) return;
+            }
+        }
+        throw new IllegalStateException("__CODE_REFUSED__");
     }
 }
 """.replace("__PKG__", pkg)
-       .replace("__UI_LOCALE__", "ar" if _is_arabic_out() else "en"))
+       .replace("__UI_LOCALE__", "ar" if _is_arabic_out() else "en")
+       .replace("__CODE_JS__", json.dumps(sign_in_code.CODE_JS))
+       .replace("__CODE_MESSAGE__", sign_in_code.generated_text("message"))
+       .replace("__CODE_REFUSED__", sign_in_code.generated_text("refused")))
 
 
 def _sh_gitignore():

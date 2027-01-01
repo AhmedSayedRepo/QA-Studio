@@ -205,6 +205,22 @@ class Dialog(unittest.TestCase):
         self.press("sx_start")
         self.assertIn("enough", self.ends[0])
 
+    def test_the_secret_signs_in_and_a_code_is_not_a_secret(self):
+        self.open()
+        field = next(c for c in self.controls() if getattr(c, "label", "") == strings.t("auto_lbl_otp_secret"))
+        field.value = "123456"
+        self.press("sx_start")
+        self.assertEqual(field.error, strings.t("sx_bad_secret"))
+        field.value, field.error, seen = "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", None, []
+
+        def explore(url, login, *a, **k):
+            seen.append(login["otp_secret"])
+            raise X.CannotExplore("in English", "code_refused")
+        with mock.patch.object(X, "explore", explore):
+            self.press("sx_start")
+        self.assertEqual((seen, self.app.auto_otp_secret), (["JBSWY3DPEHPK3PXP"], "JBSWY3DPEHPK3PXP"))
+        self.assertIn(strings.t("sx_code_refused"), self.texts())
+
     def test_stop_is_not_a_failure(self):
         """Pressed while a question is open: about the rules, or for the cases."""
         empty = {"cases": [], "repeated": 0, "dropped": 0, "error": "", "uncovered": [], "misfits": [], "in_file": 0, "add": False}

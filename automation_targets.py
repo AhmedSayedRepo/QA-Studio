@@ -66,6 +66,9 @@ def _with_batch2_js(text):
                 .replace("__STORAGE_FN__", json.dumps(_E._STORAGE_FN))
                 .replace("__API_FN__", json.dumps(_E._API_FN))
                 .replace("__TOTP_FN__", json.dumps(_E._TOTP_FN))
+                .replace("__CODE_FN__", json.dumps(_E.sign_in_code.CODE_FN))
+                .replace("__CODE_MESSAGE__", _E.sign_in_code.generated_text("message"))
+                .replace("__CODE_REFUSED__", _E.sign_in_code.generated_text("refused"))
                 .replace("__A11Y_RUN_FN__", json.dumps(_E._A11Y_RUN_FN))
                 .replace("__A11Y_FAILS_FN__", json.dumps(_E._A11Y_FAILS_FN))
                 .replace("__VISUAL_PREP_FN__", json.dumps(_E._VISUAL_PREP_FN))
@@ -2179,6 +2182,63 @@ async function openLoginPage(page) {
   }
 }
 
+// ── the verification code after the password (OTP_SECRET) ──
+const CODE_FN = __CODE_FN__;
+const TOTP_FN = __TOTP_FN__;
+const codeNow = () => (new Function('return ' + TOTP_FN)())(process.env.OTP_SECRET || '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// What the page shows: { n (code inputs), ask, password, sent, fresh, ready }.
+async function codePage(page, tried) {
+  try { return await page.evaluate('(' + CODE_FN + ')(document, ' + !!tried + ')'); }
+  catch (e) { return { n: 0 }; }   // the page is being replaced
+}
+
+async function typeCode(page, now) {
+  const code = codeNow();
+  for (let i = 0; i < (now.n >= 4 ? Math.min(now.n, code.length) : 1); i++) {
+    await page.locator('[data-qa-code="' + i + '"]').fill(now.n >= 4 ? code[i] : code);
+  }
+}
+
+// Types the authenticator code when the site asks for one after the password. A
+// refused code is tried once more with the next one: many sites take each code
+// only once.
+async function passCodePage(page) {
+  let end = Date.now() + 20000, gone = 0, now = await codePage(page);
+  while (!now.ask) {
+    if (now.password || !now.ready) gone = 0;
+    else if (!gone) gone = Date.now();
+    if (Date.now() > end || (gone && Date.now() - gone > 3000)) return;
+    await sleep(300);
+    now = await codePage(page);
+  }
+  if (now.sent) throw new Error("__CODE_MESSAGE__");
+  let used = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    while (Math.floor(Date.now() / 30000) <= used || 30000 - Date.now() % 30000 < 3000) await sleep(500);
+    used = Math.floor(Date.now() / 30000);
+    now = await codePage(page, true);
+    if (!now.ask) return;
+    await typeCode(page, now);
+    await sleep(1000);                  // many pages send it by themselves
+    if ((await codePage(page)).ask) {
+      const send = page.locator('[data-qa-code-send]');
+      if (await send.count()) await send.first().click();
+      else await page.locator('[data-qa-code]').first().press('Enter');
+    }
+    end = Date.now() + 10000;
+    for (let passed = 0; Date.now() < end;) {
+      await sleep(300);
+      now = await codePage(page);
+      if (now.ask && now.fresh) break;
+      passed = now.ready && !now.ask ? passed + 1 : 0;
+      if (passed >= 2) return;
+    }
+  }
+  throw new Error("__CODE_REFUSED__");
+}
+
 async function performLogin(page) {
   await openLoginPage(page);
   // Same breadth as QA Studio's explorer login: also '#user-name'-style fields.
@@ -2187,8 +2247,11 @@ async function performLogin(page) {
   const pass = page.locator('#password, input[type=password]').first();
   try { await user.fill(process.env.APP_USER || ''); } catch (e) {}
   try { await pass.fill(process.env.APP_PASS || ''); } catch (e) {}
+  const beside = process.env.OTP_SECRET ? await codePage(page) : {};
+  if (beside.n && beside.password) await typeCode(page, beside);
   await page.locator('#kc-login, button[type=submit], input[type=submit]').first().click();
   try { await page.waitForLoadState('networkidle', { timeout: 12000 }); } catch (e) {}
+  if (process.env.OTP_SECRET) await passCodePage(page);
 }
 // App cases start here: the app's base URL, logging in first when that URL
 // shows the login form (some sites' root IS the login page even with a
@@ -2286,6 +2349,9 @@ def _login_steps_as_authored(case):
     instead of through the shared login helper (which opens the base URL)."""
     if not case.get("explicit_login_flow"):
         return False
+    import engine as _E
+    if _E._types_code(case):
+        return True
     acts = [i for i in (case.get("intents") or [])
             if _is_login_transition_action(i) and i.get("verb") != "navigate"]
     return bool(acts) and all((i.get("live_locator") or {}).get("verified") for i in acts)
@@ -3662,7 +3728,7 @@ def build_playwright_project(out_dir, sequenced, cfg, seed_fn, harvest_js,
     _wif(os.path.join(support_dir, "QaProgressWindow.java"), progress_window_java(), written, out_dir)
     _wif(os.path.join(support_dir, "progress-reporter.js"), _PW_PROGRESS_REPORTER_JS, written, out_dir)
     _wif(os.path.join(support_dir, "auth.js"),
-         _PW_AUTH_JS.replace("__UI_LOCALE__", cfg.get("ui_locale", "ar")),
+         _with_batch2_js(_PW_AUTH_JS).replace("__UI_LOCALE__", cfg.get("ui_locale", "ar")),
          written, out_dir)
 
     # .env holds real environment values — created ONCE; later runs only fill
@@ -4626,6 +4692,58 @@ Cypress.Commands.add('openLoginPage', () => {
     if (nav && nav.responseStatus >= 400) cy.visit(plain);
   });
 });
+// ── the verification code after the password (OTP_SECRET) ──
+const CODE_FN = __CODE_FN__;
+// What the page shows: { n (code inputs), ask, password, sent, fresh, ready }.
+const codePage = (tried) => cy.document({ log: false }).then((doc) =>
+  (new Function('return ' + CODE_FN)())(doc, !!tried));
+const typeCode = (now) => {
+  const code = qaTotp(Cypress.env('OTP_SECRET'));
+  for (let i = 0; i < (now.n >= 4 ? Math.min(now.n, code.length) : 1); i++) {
+    cy.get('[data-qa-code="' + i + '"]').clear({ log: false }).type(now.n >= 4 ? code[i] : code, { log: false });
+  }
+};
+// Types the authenticator code when the site asks for one after the password. A
+// refused code is tried once more with the next one: many sites take each code
+// only once.
+const passCodePage = (end, gone) => codePage().then((now) => {
+  if (now.ask) {
+    if (now.sent) throw new Error("__CODE_MESSAGE__");
+    tryCode(1, 0);
+    return;
+  }
+  const t = Date.now(), since = now.password || !now.ready ? 0 : gone || t;
+  if (t > end || (since && t - since > 3000)) return;
+  cy.wait(300, { log: false }).then(() => { passCodePage(end, since); });
+});
+const tryCode = (left, used) => {
+  const t = Date.now(), turn = Math.floor(t / 30000), rest = 30000 - (t % 30000);
+  if (turn <= used || rest < 3000) cy.wait(rest + 200, { log: false });
+  codePage(true).then((now) => {
+    if (!now.ask) return;
+    const typed = Math.floor(Date.now() / 30000);
+    typeCode(now);
+    cy.wait(1000, { log: false });      // many pages send it by themselves
+    codePage().then((after) => {
+      if (!after.ask) return;
+      cy.get('body', { log: false }).then(($b) => {
+        if ($b.find('[data-qa-code-send]').length) cy.get('[data-qa-code-send]').first().click();
+        else cy.get('[data-qa-code]').first().type('{enter}', { log: false });
+      });
+    });
+    cy.then(() => { codeAnswer(Date.now() + 10000, 0, left, typed); });
+  });
+};
+const codeAnswer = (end, passed, left, used) => {
+  cy.wait(300, { log: false });
+  codePage().then((now) => {
+    const ok = now.ready && !now.ask ? passed + 1 : 0;
+    if (ok >= 2) return;
+    if (!(now.ask && now.fresh) && Date.now() < end) { codeAnswer(end, ok, left, used); return; }
+    if (!left) throw new Error("__CODE_REFUSED__");
+    tryCode(left - 1, used);
+  });
+};
 Cypress.Commands.add('performLogin', () => {
   cy.openLoginPage();
   // Same breadth as QA Studio's explorer login: also '#user-name'-style fields.
@@ -4634,7 +4752,13 @@ Cypress.Commands.add('performLogin', () => {
     .clear().type(Cypress.env('APP_USER') || ' ');
   cy.get('#password, input[type=password]').first()
     .clear().type(Cypress.env('APP_PASS') || ' ', { log: false });
+  if (!Cypress.env('OTP_SECRET')) {
+    cy.get('#kc-login, button[type=submit], input[type=submit]').first().click();
+    return;
+  }
+  codePage().then((now) => { if (now.n && now.password) typeCode(now); });
   cy.get('#kc-login, button[type=submit], input[type=submit]').first().click();
+  cy.then(() => { passCodePage(Date.now() + 20000, 0); });
 });
 
 // Log in ONCE and cache the session (cookies/localStorage) across tests AND

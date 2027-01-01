@@ -10,6 +10,7 @@ import business_rules
 import claude_run
 import engine as E
 import image_assets
+import sign_in_code
 import site_explorer as X
 import strings
 import theme as T
@@ -167,6 +168,8 @@ class _Explorer:
         user = _field(strings.t("auto_lbl_test_user"), app.auto_login_user, expand=True)
         password = _field(strings.t("auto_lbl_test_pass"), app.auto_login_pass, password=True, can_reveal_password=True, expand=True)
 
+        code = _field(strings.t("auto_lbl_otp_secret"), getattr(app, "auto_otp_secret", ""), password=True, can_reveal_password=True)
+
         def pick(e):
             self.limit = int(e.control.value or 25)
 
@@ -188,6 +191,12 @@ class _Explorer:
                 password.error = strings.t("sx_need_password")
                 _refresh(password)
                 return
+            pasted = (code.value or "").strip()
+            if pasted and not sign_in_code.clean_secret(pasted):
+                code.error = strings.t("sx_bad_secret")
+                _refresh(code)
+                return
+            app.auto_otp_secret = sign_in_code.clean_secret(pasted)
             if not app._apply_saved_ai_creds():
                 self._setup(problem=strings.t("sx_need_ai"))
                 return
@@ -200,7 +209,7 @@ class _Explorer:
                   _text(strings.t("sx_intro")),
                   *([_box(_text(problem, color=T.INK), T.RED_SOFT, T.RED)] if problem else []),
                   *([_box(_text(note, color=T.INK))] if note else []),
-                  ft.Container(site, padding=ft.Padding.only(top=4)), login, ft.Row([user, password], spacing=12),
+                  ft.Container(site, padding=ft.Padding.only(top=4)), login, ft.Row([user, password], spacing=12), code,
                   _text(strings.t("sx_login_note"), 11.5),
                   self._rules_box(),
                   ft.Row([pages], spacing=12), forms,
@@ -242,6 +251,7 @@ class _Explorer:
 
         def step(kind, n, more):
             self._say(strings.t("sx_page", n=n, limit=self.limit, path=str(more)[:70]) if kind == "page"
+                      else strings.t("sx_code_typing") if kind == "code"
                       else strings.t("sx_writing", n=n, total=more))
 
         def ask(prompt):
@@ -256,7 +266,8 @@ class _Explorer:
                     self._say(doing)
             return E.ai_complete(prompt, max_tokens=8000, want_json=True, usage_tag="site_explore", on_retry=lambda m: self._say(str(m)))
         try:
-            login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass}
+            login = {"url": app.auto_login_url, "user": app.auto_login_user, "password": app.auto_login_pass,
+                     "otp_secret": app.auto_otp_secret or E.read_env_value(app._auto_project_dir(), "OTP_SECRET")}
             stopped = lambda: self.stopping     # noqa: E731
             # As picked now: E.OUTPUT_LANG follows only when a run starts.
             language = E.LANGUAGES.get(getattr(app, "run_lang", ""), {}).get("name") or E.out_lang_name()
@@ -267,7 +278,7 @@ class _Explorer:
                 self._say(strings.t("sx_reading"))
                 texts = business_rules.read_stories(app, self.picked_stories) if self.picked_stories else []
                 existing += business_rules.existing_titles(app, self.picked_stories) if self.picked_stories else []
-                rules = business_rules.find_rules(texts + self.read_docs, ask, hide=(app.auto_login_user, app.auto_login_pass),
+                rules = business_rules.find_rules(texts + self.read_docs, ask, hide=(app.auto_login_user, app.auto_login_pass) + ((login["otp_secret"],) if login["otp_secret"] else ()),
                                                   should_stop=stopped)
             if self.stopping:
                 raise _Stopped
@@ -286,7 +297,8 @@ class _Explorer:
         except business_rules.CannotRead as exc:
             problem = self._cannot_read(exc)
         except Exception as exc:
-            problem = strings.t("sx_failed", err=str(exc)[:300] or type(exc).__name__)
+            problem = (strings.t("sx_" + exc.why) if getattr(exc, "why", "") else
+                       strings.t("sx_failed", err=str(exc)[:300] or type(exc).__name__))
         halted = self.stopping and not found            # also when stopping is what made it fail
         if halted:
             problem = ""
