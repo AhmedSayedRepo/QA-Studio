@@ -166,7 +166,7 @@ jobs:
           done
           cp app.ico /tmp/mobile/ 2>/dev/null || true
           # In-app logo (login screen, nav rail, dialogs — ui.py's logo_img()):
-          # _logo_path()/_logo_b64() look for app.png/qa-logo.png next to
+          # _logo_path()/_logo_b64() look for logo-mark*.png, app.png and qa-logo.png next to
           # ui.py itself at RUNTIME (os.path.dirname(os.path.abspath(__file__))),
           # not via any bundled-asset mechanism — a plain filesystem read that
           # works on desktop because those PNGs sit next to ui.py in the repo,
@@ -177,7 +177,7 @@ jobs:
           # logo_img() is used) showed that icon instead of the real logo on
           # every mobile build to date. Stage both candidate names so it
           # finds one regardless of which ui.py currently prefers.
-          cp app.png /tmp/mobile/ 2>/dev/null || true
+          cp app.png logo-mark.png logo-mark-dark.png /tmp/mobile/ 2>/dev/null || true
           cp qa-logo.png /tmp/mobile/ 2>/dev/null || true
           # Provider logos (Anthropic/OpenAI/NVIDIA/Gemini/… brand icons):
           # main.py's _provider_logo() reads providers/<id>.png next to the

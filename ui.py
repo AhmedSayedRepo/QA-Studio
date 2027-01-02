@@ -283,59 +283,56 @@ def _wrap_btn(btn, expand):
     return ft.Row([btn], spacing=0) # Row height = button's fixed height (no vertical flex)
 
 # ── Brand logo (loaded once as base64 so it works without an assets_dir) ──────
-_LOGO_B64 = None
-def _logo_path():
+# The Q alone: app.png has a wide glow around it, so in a small box the Q was
+# tiny. On dark surfaces its blue and purple need their light versions.
+_LOGO_FILES = {False: ("logo-mark.png", "app.png", "qa-logo.png"),
+               True: ("logo-mark-dark.png", "app.png", "qa-logo.png")}
+_LOGO_PATH, _LOGO_B64 = {}, {}
+
+
+def _is_dark(dark):
+    return T.MODE == "dark" if dark is None else bool(dark)
+
+
+def _logo_path(dark=None):
     """Absolute path to the logo file on disk, or '' if none is present.
     A file-path image is cached by Flet's renderer and does NOT flash on
     re-mount (unlike base64), which is what caused the logo to flicker on
     every button click that rebuilds the page."""
-    global _LOGO_PATH
-    try:
-        return _LOGO_PATH
-    except NameError:
-        pass
-    _LOGO_PATH = ""
-    try:
+    dark = _is_dark(dark)
+    if dark not in _LOGO_PATH:
         import os
         here = os.path.dirname(os.path.abspath(__file__))
-        for name in ("app.png", "qa-logo.png"):
-            p = os.path.join(here, name)
-            if os.path.exists(p):
-                _LOGO_PATH = p
-                break
-    except Exception:
-        _LOGO_PATH = ""
-    return _LOGO_PATH
+        paths = (os.path.join(here, name) for name in _LOGO_FILES[dark])
+        _LOGO_PATH[dark] = next((p for p in paths if os.path.exists(p)), "")
+    return _LOGO_PATH[dark]
 
-def _logo_b64():
-    global _LOGO_B64
-    if _LOGO_B64 is None:
-        _LOGO_B64 = ""
+
+def _logo_b64(dark=None):
+    dark = _is_dark(dark)
+    if dark not in _LOGO_B64:
+        _LOGO_B64[dark] = ""
         try:
-            import os, base64
-            here = os.path.dirname(os.path.abspath(__file__))
-            for name in ("app.png", "qa-logo.png"):
-                p = os.path.join(here, name)
-                if os.path.exists(p):
-                    with open(p, "rb") as f:
-                        _LOGO_B64 = base64.b64encode(f.read()).decode("ascii")
-                    break
-        except Exception:
-            _LOGO_B64 = ""
-    return _LOGO_B64
+            import base64
+            with open(_logo_path(dark), "rb") as f:
+                _LOGO_B64[dark] = base64.b64encode(f.read()).decode("ascii")
+        except OSError:
+            pass
+    return _LOGO_B64[dark]
 
 _LOGO_CTL = {}
-def logo_img(size=38, fallback_icon=None, fallback_color="#FFFFFF"):
+def logo_img(size=38, fallback_icon=None, fallback_color="#FFFFFF", dark=None):
     """Brand logo as an ft.Image; falls back to an icon if the file is missing.
     The built control is cached per (size, fallback) and REUSED across renders so
     Flet doesn't re-decode the base64 on every button click (which caused a flicker).
+    dark: is it on a dark surface (the app's own mode when left out).
     Avoids ft.ImageFit / Image.border_radius hard deps (absent in some Flet builds)."""
-    ckey = (size, fallback_icon, fallback_color)
+    ckey = (size, fallback_icon, fallback_color, _is_dark(dark))
     cached = _LOGO_CTL.get(ckey)
     if cached is not None:
         return cached
-    b = _logo_b64()
-    path = _logo_path()
+    b = _logo_b64(dark)
+    path = _logo_path(dark)
     if path or b:
         img = None
         # Prefer a FILE PATH src: Flet's renderer caches file-path images and does

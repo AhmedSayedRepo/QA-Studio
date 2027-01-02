@@ -35,6 +35,8 @@ flet pack main.py ^
   --add-data "VERSION;." ^
   --add-data "app.ico;." ^
   --add-data "app.png;." ^
+  --add-data "logo-mark.png;." ^
+  --add-data "logo-mark-dark.png;." ^
   --add-data "qa-logo.png;." ^
   --add-data "qa-logo-email.png;." ^
   --add-data "login_bg_dark.png;." ^

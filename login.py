@@ -1009,7 +1009,7 @@ def login_gate(app):
         ], spacing=0, width=_LOGIN_INPUT_WIDTH)
 
     _brand_row = ft.Row([
-        ft.Container(logo_img(40 if _mobile_login else 48),
+        ft.Container(logo_img(40 if _mobile_login else 48, dark=dark),
                      width=(40 if _mobile_login else 48), height=(40 if _mobile_login else 48), border_radius=12,
                      bgcolor=None, alignment=ft.Alignment.CENTER),
         ft.Text("QA Studio", size=(16 if _mobile_login else 17), weight=ft.FontWeight.W_700,
@@ -1173,7 +1173,7 @@ def login_gate(app):
             spacing=15, vertical_alignment=ft.CrossAxisAlignment.START)
 
     value_prop = ft.Column([
-        ft.Row([ft.Container(logo_img(60), width=60, height=60, border_radius=14,
+        ft.Row([ft.Container(logo_img(60, dark=dark), width=60, height=60, border_radius=14,
                              bgcolor=None, alignment=ft.Alignment.CENTER),
                 ft.Text("QA Studio", size=22, weight=ft.FontWeight.W_700,
                         color=LEFT_HEAD, font_family=DISP)],

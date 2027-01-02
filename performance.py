@@ -959,7 +959,7 @@ def _report_meta(app):
     logo = ""
     try:
         import ui as _ui
-        b64 = _ui._logo_b64()
+        b64 = _ui._logo_b64(dark=False)
         if b64:
             logo = (f"<img src='data:image/png;base64,{b64}' width='34' height='34' "
                     f"alt='QA Studio' style='display:block;border:0;border-radius:8px' />")
