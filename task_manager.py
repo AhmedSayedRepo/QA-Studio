@@ -8,6 +8,9 @@ fields in Azure DevOps):
   1. Task workload report — pick a sprint + a project member, and see every
      'Task' work item assigned to them in that sprint, with Original Estimate
      and Completed Work summed (plus a per-task breakdown table).
+     It follows the tracker: on Jira (result["tracker"] == "jira") the table, the
+     files and the email show Jira's own details, and a task can be updated from
+     its row (task_update_ui).
   2. Bulk child-task creation — pick the same sprint, select one or more User
      Stories in it, give each one its own child-Task title, and assign every
      new task to one chosen member in a single run.
@@ -27,6 +30,7 @@ import theme as T
 import engine as E
 import backend_setup
 import strings
+import task_update_ui
 import image_assets
 from xml.sax.saxutils import escape as _xml_escape
 
@@ -124,7 +128,27 @@ def _tm_display_name(app, email):
     for m in (getattr(app, "_members_cache", None) or []):
         if (m.get("email") or "").lower() == email.lower():
             return m.get("name") or email
+    for m in (getattr(app, "_tm_members_full", None) or []):        # Jira: an account id
+        if m["id"] == email:
+            return m["name"]
     return email
+
+
+def _is_jira(res):
+    return res.get("tracker") == "jira"
+
+
+def _has_hours(res):
+    return any(res.get(k) for k in ("total_original_estimate", "total_completed_work", "total_remaining_work"))
+
+
+def _state_colors(task):
+    """A status in the team's own words gets the colour of what it means in Jira."""
+    from email_style import status_colors
+    found = status_colors(task["state"])
+    if found == status_colors("") and task.get("state_kind"):
+        found = status_colors({"done": "done", "wip": "in progress", "todo": "to do"}[task["state_kind"]])
+    return found
 
 
 def _init(app):
@@ -359,6 +383,15 @@ def _load_worktypes(app):
         wts, schema, full = [], {}, []
         try:
             be = backend_setup.get_backend(app)
+            # People first: the report's "Assigned to" list waits for them.
+            try:
+                full = [{"id": u.id, "name": (u.display_name or u.email or u.id)}
+                        for u in be.fetch_project_members(app.project)]
+            except Exception:
+                full = []
+            if full and app._tm_worktypes_for == app.project:
+                app._tm_members_full = full
+                app.ui_safe(app.render)
             wts = be.subtask_work_types(app.project) or []
             for w in wts:
                 try:
@@ -366,11 +399,6 @@ def _load_worktypes(app):
                         app.project, w["id"]) or []
                 except Exception:
                     schema[w["id"]] = []
-            try:
-                full = [{"id": u.id, "name": (u.display_name or u.email or u.id)}
-                        for u in be.fetch_project_members(app.project)]
-            except Exception:
-                full = []
         except Exception as _ex:
             try:
                 import diag_log
@@ -500,7 +528,7 @@ def _calc_report(app, on_update=None):
         app._tm_report_gen = my_gen + 1
         app._tm_report_busy = False
         app._tm_report_msg = ("err",
-            strings.t("tm_err_timeout"))
+            strings.t("tm_err_timeout", store=backend_setup.story_store_label(app)))
         _upd()
 
     watchdog = threading.Timer(_TM_REPORT_TIMEOUT_S, _give_up)
@@ -530,13 +558,8 @@ def _calc_report(app, on_update=None):
             app._tm_report_result = res
             if res.get("count", 0) == 0:
                 app._tm_report_msg = ("err", strings.t("tm_err_no_tasks"))
-            elif res.get("partial"):
-                # Non-Azure backends return a per-assignee rollup with no
-                # per-task rows, so totals are real but the task table is empty.
-                # Say so, rather than letting it read as "no tasks found".
-                app._tm_report_msg = (
-                    "warn", res.get("unsupported_detail")
-                    or strings.t("tm_warn_no_detail"))
+            elif _is_jira(res) and not _has_hours(res):
+                app._tm_report_msg = ("warn", strings.t("tm_no_hours"))
         else:
             app._tm_report_msg = ("err", strings.t("tm_err_load_stats", err=err))
         app._tm_report_busy = False
@@ -600,7 +623,7 @@ def _create_tasks(app):
                     _be.create_subtask(app.project, parent, tid, summ, fields)
                     made += 1
                 except Exception as ex:
-                    errors.append({"story_id": sid, "title": summ, "error": str(ex)[:160]})
+                    errors.append(f"{sid} · {summ}: {str(ex)[:400]}")
             app._tm_ct_result = {"ok": made, "errors": errors}
             if made and not errors:
                 app._tm_ct_msg = ("ok", strings.t("tm_created_subtasks", n=made))
@@ -660,9 +683,8 @@ def _status_banner(msg, busy):
     if not msg or busy:
         return None
     kind, text = msg
-    # Three tones, not two: a "warn" (e.g. "per-task detail isn't available on
-    # this backend") is informational — rendering it in error-red made a
-    # successful-but-partial result look like a failure.
+    # Three tones, not two: a "warn" (e.g. "no hours in Jira") is informational —
+    # in error-red a successful report looked like a failure.
     ok = (kind == "ok")
     warn = (kind == "warn")
     colour = T.GREEN if ok else (T.AMBER if warn else T.RED)
@@ -705,17 +727,37 @@ def _tm_export_json(app, res):
     return p
 
 
+def _parent_name(task):
+    return " ".join(x for x in (task.get("parent_id"), task.get("parent_title")) if x)
+
+
 def _tm_export_xlsx(app, res):
     from openpyxl import Workbook
     import excel_style as X
-    from email_style import status_colors
     from datetime import datetime as _dt
     wb = Workbook()
     ws = wb.active
     ws.title = "Task Report"
     X.start(ws)
-    kinds = ["text", "text", "text", "center", "number", "number"]
-    formats = {5: X.HOURS, 6: X.HOURS}
+    # (heading, kind, value of a task, narrowest and widest)
+    state = ("State", "center", lambda t: t["state"], (14, 24))
+    if _is_jira(res):
+        cols = [("Key", "text", lambda t: t["id"], (14, 20)), ("Type", "text", lambda t: t["type"], (12, 20)),
+                ("Summary", "text", lambda t: t["title"], (30, 60)), ("Parent", "text", _parent_name, (24, 46)),
+                ("Priority", "text", lambda t: t["priority"], (12, 18)), ("Due date", "text", lambda t: t["due"], (14, 18)),
+                ("Status",) + state[1:], ("Original estimate (h)", "number", lambda t: t["original_estimate"], (16, 26)),
+                ("Time logged (h)", "number", lambda t: t["completed_work"], (16, 24)),
+                ("Remaining (h)", "number", lambda t: t["remaining_work"], (16, 24))]
+        totals = ("total_original_estimate", "total_completed_work", "total_remaining_work")
+    else:
+        cols = [("Task ID", "text", lambda t: t["id"], (14, 20)), ("Title", "text", lambda t: t["title"], (30, 60)),
+                ("Story", "text", lambda t: t.get("parent_title") or "", (24, 46)), state,
+                ("Original Estimate (h)", "number", lambda t: t["original_estimate"], (16, 28)),
+                ("Completed Work (h)", "number", lambda t: t["completed_work"], (16, 26))]
+        totals = ("total_original_estimate", "total_completed_work")
+    kinds = [c[1] for c in cols]
+    state_at = len(cols) - len(totals)              # the status, then the hours
+    formats = {c: X.HOURS for c in range(state_at + 1, len(cols) + 1)}
     r = 1
     for k, v in (("Project", app.project), ("Sprint", res.get("iteration", "")),
                  ("Assigned to", res.get("assignee_name") or res.get("assignee", "")),
@@ -726,26 +768,23 @@ def _tm_export_xlsx(app, res):
         r += 1
     X.info(ws, r - 1, len(kinds))
     r += 1
-    cols = ["Task ID", "Title", "Story", "State", "Original Estimate (h)", "Completed Work (h)"]
-    for c, name in enumerate(cols, 1):
-        ws.cell(r, c, name)
+    for c, col in enumerate(cols, 1):
+        ws.cell(r, c, col[0])
     X.header(ws, r, kinds)
     head_row = r
     r += 1
     for t in res.get("tasks", []):
-        vals = [t["id"], t["title"], t.get("parent_title") or "", t["state"],
-                t["original_estimate"], t["completed_work"]]
-        for c, v in enumerate(vals, 1):
-            ws.cell(r, c, v)
-        X.body(ws, r, kinds, formats, muted=(3,))
+        for c, col in enumerate(cols, 1):
+            ws.cell(r, c, col[2](t))
+        X.body(ws, r, kinds, formats, muted=(4 if _is_jira(res) else 3,))
         X.link(ws.cell(r, 1), backend_setup.item_url(app, t["id"]))
-        X.chip(ws.cell(r, 4), status_colors(t["state"]))
+        X.chip(ws.cell(r, state_at), _state_colors(t))
         r += 1
-    ws.cell(r, 4, "TOTAL")
-    ws.cell(r, 5, res.get("total_original_estimate", 0))
-    ws.cell(r, 6, res.get("total_completed_work", 0))
+    ws.cell(r, state_at, "TOTAL")
+    for c, key in enumerate(totals, state_at + 1):
+        ws.cell(r, c, res.get(key, 0))
     X.total(ws, r, kinds, formats)
-    X.finish(ws, head_row, r - 1, [(14, 20), (30, 60), (24, 46), (14, 24), (16, 28), (16, 26)])
+    X.finish(ws, head_row, r - 1, [c[3] for c in cols])
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".xlsx")
     E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)
@@ -776,15 +815,26 @@ def _tm_export_pdf(app, res):
                                          f"Tasks: {res.get('count', len(res.get('tasks', [])))}")),
                        styles["Normal"]),
              Spacer(1, 8 * mm)]
-    data = [["ID", "Title", "Story", "State", "Est.", "Completed"]]
-    for t in res.get("tasks", []):
+    if _is_jira(res):
+        data = [["Key", "Type", "Summary", "Status", "Due", "Est.", "Logged", "Left"]]
+        for t in res.get("tasks", []):
+            data.append([t["id"], R._ar(t["type"][:13]), R._ar(t["title"][:38]), R._ar(t["state"][:17]), t["due"],
+                         f"{t['original_estimate']:g}", f"{t['completed_work']:g}", f"{t['remaining_work']:g}"])
+        data.append(["", "", "", "TOTAL", ""] + [f"{res.get(k, 0):g}" for k in (
+            "total_original_estimate", "total_completed_work", "total_remaining_work")])
+        widths = [22, 18, 58, 28, 22, 12, 16, 12]
+    else:
+        data = [["ID", "Title", "Story", "State", "Est.", "Completed"]]
+        widths = [14, 62, 40, 20, 18, 22]
+    for t in [] if _is_jira(res) else res.get("tasks", []):
         data.append([str(t["id"]), R._ar((t["title"] or "")[:44]),
                     R._ar((t.get("parent_title") or "")[:28]), t["state"],
                     f"{t['original_estimate']:g}", f"{t['completed_work']:g}"])
-    data.append(["", "", "", "TOTAL",
-                f"{res.get('total_original_estimate', 0):g}",
-                f"{res.get('total_completed_work', 0):g}"])
-    tbl = Table(data, colWidths=[14 * mm, 62 * mm, 40 * mm, 20 * mm, 18 * mm, 22 * mm],
+    if not _is_jira(res):
+        data.append(["", "", "", "TOTAL",
+                     f"{res.get('total_original_estimate', 0):g}",
+                     f"{res.get('total_completed_work', 0):g}"])
+    tbl = Table(data, colWidths=[w * mm for w in widths],
                repeatRows=1)
     tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#3A57D6")),
@@ -809,14 +859,22 @@ def _tm_report_html(app, res):
     import regression as R
     tasks = res.get("tasks", [])
     cap = 150           # cut like every email's list; the attached Excel and PDF have them all
+    jira = _is_jira(res)
+
+    def more(t):
+        """Under the title: the story, and on Jira also the type, the priority and the due date."""
+        bits = [t["type"], t["priority"], t["due"] and "due " + t["due"], _parent_name(t)] if jira else [t.get("parent_title")]
+        return "".join(f" &middot; {S.esc(b)}" for b in bits if b)
+
     rows = [[f"<div style='font-weight:600'>{S.esc(t['title']) or '—'}</div><div style='font-size:12.5px;color:{S.INK2};"
-             f"margin-top:2px'><a href='{S.esc(R._wi_url(app.project, t['id']))}' style='color:{S.BRAND_INK};"
+             f"margin-top:2px'><a href='{S.esc(backend_setup.item_url(app, t['id']) or R._wi_url(app.project, t['id']))}' style='color:{S.BRAND_INK};"
              f"text-decoration:none'>{S.esc(t['id'])}</a>"
-             + (f" &middot; {S.esc(t['parent_title'])}" if t.get("parent_title") else "") + "</div>",
+             + more(t) + "</div>",
              S.tint(S.esc(t["state"])), f"{t['original_estimate']:g}", S.tint(f"{t['completed_work']:g}", S.INK, True)]
-            for t in tasks[:cap]]
-    listing = S.listing(["Task and its story", ("State", "left", 42), ("Est.", "right", 24),
-                         ("Completed", "right", 34)], rows)
+            + ([f"{t['remaining_work']:g}"] if jira else []) for t in tasks[:cap]]
+    listing = S.listing(["Task and its story", ("Status", "left", 37), ("Est.", "right", 18), ("Logged", "right", 24),
+                         ("Left", "right", 21)] if jira else
+                        ["Task and its story", ("State", "left", 42), ("Est.", "right", 24), ("Completed", "right", 34)], rows)
     kind = "Task Workload Report"
     footer = E.email_footer_html(logo=20) + "<div>The full report is attached as Excel and PDF.</div>"
     return S.page(
@@ -825,7 +883,8 @@ def _tm_report_html(app, res):
         + "<tr><td style='padding:18px 28px 0'>" + S.metrics([
             ("Tasks", res.get("count", 0), S.INK, ""),
             ("Original estimate", f"{res.get('total_original_estimate', 0):g}h", S.BRAND_INK, ""),
-            ("Completed", f"{res.get('total_completed_work', 0):g}h", S.GREEN, "")]) + "</td></tr>"
+            ("Time logged" if jira else "Completed", f"{res.get('total_completed_work', 0):g}h", S.GREEN, "")]
+            + ([("Remaining", f"{res.get('total_remaining_work', 0):g}h", S.INK, "")] if jira else [])) + "</td></tr>"
         + S.section("Tasks", listing + S.more(len(tasks) - cap, "see the attached files for the full list"), len(tasks))
         + S.footer(footer), title="QA Studio — " + kind)
 
@@ -955,7 +1014,7 @@ def screen(app):
         return R.locked_state(
             app, strings.t("tm_title"),
             strings.t("tm_subtitle"),
-            strings.t("tm_connect_first"),
+            strings.t("tm_connect_first", store=backend_setup.story_store_label(app)),
             icon=ft.Icons.FACT_CHECK_OUTLINED)
 
     # Bumped on every FULL rebuild of this screen — captured below as
@@ -992,9 +1051,8 @@ def screen(app):
     # first place.
     _ro = getattr(app, "readonly", False)
 
-    # Sub-task EDITING (load a story's existing Jira sub-tasks, pick fields,
-    # fill) is a Jira/Xray-only capability — the per-story "Edit sub-tasks"
-    # button below is shown only when the connected backend advertises it, so
+    # Jira's own way of working (sub-tasks with a work type and any field, updating
+    # a task from the report) shows only when the connected backend offers it, so
     # Azure and TestRail-only stay exactly as they were.
     try:
         _can_edit_subtasks = backend_setup.get_backend(app).supports("edit_subtasks")
@@ -1015,6 +1073,11 @@ def screen(app):
         app._tm_ct_rows = {}
         app._tm_ct_result = None
         app._tm_ct_msg = None
+        # The old tracker's people and report don't fit the new one's columns.
+        app._tm_ct_user = app._tm_report_user = ""
+        app._tm_report_result = app._tm_report_msg = None
+        app._tm_report_busy = False
+        app._tm_report_gen = getattr(app, "_tm_report_gen", 0) + 1
         # per-backend member/sprint/work-type caches → force a refetch
         app._members_cache = None
         app._members_loading = False
@@ -1047,6 +1110,10 @@ def screen(app):
         # everything built after it) failing to render — the exact grey/
         # blank "Create child tasks" card seen live. Rebuilding the options
         # per-dropdown is the fix.
+        if _can_edit_subtasks:
+            # By account id: Jira hides most people's email, and they were missing here.
+            return [ft.DropdownOption(key=m["id"], text=m["name"]) for m in sorted(
+                getattr(app, "_tm_members_full", None) or [], key=lambda m: m["name"].lower())]
         return [ft.DropdownOption(key=m["email"], text=m["name"]) for m in members]
 
     iter_options = [ft.DropdownOption(key=it["path"],
@@ -1308,10 +1375,7 @@ def screen(app):
                 # click-time) sees the updated numbers for free once these
                 # three keys are mutated in place, no separate "recalc" logic
                 # needed anywhere else.
-                ts = res["tasks"]
-                res["count"] = len(ts)
-                res["total_original_estimate"] = sum(t.get("original_estimate", 0) for t in ts)
-                res["total_completed_work"] = sum(t.get("completed_work", 0) for t in ts)
+                backend_setup.with_task_totals(res)
 
             def _delete_task(tid):
                 def _do():
@@ -1327,9 +1391,51 @@ def screen(app):
                         return app._toast(strings.t("tm_readonly_modify"))
                     app._confirm(
                         strings.t("tm_confirm_remove_title"),
-                        strings.t("tm_confirm_remove_body", id=tid),
+                        strings.t("tm_confirm_remove_body", id=tid, store=backend_setup.story_store_label(app)),
                         _do, yes_label=strings.t("tm_remove"))
                 return _d
+
+            jira = _is_jira(res)
+
+            def _update_task(t):
+                def _done(new, whole):
+                    if app._tm_report_result is not res:
+                        return app._toast(strings.t("tm_upd_saved", id=t["id"]))
+                    moved = new["assignee_id"] != t["assignee_id"]
+                    res["tasks"] = [x if x["id"] != t["id"] else new for x in res["tasks"]
+                                    if x["id"] != t["id"] or not moved]
+                    _recalc_totals()
+                    if app._tm_report_msg and _has_hours(res):
+                        app._tm_report_msg = None
+                    _sync_report_dynamic()
+                    if whole:
+                        app._toast(strings.t("tm_upd_moved" if moved else "tm_upd_saved", id=t["id"]))
+                return lambda e: task_update_ui.open_update(app, t, app._tm_members_full, _done)
+
+            def _num(value):
+                return ft.Text(f"{value:g}", size=12.5, color=T.INK, width=72, text_align=ft.TextAlign.RIGHT)
+
+            def _jira_row(t):
+                """Key, summary with its type and parent under it, status, priority, due date, hours."""
+                tone = {"done": T.GREEN, "wip": T.VIOLET_INK}.get(t["state_kind"], T.INK_2)
+                under = " · ".join(x for x in (t["type"], _parent_name(t)) if x)
+                return [
+                    R._id_link(app, t["id"], tooltip=strings.t("tm_tip_open_task", id=t["id"], store="Jira"),
+                               color=T.VIOLET_INK, weight=ft.FontWeight.BOLD, width=96, font_family=T.F_MONO, size=12.5),
+                    ft.Column([ft.Text(t["title"] or "—", size=12.5, color=T.INK, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                               ft.Text(under, size=11, color=T.INK_3, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)],
+                              spacing=1, tight=True, expand=(None if _task_w else True), width=_task_w),
+                    ft.Text(t["state"], size=12, color=tone, weight=ft.FontWeight.W_600, width=110, max_lines=2,
+                            overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.Text(t["priority"] or "—", size=12, color=T.INK_2, width=76, max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.Text(t["due"] or "—", size=12, color=T.INK_2, width=80),
+                    _num(t["original_estimate"]), _num(t["completed_work"]), _num(t["remaining_work"]),
+                    ft.IconButton(icon=ft.Icons.EDIT_OUTLINED, icon_size=18, icon_color=T.VIOLET_INK,
+                                  tooltip=strings.t("tm_tip_update", id=t["id"]), disabled=_ro, on_click=_update_task(t),
+                                  width=34, height=34, style=ft.ButtonStyle(
+                                      padding=ft.Padding.all(0), shape=ft.RoundedRectangleBorder(radius=8))),
+                ]
 
             # TASK column: expand=True on desktop (fills the wide window), a
             # FIXED width on mobile so it doesn't collapse to 0 inside the
@@ -1338,8 +1444,8 @@ def screen(app):
             import platform_caps as _pc_tm
             _task_w = 220 if _pc_tm.is_mobile() else None
             rows = [ft.Container(
-                ft.Row([
-                    R._id_link(app, t["id"], tooltip=strings.t("tm_tip_open_task", id=t['id']),
+                ft.Row((_jira_row(t) if jira else [
+                    R._id_link(app, t["id"], tooltip=strings.t("tm_tip_open_task", id=t['id'], store="Azure DevOps"),
                               color=T.VIOLET_INK, weight=ft.FontWeight.BOLD,
                               width=70, font_family=T.F_MONO, size=12.5),
                     ft.Text(t["title"] or "—", size=12.5, color=T.INK,
@@ -1351,7 +1457,7 @@ def screen(app):
                     ft.Text(f"{t['original_estimate']:g}", size=12.5, color=T.INK, width=90,
                            text_align=ft.TextAlign.RIGHT),
                     ft.Text(f"{t['completed_work']:g}", size=12.5, color=T.INK, width=90,
-                           text_align=ft.TextAlign.RIGHT),
+                           text_align=ft.TextAlign.RIGHT)]) + [
                     ft.IconButton(
                         icon=ft.Icons.DELETE_OUTLINE, icon_size=18, icon_color=T.RED,
                         tooltip=strings.t("tm_tip_remove_report"), disabled=_ro,
@@ -1379,6 +1485,16 @@ def screen(app):
                 ], spacing=10),
                 padding=ft.Padding.symmetric(vertical=11, horizontal=12),
                 bgcolor=T.CARD_2, border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER)))
+            if jira:
+                def _head(key, width, right=False):
+                    return ft.Text(strings.t(key), size=10.5, weight=ft.FontWeight.BOLD, color=T.INK_2, width=width,
+                                   expand=(True if width is None else None),
+                                   text_align=(ft.TextAlign.RIGHT if right else None))
+                hdr.content = ft.Row([
+                    _head("tm_col_id", 96), _head("tm_col_task", _task_w), _head("tm_col_status", 110),
+                    _head("tm_col_priority", 76), _head("tm_col_due", 80), _head("tm_col_est", 72, True),
+                    _head("tm_col_logged", 72, True), _head("tm_col_remaining", 72, True),
+                    ft.Container(width=34), ft.Container(width=34)], spacing=10)
             est_total = res["total_original_estimate"]
             comp_total = res["total_completed_work"]
             pct = (comp_total / est_total) if est_total > 0 else (1.0 if comp_total > 0 else 0.0)
@@ -1392,6 +1508,14 @@ def screen(app):
             pct_disp = min(100, round(pct * 100))
             over_by = max(0.0, comp_total - est_total)
             remaining = max(0.0, est_total - comp_total)
+            if jira:
+                # Jira keeps its own "remaining", which people correct as they work.
+                remaining = res["total_remaining_work"]
+                finished = sum(t["state_kind"] == "done" for t in res["tasks"])
+                whole = comp_total + remaining
+                pct = comp_total / whole if whole else finished / res["count"]
+                pct_disp = int(pct * 100)           # 100 only when nothing is left
+                over_by = max(0.0, comp_total - est_total) if est_total else 0.0
 
             # 170h/month benchmark — a SEPARATE "remaining" figure from the
             # one above (never replaces it): how many hours are left before
@@ -1436,9 +1560,11 @@ def screen(app):
             _kpi_tiles = [
                 R._kpi_tile(strings.t("tm_kpi_tasks"), str(res["count"])),
                 R._kpi_tile(strings.t("tm_kpi_orig_est"), f"{est_total:g} h"),
-                R._kpi_tile(strings.t("tm_kpi_completed"), f"{comp_total:g} h", T.GREEN),
+                R._kpi_tile(strings.t("tm_kpi_logged" if jira else "tm_kpi_completed"), f"{comp_total:g} h", T.GREEN),
                 R._kpi_tile(strings.t("tm_kpi_remaining"), f"{remaining:g} h"),
             ]
+            if jira:
+                _kpi_tiles.insert(1, R._kpi_tile(strings.t("tm_kpi_done"), str(finished)))
             if bench_remaining is not None:
                 _kpi_tiles.append(R._kpi_tile(strings.t("tm_kpi_remaining_bench"), f"{bench_remaining:g} h"))
             # Responsive: equal-share on desktop; fixed-width wrapping tiles on
@@ -1481,9 +1607,9 @@ def screen(app):
             # 6×10 spacing + 2×12 padding ≈ 838. On mobile the whole table
             # scrolls sideways at that width so no column is crushed.
             _rows_col = ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO,
-                                  height=min(360, 48 * len(rows) + 20))
+                                  height=min(360, 54 * len(rows) + 4 if jira else 48 * len(rows) + 20))
             parts.append(ft.Container(
-                R.hscroll_table(hdr, _rows_col, 838),
+                R.hscroll_table(hdr, _rows_col, 1010 if jira else 838),
                 margin=ft.Margin.only(top=14), border=ft.Border.all(1, T.BORDER),
                 border_radius=T.R, clip_behavior=ft.ClipBehavior.ANTI_ALIAS))
 
@@ -1661,7 +1787,7 @@ def screen(app):
             d = ft.Dropdown(options=opts, value=(val or None), hint_text=hint, text_size=12.5,
                             dense=True, border_color=T.BORDER, focused_border_color=T.VIOLET,
                             border_radius=T.R, disabled=_ro, content_padding=pad)
-            d.on_change = h
+            d.on_select = h             # a Dropdown has no on_change: the value was never kept
             return d
 
         def _mk_tf(hint, numeric=False, multiline=False):
@@ -1753,13 +1879,17 @@ def screen(app):
         wts = getattr(app, "_tm_worktypes", None) or []
         if not row.get("type_id") and wts:
             row["type_id"] = wts[0]["id"]
+        # Jira refuses a sub-task without these, so they are there from the start.
+        for s in _ct_schema_for(row):
+            if s.get("required") and _ct_renderable(s) and s["id"] not in _CT_SKIP_FIELDS | set(row.setdefault("shown", [])):
+                row["shown"].append(s["id"])
         wt_dd = ft.Dropdown(
             options=[ft.DropdownOption(key=w["id"], text=w["name"]) for w in wts],
             value=(row.get("type_id") or None),
             hint_text=(strings.t("tm_loading_worktypes") if not wts else strings.t("tm_worktype")),
             text_size=12.5, dense=True, border_color=T.BORDER, focused_border_color=T.VIOLET,
             border_radius=T.R, width=220, disabled=(_ro or not wts), content_padding=pad)
-        wt_dd.on_change = _set_ct_worktype(sid, idx)
+        wt_dd.on_select = _set_ct_worktype(sid, idx)
         summ_tf = ft.TextField(
             value=row.get("summary", ""), on_change=_set_ct_summary(sid, idx),
             hint_text=strings.t("tm_subtask_summary"), text_size=12.5, dense=True, border_color=T.BORDER,
@@ -2040,7 +2170,7 @@ def screen(app):
         if locked:
             return [card(ft.Stack([
                 ft.Column([
-                    sec_head("2", strings.t("tm_create_child_tasks"),
+                    sec_head("2", strings.t("tm_create_subtasks" if _can_edit_subtasks else "tm_create_child_tasks"),
                              ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=13, color=T.INK_3),
                                     ft.Text(strings.t("tm_locked"), size=11, color=T.INK_3,
                                            weight=ft.FontWeight.BOLD)], spacing=4, tight=True)),
@@ -2090,7 +2220,7 @@ def screen(app):
         _ct_dynamic_cell[0] = ct_dynamic
 
         section = [card(ft.Column([
-            sec_head("2", strings.t("tm_create_child_tasks")),
+            sec_head("2", strings.t("tm_create_subtasks" if _can_edit_subtasks else "tm_create_child_tasks")),
             ft.Container(height=10),
             ft.Column([field_label(strings.t("tm_user_stories"), req=True), story_picker], spacing=6),
             ft.Container(height=14),

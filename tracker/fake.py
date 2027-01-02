@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from .base import Backend, Capability
 from .errors import NotFound
 from .models import (
-    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
+    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite,
     TestCase, User,
 )
 
@@ -256,11 +256,10 @@ class FakeBackend(Backend):
     def attach_to_bug(self, project, ref, name, data):
         next(b for b in self.bugs if b["id"] == ref.id)["files"].append(name)
 
-    def fetch_task_stats(self, project, sprint_path="", assignee=""):
-        self.require(Capability.TASK_STATS, "task statistics")
-        return [TaskStats(user=u, total=4, completed=3, in_progress=1,
-                          remaining_hours=6.0, completed_hours=12.0)
-                for u in self._members.get(project.ref.key, [])]
+    def fetch_tasks(self, project, sprint_path="", assignee="", start_date="", end_date=""):
+        self.require(Capability.TASK_STATS, "task reports")
+        return [{"id": "DEMO-1", "title": "Task", "state": "Done", "parent_id": "", "parent_title": "",
+                 "original_estimate": 4.0, "completed_work": 3.0}]
 
     def sprint_report_data(self, project, sprint_path):
         self.require(Capability.SPRINT_REPORTS, "sprint reports")

@@ -38,7 +38,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import threading
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlparse
 
@@ -47,7 +47,7 @@ from .base import Backend, Capability
 from .errors import NotConfigured, NotFound, TrackerError
 from .http import TrackerSession, require_strict_host
 from .models import (
-    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
+    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite,
     TestCase, User,
 )
 
@@ -1273,6 +1273,9 @@ class JiraZephyrBackend(Backend):
                         "label": (a.get("name") or a.get("value")
                                   or a.get("displayName") or ""),
                     })
+            if schema.get("type") == "timetracking":
+                out.extend(self._time_fields(cur.get(fid) or {}))
+                continue
             disp, vid = self._display_value(cur.get(fid))
             out.append({
                 "id": fid,
@@ -1300,6 +1303,27 @@ class JiraZephyrBackend(Backend):
                 except Exception:
                     pass
         return out
+
+    #: Jira keeps both estimates in one "timetracking" field. The screens get two
+    #: plain numbers of hours instead: our id -> (Jira's key, name).
+    _TIME_FIELDS = {"original_estimate": ("originalEstimate", "Original estimate"),
+                    "remaining_estimate": ("remainingEstimate", "Remaining estimate")}
+
+    @classmethod
+    def _time_fields(cls, current=None):
+        out = []
+        for fid, (jira_key, name) in cls._TIME_FIELDS.items():
+            seconds = (current or {}).get(jira_key + "Seconds")
+            value = "" if seconds is None else f"{round(seconds / 3600.0, 2):g}"
+            out.append({"id": fid, "name": name, "type": "number", "items": None, "required": False,
+                        "value": value, "value_id": value, "allowed": [], "adf": False})
+        return out
+
+    @classmethod
+    def _time_body(cls, values):
+        """{our id: hours} as Jira's field. In minutes: what "1d" means differs per site."""
+        return {cls._TIME_FIELDS[fid][0]: f"{int(round(float(hours) * 60))}m"
+                for fid, hours in values.items() if hours not in (None, "")}
 
     @staticmethod
     def _display_value(raw):
@@ -1389,7 +1413,16 @@ class JiraZephyrBackend(Backend):
         if raw:
             by_id = {s.get("id"): s for s in self.subtask_field_schema(ref)}
             body = {}
+            times = {f: raw.pop(f) for f in self._TIME_FIELDS if f in raw}
+            if times:
+                # Jira may move one estimate when only the other is sent.
+                for fid in self._TIME_FIELDS:
+                    times.setdefault(fid, (by_id.get(fid) or {}).get("value"))
+                body["timetracking"] = self._time_body(times)
             for fid, val in raw.items():
+                if val in (None, ""):           # cleared
+                    body[fid] = [] if (by_id.get(fid) or {}).get("type") == "array" else None
+                    continue
                 shaped = self._shape_subtask_field(by_id.get(fid), val)
                 if shaped is not None:
                     body[fid] = shaped
@@ -1435,6 +1468,9 @@ class JiraZephyrBackend(Backend):
             if not isinstance(spec, dict) or not fid:
                 continue
             schema = spec.get("schema") or {}
+            if schema.get("type") == "timetracking":
+                out.extend(self._time_fields())
+                continue
             allowed = []
             for a in (spec.get("allowedValues") or []):
                 if isinstance(a, dict):
@@ -1445,7 +1481,7 @@ class JiraZephyrBackend(Backend):
             out.append({"id": fid, "name": spec.get("name") or fid,
                         "type": schema.get("type") or "string",
                         "items": schema.get("items"),
-                        "required": bool(spec.get("required")),
+                        "required": bool(spec.get("required")) and not spec.get("hasDefaultValue"),
                         "value": "", "value_id": "", "allowed": allowed,
                         "adf": self._is_adf(schema)})
         return out
@@ -1481,8 +1517,11 @@ class JiraZephyrBackend(Backend):
                 "parent": {"key": self._issue_key(parent)}}
         by_id = {s["id"]: s
                  for s in self.subtask_create_field_schema(project, type_id)}
+        times = self._time_body({f: v for f, v in (fields or {}).items() if f in self._TIME_FIELDS})
+        if times:
+            body["timetracking"] = times
         for fid, val in (fields or {}).items():
-            if fid in ("summary", "issuetype", "parent", "project") or val in (None, ""):
+            if fid in self._TIME_FIELDS or fid in ("summary", "issuetype", "parent", "project") or val in (None, ""):
                 continue
             shaped = self._shape_subtask_field(by_id.get(fid), val)
             if shaped is not None:
@@ -1542,34 +1581,60 @@ class JiraZephyrBackend(Backend):
         self._need_jira().post(f"api/3/issue/{ref.key}/attachments", files={"file": (name, data)},
                                headers={"X-Atlassian-Token": "no-check"}, once=True)
 
-    def fetch_task_stats(self, project, sprint_path="", assignee=""):
-        key = jql_escape(self._project_key(project))
-        clauses = [f'project = "{key}"']
+    # ── Task Manager ────────────────────────────────────────────────────────
+    _TASK_FIELDS = ["summary", "status", "issuetype", "priority", "duedate", "parent", "assignee",
+                    "timeoriginalestimate", "timeestimate", "timespent"]
+
+    def fetch_tasks(self, project, sprint_path="", assignee="", start_date="", end_date=""):
+        """Every issue of this person, sub-tasks too. The times are each issue's OWN,
+        never Jira's "aggregate" ones, which would count a sub-task's hours twice."""
+        clauses = [f'project = "{jql_escape(self._project_key(project))}"']
         if sprint_path:
             clauses.append(self._sprint_clause(sprint_path))
+        else:
+            if start_date:
+                clauses.append(f'updated >= "{jql_escape(start_date)}"')
+            if end_date:            # a bare day means its first minute
+                after = date.fromisoformat(end_date) + timedelta(days=1)
+                clauses.append(f'updated < "{after.isoformat()}"')
         if assignee:
             clauses.append(f'assignee = "{jql_escape(assignee)}"')
-        issues = self._search(" AND ".join(clauses),
-                              fields=["assignee", "status", "timeestimate"])
-        buckets: Dict[str, Dict[str, Any]] = {}
-        for issue in issues:
-            fields = issue.get("fields") or {}
-            who = fields.get("assignee") or {}
-            uid = who.get("accountId") or "unassigned"
-            slot = buckets.setdefault(uid, {
-                "user": User(id=uid, display_name=who.get("displayName") or "Unassigned"),
-                "total": 0, "done": 0, "wip": 0, "remaining": 0.0})
-            slot["total"] += 1
-            category = (((fields.get("status") or {}).get("statusCategory") or {})
-                        .get("key") or "").lower()
-            if category == "done":
-                slot["done"] += 1
-            elif category == "indeterminate":
-                slot["wip"] += 1
-            slot["remaining"] += float(fields.get("timeestimate") or 0) / 3600.0
-        return [TaskStats(user=v["user"], total=v["total"], completed=v["done"],
-                          in_progress=v["wip"], remaining_hours=round(v["remaining"], 2))
-                for v in buckets.values()]
+        return [self._to_task(i) for i in self._search(" AND ".join(clauses) + " ORDER BY key ASC",
+                                                       fields=self._TASK_FIELDS)]
+
+    def fetch_task(self, ref):
+        """Read from the issue itself: the search index runs behind a change."""
+        return self._to_task(self._need_jira().get(
+            f"api/3/issue/{self._issue_key(ref)}", params={"fields": ",".join(self._TASK_FIELDS)}) or {})
+
+    @staticmethod
+    def _to_task(issue):
+        f = issue.get("fields") or {}
+
+        def name(field):
+            return (f.get(field) or {}).get("name") or ""
+
+        def hours(field):
+            return round(float(f.get(field) or 0) / 3600.0, 2)
+
+        parent = f.get("parent") or {}
+        pf = parent.get("fields") or {}
+        if int((pf.get("issuetype") or {}).get("hierarchyLevel") or 0) > 0:
+            parent = pf = {}            # an epic, not the story this task belongs to
+        kind = ((f.get("status") or {}).get("statusCategory") or {}).get("key") or ""
+        return {"id": issue.get("key") or str(issue.get("id") or ""), "title": f.get("summary") or "",
+                "type": name("issuetype"), "state": name("status") or "Unknown",
+                "state_kind": {"done": "done", "indeterminate": "wip"}.get(kind.lower(), "todo"),
+                "priority": name("priority"), "due": f.get("duedate") or "",
+                "parent_id": parent.get("key") or "", "parent_title": pf.get("summary") or "",
+                "assignee_id": (f.get("assignee") or {}).get("accountId") or "",
+                "original_estimate": hours("timeoriginalestimate"), "completed_work": hours("timespent"),
+                "remaining_work": hours("timeestimate")}
+
+    def log_work(self, ref, hours, keep_remaining=False):
+        self._need_jira().post(f"api/3/issue/{self._issue_key(ref)}/worklog",
+                               params={"adjustEstimate": "leave"} if keep_remaining else None,
+                               json={"timeSpentSeconds": int(round(float(hours) * 3600))}, once=True)
 
     def sprint_report_data(self, project, sprint_path):
         stories = self.fetch_stories_in_sprint(project, sprint_path)

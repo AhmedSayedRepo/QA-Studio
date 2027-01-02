@@ -30,7 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from .errors import BackendUnsupported
 from .models import (
-    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
+    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite,
     TestCase, User,
 )
 
@@ -44,7 +44,7 @@ class Capability:
     STORY_LINKS = "story_links"                 # explicit case↔story traceability
     CHILD_TASKS = "child_tasks"                 # sub-task creation
     TESTER_FIELD = "tester_field"               # assignable tester field
-    TASK_STATS = "task_stats"                   # Task Manager rollups
+    TASK_STATS = "task_stats"                   # Task Manager report
     EXECUTION_STATUS = "execution_status"       # pass/fail/blocked for reports
     SPRINT_REPORTS = "sprint_reports"
     ATTACHMENTS = "attachments"                 # story screenshots for vision
@@ -238,6 +238,14 @@ class Backend(ABC):
         Default empty."""
         return []
 
+    def fetch_task(self, ref: Any) -> Dict[str, Any]:
+        """One task in the shape of fetch_tasks, read fresh after a change."""
+        self._unsupported("task reports")
+
+    def log_work(self, ref: Any, hours: float, keep_remaining: bool = False) -> None:
+        """Add `hours` to the time logged on a task."""
+        self._unsupported("logging work")
+
     def update_subtask(self, ref: Any, fields: Dict[str, Any]) -> None:
         """Apply `{field_id: value}` to a sub-task; values are the ids/text the
         schema offered, and the backend shapes them to the tracker's payload.
@@ -278,9 +286,13 @@ class Backend(ABC):
     def attach_to_bug(self, project: Project, ref: Ref, name: str, data: bytes) -> None:
         self._unsupported("attaching files to bugs")
 
-    def fetch_task_stats(self, project: Project, sprint_path: str = "",
-                         assignee: str = "") -> List[TaskStats]:
-        self._unsupported("task statistics")
+    def fetch_tasks(self, project: Project, sprint_path: str = "", assignee: str = "",
+                    start_date: str = "", end_date: str = "") -> List[Dict[str, Any]]:
+        """One person's tasks in a sprint, or changed between two "YYYY-MM-DD" days,
+        as `[{id,title,state,parent_id,parent_title,original_estimate,completed_work}]`
+        (hours). A tracker may add keys of its own: Jira gives type, priority, due,
+        remaining_work, state_kind and assignee_id."""
+        self._unsupported("task reports")
 
     def sprint_report_data(self, project: Project, sprint_path: str) -> ReportData:
         self._unsupported("sprint reports")
