@@ -157,9 +157,9 @@ def login_gate(app):
         LEFT_HEAD = "#0f1830"                                  # --headline
         FIELD_BG = _op("#ffffff", 0.70); FIELD_BD = "#dbe2ee"  # --input-bg / --input-bd
         FIELD_IC = "#8a93a8"; FIELD_INK = "#101a30"            # --input-ic / --input-ink
-        # --panel-grad: 135deg rgba(255,255,255,.78) / (37,99,235,.05) / (34,211,238,.05)
-        CARD_GRAD = [_op("#ffffff", 0.78), _op("#2563eb", 0.05), _op("#22d3ee", 0.05)]
-        CARD_BD = _op("#2563eb", 0.45); CARD_GLOW = _op("#2563eb", 0.16)  # --panel-bd/glow
+        # A white card. Its shadow shows through it, so a blue glow would tint it.
+        CARD_GRAD = [_op("#ffffff", 0.90), _op("#ffffff", 0.90)]
+        CARD_BD = "#dbe2ee"; CARD_GLOW = _op("#0f1830", 0.16)
         BTN = ["#2563eb", "#22d3ee"]; BTN_INK = "#ffffff"      # --btn / --btn-ink
         SCRIM = [_op("#ffffff", 0.66), _op("#ffffff", 0.0)]
 
@@ -1143,13 +1143,12 @@ def login_gate(app):
         try:
             hov = e.data in (True, "true", "True")
             card.border = ft.Border.all(
-                2.0 if hov else 1.5,
-                _op(accent, (0.95 if hov else (0.38 if dark else 0.45))))
+                2.0 if hov else 1.5, _op(accent, 0.95) if hov else CARD_BD)
             card.shadow = ft.BoxShadow(
                 blur_radius=(84 if hov else 60), spread_radius=-8,
                 offset=ft.Offset(0, 20),
-                color=_op(accent, (0.45 if hov else 0.22) if dark
-                         else (0.30 if hov else 0.16)))
+                color=(_op(accent, 0.45) if dark else _op("#0f1830", 0.22)) if hov
+                else CARD_GLOW)
             card.update()
         except Exception:
             pass
