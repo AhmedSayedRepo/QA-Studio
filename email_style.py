@@ -46,10 +46,9 @@ _TABLE = "<table role='presentation' width='100%' cellpadding='0' cellspacing='0
 WIDTH, WIDTH_OUTLOOK = 1040, 920
 # Outlook for Windows drops the padding of an inline element: a space on both sides stands in for it.
 _MSO_GAP = "<!--[if mso]>&nbsp;<![endif]-->"
-# Cards, numbers and lists wrap by themselves on a narrow screen (_flow), because many phone
-# mail apps drop <style>. An app that keeps it gets this too: the wrapped parts fill the line.
-_PHONE = ("@media (max-width:600px){.half{width:50%!important}.third{width:33.3%!important}"
-          ".whole{width:100%!important}.glass>tbody>tr>td{padding-left:16px!important;padding-right:16px!important}}")
+# Cards, numbers and lists wrap by themselves on a narrow screen, because many phone mail apps
+# drop <style>, and with it every media query. This only adds room where it is kept.
+_PHONE = "@media (max-width:600px){.glass>tbody>tr>td{padding-left:16px!important;padding-right:16px!important}}"
 
 # The sections of fold(). No script: mail filters distrust an attached page that has one.
 _FOLD = ("details>summary{list-style:none;cursor:pointer;border-radius:10px;padding:8px 10px;margin:0 -10px}"
@@ -140,13 +139,14 @@ def panel(inner_html, pad="4px 12px"):
             "</td></tr></table>")
 
 
-def _flow(items, per_row, least, phone, css=""):
-    """Blocks side by side, per_row on a wide screen and as many as fit on a narrow one: none
-    gets narrower than `least` px. No media query, since many phone mail apps drop them."""
-    share = int(1000 / per_row) / 10
+def _flow(items, per_row, phone, line=WIDTH - 60):
+    """Blocks side by side: per_row on a wide screen, `phone` on a narrow one, where they fill
+    the line. No media query, flex-wrap or calc(): Gmail on a phone may drop each of them."""
+    # `line` is what a wide screen has for them. Half of any phone's line is under 196.
+    most = min(line // per_row, 196 if phone == 2 else line)
     return ("<div style='font-size:0;text-align:center'>" + "".join(
-        f"<div class='{phone}' style='display:inline-block;vertical-align:top;width:{share}%;min-width:{least}px;{css}'>"
-        f"{item}</div>" for item in items) + "</div>")
+        f"<div style='display:inline-block;vertical-align:top;width:{int(1000 / phone) / 10}%;"
+        f"max-width:{most}px'>{item}</div>" for item in items) + "</div>")
 
 
 def _outlook_or(outlook_html, html):
@@ -179,7 +179,7 @@ def cards(items):
         table_ += (gap + f"<td width='{100 // per_row}%' style='font-size:0'>&nbsp;</td>") * (per_row - len(row)) + "</tr>"
     return _outlook_or(f"{_TABLE} style='table-layout:fixed'>{table_}</table>", _flow(
         [f"<div style='margin:0 4px 8px;background:{back};border:1px solid #FFFFFF;border-radius:12px;padding:12px 6px'>"
-         f"{inside(label, number, color)}</div>" for label, number, color, back in items], per_row, 140, "half"))
+         f"{inside(label, number, color)}</div>" for label, number, color, back in items], per_row, 2))
 
 
 def metrics(cells):
@@ -206,9 +206,8 @@ def metrics(cells):
     strip = f"{_TABLE} style='{PANEL};table-layout:fixed'>{out}</table>"
     if len(cells) < 4:
         return strip
-    least, phone = (120, "half") if len(cells) == 4 else (90, "third")
     return _outlook_or(strip, panel(_flow(
-        [f"<div style='padding:8px 4px'>{inside(*cell)}</div>" for cell in cells], per_row, least, phone), "4px"))
+        [f"<div style='padding:8px 4px'>{inside(*cell)}</div>" for cell in cells], per_row, 2 if len(cells) == 4 else 3, WIDTH - 80), "4px"))
 
 
 def section(title, inner_html, count=None, desc="", aside_html=""):
@@ -244,9 +243,9 @@ def button(text, url):
             f"font-weight:700;padding:11px 20px'>{esc(text)} &rarr;</a></td></tr></table></td></tr>")
 
 
-def listing(columns, rows, main=50):
-    """A table whose first column is the long one (a title), taking `main` percent. On a phone
-    the other columns go under it, so none is cut off: see _flow.
+def listing(columns, rows, main=45):
+    """A table whose first column is the long one (a title), `main` percent of it. On a phone
+    the other columns go under it, and both are as wide as the table: see _flow.
     columns: first its title, then (title, align, width%) of the others. rows: [main_html,
     cell_html, ...], or a string, which is a line of its own (a group's name)."""
     title, others = columns[0], columns[1:]
@@ -257,10 +256,10 @@ def listing(columns, rows, main=50):
             f"word-break:break-word'>{c}</td>" for c, (_, a, w) in zip(cells, others))
         return (f"<tr><td style='padding:{pad};{top}font-size:0'>"
                 f"<!--[if mso]>{_TABLE}><tr><td width='{main}%' valign='top'><![endif]-->"
-                f"<div class='whole' style='display:inline-block;vertical-align:top;width:{main}%;min-width:236px'>"
+                f"<div style='float:left;width:{(WIDTH - 80) * main // 100}px;max-width:100%'>"
                 f"<div style='padding:0 3px 3px;{head or f'font-size:13px;color:{INK}'};word-break:break-word'>{first_html}</div></div>"
                 f"<!--[if mso]></td><td width='{100 - main}%' valign='top'><![endif]-->"
-                f"<div class='whole' style='display:inline-block;vertical-align:top;width:{100 - main}%;min-width:236px'>"
+                "<div style='overflow:hidden;min-width:200px'>"      # beside the float, or under it when there is no room
                 f"{_TABLE} style='table-layout:fixed'><tr>{right}</tr></table></div>"
                 "<!--[if mso]></td></tr></table><![endif]--></td></tr>")
     border = f"border-top:1px solid {LINE};"
