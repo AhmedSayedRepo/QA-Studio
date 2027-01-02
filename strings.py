@@ -17558,3 +17558,15 @@ _PLAN_COUNTS_I18N = {
 for _language, (_days, _rows, _example, _loading) in _PLAN_COUNTS_I18N.items():
     _STRINGS[_language].update(reg_workdays=_days, reg_page_rows=_rows, reg_effort_example=_example,
                                reg_loading_sprint=_loading)
+
+# Audit: the events of the email sender, as a filter and as an Excel file.
+for _language, (_events, _export) in {
+    "en": ("Sender events", "Export sender events"),
+    "ar": ("أحداث مرسل البريد", "تصدير أحداث المرسل"),
+    "fr": ("Événements de l’expéditeur", "Exporter les événements de l’expéditeur"),
+    "tr": ("Gönderen olayları", "Gönderen olaylarını dışa aktar"),
+    "es": ("Eventos del remitente", "Exportar eventos del remitente"),
+    "de": ("Absenderereignisse", "Absenderereignisse exportieren"),
+    "nl": ("Afzendergebeurtenissen", "Afzendergebeurtenissen exporteren"),
+}.items():
+    _STRINGS[_language].update(audit_sender_events=_events, audit_export_sender=_export)

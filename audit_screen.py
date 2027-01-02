@@ -148,14 +148,17 @@ def _filter_rows(rows, filters, now=None):
     actor_id = str(filters.get("actor_id") or "")
     target_id = str(filters.get("target_id") or "")
     query = str(filters.get("query") or "").strip().casefold()
-    period = str(filters.get("period") or "30d")
+    period = str(filters.get("period", "30d"))   # "" is "All time"
     days = {"24h": 1, "7d": 7, "30d": 30, "90d": 90}.get(period)
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)) if days else None
 
     kept = []
     for item in rows or []:
         action = str(item.get("action") or item.get("event") or "")
-        if event and action != event:
+        if event == "sender":               # every event of the email sender
+            if item.get("_kind") != "sender":
+                continue
+        elif event and action != event:
             continue
         if actor_id and str(item.get("actor_id") or "") != actor_id:
             continue
@@ -233,13 +236,25 @@ def _load(app, org_id="", force=False):
         for item in sender_rows:
             if isinstance(item, dict):
                 rows.append({**item, "_kind": "sender", "action": item.get("event") or "sender.activity"})
-        rows.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        if app._audit_org_id != org_id:
+            rows = None         # another organization was opened meanwhile: load that one
+            app._audit_error = ""
+        else:
+            rows.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
         app._audit_rows = rows
         app._audit_loading = False
         if getattr(app, "active", "") == "audit":
             app.ui_safe(lambda: app.render(preserve_rail=True))
 
     threading.Thread(target=work, daemon=True).start()
+
+
+def show_sender_events(app, org_id):
+    """Open this screen on the sender events of one organization."""
+    _init(app)
+    app._audit_org_id, app._audit_rows, app._audit_page = str(org_id or ""), None, 0
+    app._audit_filters = {"event": "sender", "actor_id": "", "target_id": "", "query": "", "period": ""}
+    app.goto("audit")
 
 
 def screen(app):
@@ -350,7 +365,8 @@ def screen(app):
 
     def _event_options():
         seen = set()
-        options = [ft.DropdownOption(key="", text=strings.t("audit_all_events"))]
+        options = [ft.DropdownOption(key="", text=strings.t("audit_all_events")),
+                   ft.DropdownOption(key="sender", text=strings.t("audit_sender_events"))]
         for item in app._audit_rows or []:
             action = str(item.get("action") or item.get("event") or "")
             if not action or action in seen:
@@ -507,8 +523,15 @@ def screen(app):
     pager_holder.content = _pager_control()
     events_holder.controls = _event_controls()
 
+    def _export(e=None):
+        import orgs_screen
+        orgs_screen._export_sender_audit(app, [r for r in _filtered_rows() if r.get("_kind") == "sender"])
+
+    export = ghost_btn(strings.t("audit_export_sender"), icon=ft.Icons.DOWNLOAD, on_click=_export,
+                       tooltip=strings.t("tenant_tip_audit_export"))
+
     body = ft.Column([card(ft.Column([
-        ft.Row([sec_head("Au", strings.t("audit_head")), ft.Container(expand=True), refresh],
+        ft.Row([sec_head("Au", strings.t("audit_head")), ft.Container(expand=True), export, refresh],
                vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ft.Container(height=6),
         ft.Text(strings.t("audit_help"), size=12, color=T.INK_3, no_wrap=False),

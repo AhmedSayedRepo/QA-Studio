@@ -265,9 +265,9 @@ def export_audit_xlsx(rows, org_names, path):
         chips={6: lambda v: {"email_test_succeeded": (S.GREEN, S.GREEN_SOFT), "email_test_failed": (S.RED, S.RED_SOFT)}.get(v)})
 
 
-def _export_sender_audit(app):
+def _export_sender_audit(app, rows=None):
     """Write exactly the rows currently shown by the audit filters to Excel."""
-    rows = list(getattr(app, "_sender_audit_rows", None) or [])
+    rows = list((getattr(app, "_sender_audit_rows", None) if rows is None else rows) or [])
     if not rows:
         app._toast(strings.t("org_audit_export_empty"))
         return
@@ -534,16 +534,17 @@ def screen(app):
             }.get(status, (strings.t("orgs_email_untested"), T.AMBER, T.AMBER_SOFT))
 
             def _show_sender_audit(e=None, org_id=oid):
-                app._sender_audit_filters = {
-                    "org_id": org_id, "actor_id": "", "event": "", "period": ""}
-                app._sender_audit_rows = None
-                _load_sender_audit(app, force=True)
+                import audit_screen
+                audit_screen.show_sender_events(app, org_id)
+
+            _can_see = app.can_open_screen("audit")
 
             health_badge = ft.Container(
                 ft.Text(health_label, size=9.5, weight=ft.FontWeight.BOLD, color=health_color),
                 padding=ft.Padding.symmetric(vertical=2, horizontal=7),
-                bgcolor=health_bg, border_radius=999, ink=True,
-                tooltip=strings.t("org_audit_head"), on_click=_show_sender_audit)
+                bgcolor=health_bg, border_radius=999, ink=_can_see,
+                tooltip=strings.t("org_audit_head") if _can_see else None,
+                on_click=_show_sender_audit if _can_see else None)
         avatar = ft.Container(ft.Text((name[:1] or "?").upper(), size=13,
                                       weight=ft.FontWeight.BOLD, color="#FFFFFF"),
                               width=34, height=34, bgcolor=T.VIOLET, border_radius=9,
