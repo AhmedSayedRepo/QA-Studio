@@ -1747,47 +1747,6 @@ def export_docx(app):
     return p
 
 
-_PDF_FONT_NAME = None
-
-
-def _pdf_font():
-    """Register an Arabic-capable TTF for reportlab ONCE and return its name.
-    reportlab's built-in fonts have no Arabic glyphs, so Arabic story titles
-    rendered as blank — making the PDF look empty. Falls back to Helvetica
-    (Latin-only) if no suitable font is found."""
-    global _PDF_FONT_NAME
-    if _PDF_FONT_NAME is not None:
-        return _PDF_FONT_NAME
-    try:
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        for fp in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\tahoma.ttf",
-                   r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\ARIALUNI.TTF",
-                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
-            if os.path.exists(fp):
-                pdfmetrics.registerFont(TTFont("PlanFont", fp))
-                _PDF_FONT_NAME = "PlanFont"
-                return _PDF_FONT_NAME
-    except Exception:
-        pass
-    _PDF_FONT_NAME = "Helvetica"
-    return _PDF_FONT_NAME
-
-
-def _ar(s):
-    """Shape Arabic text (connected glyphs + RTL order) for the PDF when the
-    reshaper libs are present; otherwise return it unchanged."""
-    s = "" if s is None else str(s)
-    if not any('؀' <= c <= 'ۿ' for c in s):
-        return s
-    try:
-        import arabic_reshaper
-        from bidi.algorithm import get_display
-        return get_display(arabic_reshaper.reshape(s))
-    except Exception:
-        return s
-
-
 def export_pdf(app):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors
@@ -1795,11 +1754,13 @@ def export_pdf(app):
     from reportlab.platypus import (SimpleDocTemplate, Table, TableStyle,
                                     Paragraph, Spacer)
     from reportlab.lib.styles import getSampleStyleSheet
+    import pdf_text
+    _ar = pdf_text.text
     d = plan_payload(app)
     p = os.path.join(_out_dir(), _stamp(app) + ".pdf")
     doc = SimpleDocTemplate(p, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm)
     styles = getSampleStyleSheet()
-    _fn = _pdf_font()
+    _fn = pdf_text.pdf_font()
     for _sn in ("Title", "Normal", "Heading2"):
         try: styles[_sn].fontName = _fn
         except Exception: pass
@@ -1811,10 +1772,8 @@ def export_pdf(app):
     def _id_cell(sid):                       # story id -> clickable Azure link
         return Paragraph(
             f'<link href="{_wi_url(d["project"], sid, d)}"><u>{sid}</u></link>', _id_style)
-    from xml.sax.saxutils import escape as _xml_escape   # Paragraph text is markup
-    elems = [Paragraph(_ar(_xml_escape(d.get("report_title") or "Regression Test Plan")), styles["Title"]),
-             Paragraph(_ar(_xml_escape(d['plan_name'] or d['project'])),
-                       styles["Normal"]),
+    elems = [pdf_text.paragraph(d.get("report_title") or "Regression Test Plan", styles["Title"], doc.width - 12),
+             pdf_text.paragraph(d['plan_name'] or d['project'], styles["Normal"], doc.width - 12),
              Spacer(1, 8 * mm)]
     # Sprint Plan has no test-case counts → drop the cases column/total.
     show_cases = (d.get("total_cases") or 0) > 0
@@ -1858,7 +1817,8 @@ def export_pdf(app):
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#EEF1FF")),
         ("LINEABOVE", (0, -1), (-1, -1), 0.8, colors.HexColor("#3A57D6")),
         ("TEXTCOLOR", (0, -1), (-1, -1), colors.HexColor("#2940C2")),
-    ] + ([("ALIGN", (_cases_col, 1), (_cases_col, -1), "RIGHT")] if _cases_col else [])))
+    ] + ([("ALIGN", (_cases_col, 1), (_cases_col, -1), "RIGHT")] if _cases_col else [])
+      + pdf_text.rtl_cells(data)))
     elems += [tbl, Spacer(1, 6 * mm)]
     if d["workload"]:
         wd = [["Resource", "Stories"] + (["Test cases"] if show_cases else []) + ["Hours"]] + \
@@ -1879,8 +1839,8 @@ def export_pdf(app):
             ("ROWBACKGROUNDS", (0, 1), (-1, -1),
              [colors.white, colors.HexColor("#F6F8FC")]),
             ("ALIGN", (1, 1), (-1, -1), "RIGHT"),   # numeric columns
-        ]))
-        elems += [Paragraph(_ar("Resource workload"), styles["Heading2"]), wt]
+        ] + pdf_text.rtl_cells(wd)))
+        elems += [Paragraph("Resource workload", styles["Heading2"]), wt]
     doc.build(elems)
     return p
 

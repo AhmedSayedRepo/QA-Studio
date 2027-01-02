@@ -32,7 +32,6 @@ import backend_setup
 import strings
 import task_update_ui
 import image_assets
-from xml.sax.saxutils import escape as _xml_escape
 
 # A story can get up to this many child tasks in one "Create child tasks" run
 # (a batch/patch of tasks per story) — keeps a single run bounded and the UI
@@ -797,8 +796,8 @@ def _tm_export_pdf(app, res):
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import getSampleStyleSheet
-    import regression as R
-    fn = R._pdf_font()
+    import pdf_text
+    fn = pdf_text.pdf_font()
     styles = getSampleStyleSheet()
     for sn in ("Title", "Normal"):
         try:
@@ -807,18 +806,18 @@ def _tm_export_pdf(app, res):
             pass
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".pdf")
     doc = SimpleDocTemplate(p, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm)
-    elems = [Paragraph(R._ar("Task Workload Report"), styles["Title"]),
-             # Paragraph parses its text as markup (<img>, <a>, <font>): escape
-             # the tracker values so a name cannot inject tags.
-             Paragraph(R._ar(_xml_escape(f"{app.project} · {res.get('iteration', '')} · "
-                                         f"{res.get('assignee_name') or res.get('assignee', '')} · "
-                                         f"Tasks: {res.get('count', len(res.get('tasks', [])))}")),
-                       styles["Normal"]),
+    elems = [Paragraph("Task Workload Report", styles["Title"]),
+             # Plain text: a name from the tracker cannot inject tags (<img>, <a>).
+             pdf_text.paragraph(f"{app.project} · {res.get('iteration', '')} · "
+                                f"{res.get('assignee_name') or res.get('assignee', '')} · "
+                                f"Tasks: {res.get('count', len(res.get('tasks', [])))}",
+                                styles["Normal"], doc.width - 12),
              Spacer(1, 8 * mm)]
     if _is_jira(res):
         data = [["Key", "Type", "Summary", "Status", "Due", "Est.", "Logged", "Left"]]
         for t in res.get("tasks", []):
-            data.append([t["id"], R._ar(t["type"][:13]), R._ar(t["title"][:38]), R._ar(t["state"][:17]), t["due"],
+            data.append([t["id"], pdf_text.text(t["type"][:13]), pdf_text.text(t["title"][:38]),
+                         pdf_text.text(t["state"][:17]), t["due"],
                          f"{t['original_estimate']:g}", f"{t['completed_work']:g}", f"{t['remaining_work']:g}"])
         data.append(["", "", "", "TOTAL", ""] + [f"{res.get(k, 0):g}" for k in (
             "total_original_estimate", "total_completed_work", "total_remaining_work")])
@@ -827,8 +826,8 @@ def _tm_export_pdf(app, res):
         data = [["ID", "Title", "Story", "State", "Est.", "Completed"]]
         widths = [14, 62, 40, 20, 18, 22]
     for t in [] if _is_jira(res) else res.get("tasks", []):
-        data.append([str(t["id"]), R._ar((t["title"] or "")[:44]),
-                    R._ar((t.get("parent_title") or "")[:28]), t["state"],
+        data.append([str(t["id"]), pdf_text.text((t["title"] or "")[:44]),
+                    pdf_text.text((t.get("parent_title") or "")[:28]), pdf_text.text(t["state"]),
                     f"{t['original_estimate']:g}", f"{t['completed_work']:g}"])
     if not _is_jira(res):
         data.append(["", "", "", "TOTAL",
@@ -845,7 +844,7 @@ def _tm_export_pdf(app, res):
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E6E8F1")),
         ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F6F8FC")]),
         ("FONTNAME", (3, -1), (-1, -1), fn),
-    ]))
+    ] + pdf_text.rtl_cells(data)))
     elems.append(tbl)
     doc.build(elems)
     return p

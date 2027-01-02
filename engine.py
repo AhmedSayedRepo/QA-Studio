@@ -7502,16 +7502,20 @@ def export_usage_pdf(report):
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import getSampleStyleSheet
+    import pdf_text
+    fn = pdf_text.pdf_font()
     p = os.path.join(_usage_out_dir(), _usage_stamp(report) + ".pdf")
     doc = SimpleDocTemplate(p, pagesize=landscape(A4), topMargin=14 * mm, bottomMargin=14 * mm)
     styles = getSampleStyleSheet()
+    for name in ("Title", "Normal"):
+        styles[name].fontName = fn
     elems = [Paragraph("AI Usage Report", styles["Title"]),
              Paragraph(f"{report.get('start') or 'earliest'} &rarr; {report.get('end') or 'latest'}",
                        styles["Normal"]),
              Spacer(1, 6 * mm)]
     data = [["Date", "User", "Provider", "Model", "Module", "Calls", "Input", "Output", "Cost (USD)"]]
     for row in report["rows"]:
-        data.append([row.get("date_range", row["date"]), row["user"], row["provider"], row["model"],
+        data.append([row.get("date_range", row["date"]), pdf_text.text(row["user"]), row["provider"], row["model"],
                     row.get("module", "Other"),
                     str(row["calls"]), str(row["input_tokens"]), str(row["output_tokens"]),
                     (f'{row["cost_usd"]:.4f}' if row["cost_usd"] is not None else "—")])
@@ -7522,12 +7526,13 @@ def export_usage_pdf(report):
     tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#3A57D6")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, -1), fn),
         ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E6E8F1")),
         ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F7F7FB")]),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#ECEBF5")),
         ("ALIGN", (5, 1), (-1, -1), "RIGHT"),
-    ]))
+    ] + pdf_text.rtl_cells(data)))
     elems.append(tbl)
     if report.get("unpriced_calls"):
         elems.append(Spacer(1, 4 * mm))

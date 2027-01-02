@@ -53,9 +53,20 @@ class SpreadsheetFormulas(unittest.TestCase):
 
 class PdfMarkupEscaping(unittest.TestCase):
     def test_header_values_are_escaped(self):
-        src = _read("task_manager.py")
-        self.assertIn("from xml.sax.saxutils import escape as _xml_escape", src)
-        self.assertIn("_xml_escape", _read("regression.py"))
+        """Tracker values reach a Paragraph only through pdf_text.paragraph, as plain text."""
+        from reportlab.lib.styles import getSampleStyleSheet
+        import pdf_text
+        style = getSampleStyleSheet()["Normal"]
+        for name in ("Mona <img src='file:///etc/passwd'/> <a href='x'>A</a>",
+                     "منى <img src='file:///etc/passwd'/> <a href='x'>A</a>"):
+            made = pdf_text.paragraph(name, style, 2000)
+            drawn = "".join(f.text for f in made.frags)
+            self.assertEqual((drawn.count("<"), drawn.count(">")), (3, 3))
+            self.assertFalse(any(getattr(f, "cbDefn", None) or getattr(f, "link", None) for f in made.frags))
+        for module in ("task_manager.py", "regression.py"):
+            src = _read(module)
+            self.assertIn("pdf_text.paragraph(", src)
+            self.assertNotRegex(src, r"\bParagraph\(f?[\"']?\{?(?:d\[|d\.get|app\.|res\.)")
 
 
 class PrivacyRegexIsLinear(unittest.TestCase):
