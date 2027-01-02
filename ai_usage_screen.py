@@ -247,6 +247,11 @@ def _date_field(app, label, value_str, on_pick, disabled=False):
     ], spacing=6, tight=True)
 
 
+def _ltr(text):
+    """Keep a date or a model name in its own order inside an Arabic sentence."""
+    return f"\u2066{text}\u2069"
+
+
 def _filtered_rows_and_totals(app, report):
     """Apply the client-side provider filter over the already-fetched report
     and recompute totals/unpriced-count for just the filtered rows. The date
@@ -321,7 +326,7 @@ def _report_body(app, is_org_scope):
 
     unpriced_note = (ft.Container(
         ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=15, color=T.AMBER),
-                ft.Text(strings.t("usage_unpriced", n=unpriced, models=", ".join(unpriced_models)), size=11.5, color=T.AMBER,
+                ft.Text(strings.t("usage_unpriced", n=unpriced, models=_ltr(", ".join(unpriced_models))), size=11.5, color=T.AMBER,
                         weight=ft.FontWeight.W_600, expand=True)], spacing=8),
         bgcolor=T.AMBER_SOFT, border_radius=T.R,
         padding=ft.Padding.symmetric(vertical=8, horizontal=12))
@@ -434,7 +439,7 @@ def _report_body(app, is_org_scope):
 
     import ai_prices
     _checked = ai_prices.last_checked()
-    prices_note = (ft.Text(strings.t("usage_prices_updated", date=_checked), size=11, color=T.INK_3)
+    prices_note = (ft.Text(strings.t("usage_prices_updated", date=_ltr(_checked)), size=11, color=T.INK_3)
                    if _checked else ft.Container(height=0))
     truncated_note = (ft.Text(
         strings.t("usage_truncated"), size=11, color=T.AMBER,

@@ -137,9 +137,10 @@ default models rather than trusting this file.
 - Retired model ids are upgraded on load via `RETIRED_MODEL_REPLACEMENTS` /
   `upgrade_retired_model()` in engine.py (applied in `set_credentials`). When a
   provider retires a model: add it there, fix the `AI_CONFIG` default and
-  `STATIC_MODELS`, and add prices only from the provider's published page
-  (`price_for` never guesses). Defaults: DeepSeek `deepseek-flash`, Gemini
-  `gemini-3.8-flash` (its price doubles 2027-01-01 — update `PRICING`).
+  `STATIC_MODELS`. Prices update themselves daily (`ai_prices.py`); `PRICING`
+  is only the offline fallback and the rate of older usage, and `price_for`
+  never guesses. Defaults: DeepSeek `deepseek-flash`, Gemini
+  `gemini-3.8-flash`.
 - Qwen: international endpoint
   `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` (correct for Egypt).
 - The `vision` flag in `AI_CONFIG` is metadata only.
