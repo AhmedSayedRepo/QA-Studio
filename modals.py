@@ -1007,7 +1007,7 @@ def open_sprint_summary(app):
         # and the email still use every story.
         sum_filter = {"state": None}
         # Bugs card: which status's list is open, and how many rows it shows.
-        bug_sel = {"state": None, "shown": 0}
+        bug_sel = {"state": None, "shown": 0, "drawn": 0}
         _BUG_PAGE = 100
 
         def _lift(card, rise=0.05):
@@ -1271,7 +1271,11 @@ def open_sprint_summary(app):
                     bug_sel["state"] = None
                 _reg = sum(1 for b in _bugs
                            if "regression" in (b.get("tags") or "").lower())
-                bugs_cell = ft.Container(key=ft.ScrollKey("sum-bugs"))
+                # A new key each time: Flet freezes a control that replaces another
+                # one with the same key, and then every change inside it fails.
+                bug_sel["drawn"] += 1
+                _bugs_key = "sum-bugs-%d" % bug_sel["drawn"]
+                bugs_cell = ft.Container(key=ft.ScrollKey(_bugs_key))
 
                 def _spin():
                     return ft.ProgressRing(width=12, height=12, stroke_width=2,
@@ -1280,7 +1284,7 @@ def open_sprint_summary(app):
                 def _show_bugs():
                     async def go():
                         try:
-                            await body_col.scroll_to(scroll_key="sum-bugs", duration=250)
+                            await body_col.scroll_to(scroll_key=_bugs_key, duration=250)
                         except Exception:
                             pass            # closed meanwhile
                     try:
