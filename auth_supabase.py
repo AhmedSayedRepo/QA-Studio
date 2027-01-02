@@ -1039,6 +1039,14 @@ def current_user():
     return _with_recovery_flag(_user_dict(data.get("user")), data) if data else None
 
 
+def _user_was_deleted(r):
+    try:
+        body = r.json() or {}
+    except Exception:
+        return False
+    return "user_not_found" in (body.get("error_code"), body.get("code"))
+
+
 def revalidate():
     """Fetch the CURRENT user record from the server (fresh app_metadata role/caps)
     and update the cached session, so an admin's revoke/role change takes effect
@@ -1058,6 +1066,11 @@ def revalidate():
         # change quietly doesn't take effect, with nothing to go on. Log it.
         if _diag: _diag.log("auth_supabase.revalidate", ex)
         return None
+    if r.status_code in (401, 403, 404) and _user_was_deleted(r):
+        # Deleted by an admin while signed in: lock the app now, as for a
+        # revoked account, instead of when the access token expires.
+        cur = _user_dict((_load_session() or {}).get("user"))
+        return dict(cur, role=DEFAULT_ROLE, caps=[]) if cur else None
     if r.status_code != 200:
         return None
     try:
@@ -1262,6 +1275,22 @@ def admin_revoke_access(user_id):
     OrgManager/SuperAdmin with full server-side admin rights."""
     ok, err = _admin_post({"user_id": user_id, "role": "Viewer", "caps": []})
     return (True, "Access revoked.") if ok else (False, err)
+
+
+def admin_delete_user(user_id):
+    """Admin-only: delete an account for good (sign-in, saved keys, memberships).
+    Not reversible, unlike admin_revoke_access. The server refuses the caller's
+    own account and anyone outside their scope. Returns (ok, msg)."""
+    import strings
+    ok, res = _admin_post_json({"delete_user_id": user_id})
+    if not ok:
+        # An older 'admin-users' doesn't know this request.
+        if "Provide user_id or invite_email" in str(res):
+            return False, strings.t("users_delete_not_ready")
+        return False, res
+    if res.get("deleted") != user_id:
+        return False, strings.t("users_delete_not_ready")
+    return True, strings.t("users_deleted")
 
 
 def admin_invite_user(email, role="Viewer", org_id=None, name=None):

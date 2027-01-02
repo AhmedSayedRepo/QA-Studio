@@ -18,6 +18,7 @@ _ACTION_LABELS = {
     "user.updated": "audit_action_user_updated",
     "user.organization_assigned": "audit_action_user_assigned",
     "user.invited": "audit_action_user_invited",
+    "user.deleted": "audit_action_user_deleted",
     "user.signed_out_globally": "audit_action_user_signed_out",
     "user.recovery_credentials_issued": "audit_action_user_recovery",
     "user.lifecycle.suspended": "audit_action_user_suspended",
@@ -51,7 +52,9 @@ def _as_dict(value):
 def _person(item, prefix):
     """Prefer an authorized, human directory value; never show UUIDs in UI."""
     name = str(item.get(f"{prefix}_name") or "").strip()
-    email = str(item.get(f"{prefix}_email") or "").strip()
+    # A deleted user is no longer in the directory; the event keeps their email.
+    email = str(item.get(f"{prefix}_email")
+                or _as_dict(item.get("details")).get(f"{prefix}_email") or "").strip()
     return name or email or strings.t("audit_person_unavailable")
 
 
@@ -471,7 +474,9 @@ def screen(app):
         for item in rows[start:start + size]:
             stamp = str(item.get("created_at") or "").replace("T", " ")[:19]
             actor = _person(item, "actor")
-            target = _person(item, "target") if (item.get("target_email") or item.get("target_name")) else ""
+            target = _person(item, "target") if (
+                item.get("target_email") or item.get("target_name")
+                or _as_dict(item.get("details")).get("target_email")) else ""
             org = _organization(item)
             kind = strings.t("audit_sender_event") if item.get("_kind") == "sender" else strings.t("audit_admin_event")
             meta = [badge(f"{strings.t('audit_actor')}: {actor}", "grey")]

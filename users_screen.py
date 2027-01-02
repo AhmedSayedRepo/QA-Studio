@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import flet as ft
 import theme as T
 import auth_supabase as auth
+import dialogs
 import platform_caps
 import strings
 from ui import hover_field
@@ -324,6 +325,18 @@ def screen(app):
                      lambda: _save_inline(uid, lambda: auth.admin_revoke_access(uid)),
                      yes_label=strings.t("users_revoke_yes"), danger=True)
 
+    def _delete(uid, email):
+        def _call():
+            ok, res = auth.admin_delete_user(uid)
+            if ok:
+                app._users_expanded.discard(uid)
+            return ok, res
+        dialogs.confirm_modal(app, strings.t("users_delete_title"),
+                              strings.t("users_delete_msg", email=email),
+                              lambda: _save_inline(uid, _call),
+                              strings.t("users_delete_yes"),
+                              icon=ft.Icons.DELETE_OUTLINE)
+
     def _lifecycle(uid, email, action):
         labels = {
             "suspend": ("Suspend account", "Suspend and sign out this user from every device?", True),
@@ -616,6 +629,17 @@ def screen(app):
             ink=True, border_radius=8, padding=8,
             tooltip=(strings.t("users_tip_revoked")
                      if revoked else strings.t("users_revoke_yes")))
+        # Not for your own account, nor a Super Admin's unless you are one (the
+        # server refuses both).
+        can_delete = not is_self and (_is_super or role not in auth.SUPER_ROLES)
+        delete_btn = ft.Container(
+            ft.Icon(ft.Icons.DELETE_OUTLINE, size=18,
+                    color=(T.RED if can_delete and not busy else T.INK_3)),
+            on_click=((lambda e, x=uid, em=email: _delete(x, em))
+                      if can_delete and not busy else None),
+            ink=True, border_radius=8, padding=8,
+            tooltip=strings.t("users_delete_yes" if can_delete else
+                              "users_tip_delete_self" if is_self else "users_tip_delete_super"))
 
         if platform_caps.is_mobile():
             # Desktop's single Row packs avatar + email/status(expand) + the
@@ -643,11 +667,11 @@ def screen(app):
                 ft.Container(height=8),
                 role_or_spinner,
                 ft.Container(height=8),
-                ft.Row([ft.Container(expand=True), expand_btn, revoke_btn],
+                ft.Row([ft.Container(expand=True), expand_btn, revoke_btn, delete_btn],
                        spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ], spacing=0)
         else:
-            head = ft.Row([avatar, identity, role_or_spinner, expand_btn, revoke_btn],
+            head = ft.Row([avatar, identity, role_or_spinner, expand_btn, revoke_btn, delete_btn],
                           spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
         children = [head]

@@ -425,6 +425,7 @@ FEATURES = [
      "points": [
          "Assign a role / capabilities per user.",
          "Revoke access — it takes effect on the signed-in user within ~25s.",
+         "Delete a user for good. Revoke keeps the account; delete can't be undone.",
          "Viewers see screens read-only; only Admins see this screen.",
      ]},
     {"key": "settings", "icon": ft.Icons.SETTINGS_OUTLINED, "title": "Settings",
