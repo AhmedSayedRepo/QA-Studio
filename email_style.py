@@ -46,11 +46,10 @@ _TABLE = "<table role='presentation' width='100%' cellpadding='0' cellspacing='0
 WIDTH, WIDTH_OUTLOOK = 1040, 920
 # Outlook for Windows drops the padding of an inline element: a space on both sides stands in for it.
 _MSO_GAP = "<!--[if mso]>&nbsp;<![endif]-->"
-# The cards of cards() go two in a row on a phone. An app that drops this keeps the full rows.
-_PHONE = ("@media (max-width:600px){.cards,.cards tbody{display:block!important}.cards tr{display:contents}"
-          ".cards td.gap,.cards tr.gap,.cards td.none{display:none!important}"
-          ".cards td.card{display:inline-block!important;box-sizing:border-box;width:48%!important;"
-          "margin:0 1% 8px!important;min-height:74px}}")
+# Cards, numbers and lists wrap by themselves on a narrow screen (_flow), because many phone
+# mail apps drop <style>. An app that keeps it gets this too: the wrapped parts fill the line.
+_PHONE = ("@media (max-width:600px){.half{width:50%!important}.third{width:33.3%!important}"
+          ".whole{width:100%!important}.glass>tbody>tr>td{padding-left:16px!important;padding-right:16px!important}}")
 
 # The sections of fold(). No script: mail filters distrust an attached page that has one.
 _FOLD = ("details>summary{list-style:none;cursor:pointer;border-radius:10px;padding:8px 10px;margin:0 -10px}"
@@ -77,10 +76,12 @@ def page(rows_html, width=WIDTH, bad=False, title="QA Studio", preheader_html=""
         f"<!doctype html><html lang='en' dir='{way}'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{esc(title)}</title>"
         # In a mail client the table carries the gradient, down to the end of a short message.
-        f"<style>{GLASS['CSS']}{_PHONE}{'body::before{display:none}body>table{height:100vh}' if email else _FOLD}</style></head>"
+        f"<style>{GLASS['CSS']}{'body::before{display:none}body>table{height:100vh}' if email else _FOLD}</style>"
+        # On its own: an app that refuses the block above may still take this one.
+        f"<style>{_PHONE}</style></head>"
         f"<body class='{'bad' if bad else 'ok'}' style='margin:0;padding:0;{back};-webkit-text-size-adjust:100%'>\n"
         f"{preheader_html}"
-        f"{_TABLE} style='{back + ';' if email else ''}padding:28px 10px'><tr><td align='center' valign='top'>"
+        f"{_TABLE} style='{back + ';' if email else ''}padding:24px 6px'><tr><td align='center' valign='top'>"
         # Desktop Outlook ignores max-width: it gets a table of a fixed width around the card.
         f"<!--[if mso]><table role='presentation' width='{min(width, WIDTH_OUTLOOK)}' align='center'><tr><td><![endif]-->"
         # Fixed layout: a wide table scrolls inside its own panel, it can't push the card off a phone.
@@ -139,41 +140,58 @@ def panel(inner_html, pad="4px 12px"):
             "</td></tr></table>")
 
 
-def scroll(table_html, pad="4px 6px"):
-    """A panel whose wide table scrolls sideways on a phone."""
-    return panel(f"<div style='overflow-x:auto;-webkit-overflow-scrolling:touch'>{table_html}</div>", pad)
+def _flow(items, per_row, least, phone, css=""):
+    """Blocks side by side, per_row on a wide screen and as many as fit on a narrow one: none
+    gets narrower than `least` px. No media query, since many phone mail apps drop them."""
+    share = int(1000 / per_row) / 10
+    return ("<div style='font-size:0;text-align:center'>" + "".join(
+        f"<div class='{phone}' style='display:inline-block;vertical-align:top;width:{share}%;min-width:{least}px;{css}'>"
+        f"{item}</div>" for item in items) + "</div>")
+
+
+def _outlook_or(outlook_html, html):
+    """Outlook for Windows knows no inline-block: it gets a table, everyone else html."""
+    return f"<!--[if mso]>{outlook_html}<![endif]--><!--[if !mso]><!-->{html}<!--<![endif]-->"
 
 
 def cards(items):
     """[(label, number, colour, background)] as a card each, the number above its label,
-    in even rows. Every card is a table cell, so Outlook for Windows draws it too."""
+    in even rows; two in a row on a phone."""
     n = len(items)
+    if not n:
+        return ""
     per_row = max(4, n) if n <= 6 else -(-n // -(-n // 6))
-    gap = "<td class='gap' width='8' style='width:8px;font-size:0;line-height:0'>&nbsp;</td>"
-    out = ""
+
+    def inside(label, number, color):
+        return (f"<div style='font-size:22px;line-height:26px;font-weight:700;color:{color}'>{esc(number)}</div>"
+                f"<div style='font-size:13px;line-height:17px;font-weight:600;color:{INK2}'>{esc(label)}</div>")
+    gap = "<td width='8' style='width:8px;font-size:0;line-height:0'>&nbsp;</td>"
+    table_ = ""
     for start in range(0, n, per_row):
         if start:
-            out += (f"<tr class='gap'><td colspan='{2 * per_row - 1}' height='8' "
-                    "style='height:8px;font-size:0;line-height:8px'>&nbsp;</td></tr>")
+            table_ += (f"<tr class='gap'><td colspan='{2 * per_row - 1}' height='8' "
+                       "style='height:8px;font-size:0;line-height:8px'>&nbsp;</td></tr>")
         row = list(items[start:start + per_row])
-        out += "<tr>"
-        for i in range(per_row):
-            out += gap if i else ""
-            if i >= len(row):
-                out += f"<td class='none' width='{100 // per_row}%' style='font-size:0'>&nbsp;</td>"
-                continue
-            label, number, color, back = row[i]
-            out += (f"<td class='card' align='center' valign='middle' width='{100 // per_row}%' bgcolor='{back}' "
-                    f"style='background:{back};border:1px solid #FFFFFF;border-radius:12px;padding:12px 8px'>"
-                    f"<div style='font-size:22px;line-height:26px;font-weight:700;color:{color}'>{esc(number)}</div>"
-                    f"<div style='font-size:12.5px;line-height:17px;font-weight:600;color:{INK2}'>{esc(label)}</div></td>")
-        out += "</tr>"
-    return f"{_TABLE} class='cards' style='table-layout:fixed'>{out}</table>"
+        table_ += "<tr>" + gap.join(
+            f"<td class='card' align='center' valign='middle' width='{100 // per_row}%' bgcolor='{back}' "
+            f"style='background:{back};border:1px solid #FFFFFF;padding:12px 8px'>{inside(label, number, color)}</td>"
+            for label, number, color, back in row)
+        table_ += (gap + f"<td width='{100 // per_row}%' style='font-size:0'>&nbsp;</td>") * (per_row - len(row)) + "</tr>"
+    return _outlook_or(f"{_TABLE} style='table-layout:fixed'>{table_}</table>", _flow(
+        [f"<div style='margin:0 4px 8px;background:{back};border:1px solid #FFFFFF;border-radius:12px;padding:12px 6px'>"
+         f"{inside(label, number, color)}</div>" for label, number, color, back in items], per_row, 140, "half"))
 
 
 def metrics(cells):
-    """[(label, value, colour, note)] as a strip of numbers; six or more take two rows."""
+    """[(label, value, colour, note)] as a strip of numbers; six or more take two rows.
+    Four or more wrap on a phone."""
     per_row = len(cells) if len(cells) <= 5 else (len(cells) + 1) // 2
+
+    def inside(label, value, color, note):
+        size = 22 if len(str(value)) < 5 else 17 if len(str(value)) < 9 else 14
+        return (f"<div style='font-size:{size}px;line-height:26px;font-weight:700;color:{color}'>{esc(value)}</div>"
+                f"<div style='font-size:12px;line-height:16px;color:{INK3}'>{esc(label)}</div>"
+                + (f"<div style='font-size:12px;line-height:16px;color:{INK3}'>{esc(note)}</div>" if note else ""))
     out = ""
     for start in range(0, len(cells), max(1, per_row)):
         row = list(cells[start:start + per_row])
@@ -181,17 +199,16 @@ def metrics(cells):
         out += "<tr>"
         for i, cell in enumerate(row):
             edge = (f"border-left:1px solid {LINE};" if i else "") + (f"border-top:1px solid {LINE};" if start else "")
-            if cell is None:
-                out += f"<td style='{edge}font-size:0'>&nbsp;</td>"
-                continue
-            label, value, color, note = cell
-            size = 22 if len(str(value)) < 5 else 17 if len(str(value)) < 9 else 14
-            out += (f"<td align='center' valign='top' width='{100 // per_row}%' style='{edge}padding:12px 4px'>"
-                    f"<div style='font-size:{size}px;line-height:26px;font-weight:700;color:{color}'>{esc(value)}</div>"
-                    f"<div style='font-size:12px;color:{INK3}'>{esc(label)}</div>"
-                    + (f"<div style='font-size:11.5px;color:{INK3}'>{esc(note)}</div>" if note else "") + "</td>")
+            out += (f"<td style='{edge}font-size:0'>&nbsp;</td>" if cell is None else
+                    f"<td align='center' valign='top' width='{100 // per_row}%' style='{edge}padding:12px 4px'>"
+                    f"{inside(*cell)}</td>")
         out += "</tr>"
-    return f"{_TABLE} style='{PANEL};table-layout:fixed'>{out}</table>"
+    strip = f"{_TABLE} style='{PANEL};table-layout:fixed'>{out}</table>"
+    if len(cells) < 4:
+        return strip
+    least, phone = (120, "half") if len(cells) == 4 else (90, "third")
+    return _outlook_or(strip, panel(_flow(
+        [f"<div style='padding:8px 4px'>{inside(*cell)}</div>" for cell in cells], per_row, least, phone), "4px"))
 
 
 def section(title, inner_html, count=None, desc="", aside_html=""):
@@ -227,17 +244,37 @@ def button(text, url):
             f"font-weight:700;padding:11px 20px'>{esc(text)} &rarr;</a></td></tr></table></td></tr>")
 
 
-def table(columns, rows_html, min_width=520):
-    """[(title, align)] as a header over rows_html, in a panel that scrolls on a phone."""
-    head = "".join(f"<td align='{a}' style='padding:8px 6px;font-size:12px;font-weight:600;color:{INK3}'>{esc(t)}</td>"
-                   for t, a in columns)
-    return scroll(f"{_TABLE} style='min-width:{min_width}px'><tr>{head}</tr>{rows_html}</table>")
+def listing(columns, rows, main=50):
+    """A table whose first column is the long one (a title), taking `main` percent. On a phone
+    the other columns go under it, so none is cut off: see _flow.
+    columns: first its title, then (title, align, width%) of the others. rows: [main_html,
+    cell_html, ...], or a string, which is a line of its own (a group's name)."""
+    title, others = columns[0], columns[1:]
+
+    def line(first_html, cells, pad, top, head=""):
+        right = "".join(
+            f"<td align='{a}' valign='top' width='{w}%' style='padding:0 3px;{head or f'font-size:13px;color:{INK}'};"
+            f"word-break:break-word'>{c}</td>" for c, (_, a, w) in zip(cells, others))
+        return (f"<tr><td style='padding:{pad};{top}font-size:0'>"
+                f"<!--[if mso]>{_TABLE}><tr><td width='{main}%' valign='top'><![endif]-->"
+                f"<div class='whole' style='display:inline-block;vertical-align:top;width:{main}%;min-width:236px'>"
+                f"<div style='padding:0 3px 3px;{head or f'font-size:13px;color:{INK}'};word-break:break-word'>{first_html}</div></div>"
+                f"<!--[if mso]></td><td width='{100 - main}%' valign='top'><![endif]-->"
+                f"<div class='whole' style='display:inline-block;vertical-align:top;width:{100 - main}%;min-width:236px'>"
+                f"{_TABLE} style='table-layout:fixed'><tr>{right}</tr></table></div>"
+                "<!--[if mso]></td></tr></table><![endif]--></td></tr>")
+    border = f"border-top:1px solid {LINE};"
+    out = line(esc(title), [esc(t) for t, _, _ in others], "8px 0", "", f"font-size:12px;font-weight:600;color:{INK3}")
+    for row in rows:
+        out += (f"<tr><td style='padding:9px 3px;{border}font-size:13px;font-weight:700;color:{BRAND_INK};"
+                f"background:#E6F6FA;background:rgba(214,244,251,.55)'>{row}</td></tr>" if isinstance(row, str)
+                else line(row[0], row[1:], "9px 0", border))
+    return panel(f"{_TABLE} style='table-layout:fixed'>{out}</table>", "4px 8px")
 
 
-def cell(inner_html, align="left", color=INK, extra=""):
-    """A cell of table(). extra is more CSS."""
-    return (f"<td align='{align}' valign='top' style='padding:9px 6px;font-size:13px;color:{color};"
-            f"border-top:1px solid {LINE};{extra}'>{inner_html}</td>")
+def tint(inner_html, color=INK2, strong=False):
+    """A cell of listing() in another colour or weight."""
+    return f"<span style='color:{color}{';font-weight:700' if strong else ''}'>{inner_html}</span>"
 
 
 def footer(inner_html):

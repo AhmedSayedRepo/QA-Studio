@@ -809,16 +809,14 @@ def _tm_report_html(app, res):
     import regression as R
     tasks = res.get("tasks", [])
     cap = 150           # cut like every email's list; the attached Excel and PDF have them all
-    rows = "".join(
-        "<tr>" + S.cell(f"<a href='{S.esc(R._wi_url(app.project, t['id']))}' style='color:{S.BRAND_INK};"
-                        f"text-decoration:none'>{S.esc(t['id'])}</a>", extra="white-space:nowrap;font-weight:600")
-        + S.cell(S.esc(t["title"]) or "—", extra="word-break:break-word;font-weight:600")
-        + S.cell(S.esc(t.get("parent_title")) or "—", color=S.INK2, extra="word-break:break-word")
-        + S.cell(S.esc(t["state"]), color=S.INK2)
-        + S.cell(f"{t['original_estimate']:g}", "right")
-        + S.cell(f"{t['completed_work']:g}", "right", extra="font-weight:700") + "</tr>" for t in tasks[:cap])
-    listing = S.table([("Task", "left"), ("Title", "left"), ("Story", "left"), ("State", "left"),
-                       ("Est.", "right"), ("Completed", "right")], rows, 540)
+    rows = [[f"<div style='font-weight:600'>{S.esc(t['title']) or '—'}</div><div style='font-size:12.5px;color:{S.INK2};"
+             f"margin-top:2px'><a href='{S.esc(R._wi_url(app.project, t['id']))}' style='color:{S.BRAND_INK};"
+             f"text-decoration:none'>{S.esc(t['id'])}</a>"
+             + (f" &middot; {S.esc(t['parent_title'])}" if t.get("parent_title") else "") + "</div>",
+             S.tint(S.esc(t["state"])), f"{t['original_estimate']:g}", S.tint(f"{t['completed_work']:g}", S.INK, True)]
+            for t in tasks[:cap]]
+    listing = S.listing(["Task and its story", ("State", "left", 42), ("Est.", "right", 24),
+                         ("Completed", "right", 34)], rows)
     kind = "Task Workload Report"
     footer = E.email_footer_html(logo=20) + "<div>The full report is attached as Excel and PDF.</div>"
     return S.page(

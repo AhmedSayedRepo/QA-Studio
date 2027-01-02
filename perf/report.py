@@ -40,20 +40,19 @@ def _numbers(result: PerfResult):
 
 
 def _request_rows(result: PerfResult):
-    rows = ""
+    rows = []
     for rs in (result.per_request or []):
         bad = S.RED if rs.errors else S.INK2
         # break-all lets a long query-string URL wrap instead of widening the table.
-        rows += ("<tr>" + S.cell(_esc(_mask_secrets(rs.label)), extra="font-weight:600;word-break:break-all")
-                 + S.cell(_esc(rs.samples), "right", S.INK2) + S.cell(_esc(rs.errors), "right", bad)
-                 + S.cell(f"{rs.error_rate * 100:.1f}%", "right", bad)
-                 + S.cell(f"{rs.avg_ms:.0f}", "right", S.INK2) + S.cell(f"{rs.min_ms:.0f}", "right", S.INK2)
-                 + S.cell(f"{rs.p95_ms:.0f}", "right", extra="font-weight:700")
-                 + S.cell(f"{rs.max_ms:.0f}", "right", S.INK2) + "</tr>")
+        rows.append([f"<div style='font-weight:600;word-break:break-all'>{_esc(_mask_secrets(rs.label))}</div>",
+                     S.tint(_esc(rs.samples)), S.tint(f"{_esc(rs.errors)}<br>{rs.error_rate * 100:.1f}%", bad),
+                     S.tint(f"{rs.avg_ms:.0f}"), S.tint(f"{rs.min_ms:.0f}"),
+                     S.tint(f"{rs.p95_ms:.0f}", S.INK, True), S.tint(f"{rs.max_ms:.0f}")])
     if not rows:
         return S.panel(f"<div style='font-size:13px;color:{S.INK3}'>No per-request breakdown available.</div>", "14px 16px")
-    return S.table([("Request", "left")] + [(h, "right") for h in (
-        "Samples", "Errors", "Err %", "Avg ms", "Min ms", "p95 ms", "Max ms")], rows, 620)
+    # The times are in milliseconds (the section says so).
+    return S.listing(["Request", ("Calls", "right", 18), ("Errors", "right", 19), ("Avg", "right", 15),
+                      ("Min", "right", 14), ("p95", "right", 17), ("Max", "right", 17)], rows, 46)
 
 
 def _verdict(result: PerfResult, profile: LoadProfile):
@@ -153,13 +152,11 @@ def _failures_section(result: PerfResult):
     fails = result.failures or []
     if not fails:
         return ""
-    rows = "".join(
-        "<tr>" + S.cell(_esc(_mask_secrets(fg.label)), extra="font-weight:600;word-break:break-all")
-        + S.cell(_esc(fg.code or "—"), "center", S.RED, "font-weight:700")
-        + S.cell(_esc(_mask_secrets(explain(fg))), color=S.INK2, extra="word-break:break-word")
-        + S.cell(_esc(fg.count), "right", extra="font-weight:700") + "</tr>" for fg in fails)
-    return S.section("Why requests failed", S.table(
-        [("Request", "left"), ("Code", "center"), ("Reason", "left"), ("Count", "right")], rows, 480),
+    rows = [[f"<div style='font-weight:600;word-break:break-all'>{_esc(_mask_secrets(fg.label))}</div>"
+             f"<div style='color:{S.INK2};margin-top:2px'>{_esc(_mask_secrets(explain(fg)))}</div>",
+             S.tint(_esc(fg.code or "—"), S.RED, True), S.tint(_esc(fg.count), S.INK, True)] for fg in fails]
+    return S.section("Why requests failed", S.listing(
+        ["Request and reason", ("Code", "left", 60), ("Count", "right", 40)], rows, 70),
         sum(f.count for f in fails))
 
 
@@ -218,7 +215,8 @@ def render_html(result: PerfResult, profile: Optional[LoadProfile] = None,
         f"<tr><td style='padding:14px 28px 0'>{_numbers(result)}"
         f"<div style='font-size:12.5px;color:{S.INK3};margin-top:8px;line-height:1.6'>{load_line}</div></td></tr>"
         + _explained(result) + S.section("Response times", _pctile_bars(result)) + _timeline(result)
-        + S.section("Requests", _request_rows(result), len(result.per_request or []))
+        + S.section("Requests", _request_rows(result), len(result.per_request or []),
+                    "Times are in milliseconds.")
         + _failures_section(result) + S.section("Reading this report", _glossary()) + S.footer(footer),
         bad=result.threshold_pass is False, title="QA Studio — Performance report", email=email)
 

@@ -122,11 +122,33 @@ class Outlook(unittest.TestCase):
         self.assertEqual(S.pill("Done").count("<!--[if mso]>&nbsp;<![endif]-->"), 2)
 
 
+class Phone(unittest.TestCase):
+    """Many phone mail apps drop <style>, so a narrow screen can't depend on a media query."""
+
+    def test_nothing_is_wider_than_a_phone_without_the_style_block(self):
+        for name, h in emails().items():
+            bare = re.sub(r"<style>.*?</style>|<!--\[if mso\]>.*?<!\[endif\]-->", "", h, flags=re.S)
+            with self.subTest(name):
+                # 276 is what a 360 px phone leaves inside a panel.
+                self.assertLessEqual(max([0] + [int(n) for n in re.findall(r"min-width:(\d+)px", bare)]), 276)
+                self.assertNotIn("overflow-x", bare)
+
+    def test_cards_and_numbers_never_get_squeezed(self):
+        h = S.cards([("Ready for Release", i, S.INK, S.GREY_SOFT) for i in range(9)])
+        self.assertEqual(h.split("<!--[if !mso]>")[1].count("min-width:140px"), 9)
+        self.assertEqual(S.metrics([("A", 1, S.INK, "")] * 4).count("min-width:120px"), 4)
+
+    def test_a_list_keeps_every_column(self):
+        h = S.listing(["Story", ("Cases", "right", 40), ("Status", "left", 60)], ["Group", ["a", "b", "c"]])
+        self.assertEqual(h.count("min-width:236px"), 4)
+        self.assertEqual([x for x in re.findall(r">(\w+)<", h)], ["Story", "Cases", "Status", "Group", "a", "b", "c"])
+
+
 class Metrics(unittest.TestCase):
     def test_many_numbers_wrap_so_a_phone_can_show_them(self):
-        rows = [r.count("<td") for r in S.metrics([("L%d" % i, i, S.INK, "") for i in range(7)]).split("<tr>")[1:]]
+        rows = [r.count("<td") for r in S.metrics([("L%d" % i, i, S.INK, "") for i in range(7)]).split("<![endif]")[0].split("<tr>")[1:]]
         self.assertEqual(rows, [4, 4])
-        self.assertEqual(S.metrics([("A", 1, S.INK, "")] * 5).count("<tr>"), 1)
+        self.assertEqual(S.metrics([("A", 1, S.INK, "")] * 5).split("<![endif]")[0].count("<tr>"), 1)
 
     def test_exported_performance_page_keeps_the_page_background(self):
         res = PerfResult(scenario_id="s", target="jmeter", samples=1, errors=0, p50_ms=1, p90_ms=1, p95_ms=1,

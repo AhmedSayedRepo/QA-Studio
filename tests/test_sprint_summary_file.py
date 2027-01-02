@@ -71,7 +71,8 @@ class Sending(unittest.TestCase):
         seen = self.send(data())
         self.assertRegex(seen["names"][0], r"^Sprint_Summary_Demo_release_7_\d{4}-\d\d-\d\d\.html$")
         self.assertIn("Story number 384.", seen["pages"][0])
-        self.assertIn("and 235 more, see the attached file", seen["html"])
+        self.assertIn("and 335 more, see the attached file", seen["html"])
+        self.assertLess(len(seen["html"].encode()), 102 * 1024)     # Gmail cuts a longer one
         self.assertFalse(os.path.exists(seen["paths"][0]))      # nothing stays behind
 
     def test_an_arabic_name_stays_readable(self):

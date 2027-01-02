@@ -7130,7 +7130,7 @@ def build_automation_report_email(target, summary, stats, project_dir=None, git_
         preheader_html=_automation_preheader(word, stats))
 
 
-def _sprint_item_cell(title, ident, url):
+def _sprint_item(title, ident, url):
     """A story or a bug: its title, and its id under it, both links when there is a url."""
     S = email_style
     way, side = ("rtl", "right") if _starts_rtl(title) else ("ltr", "left")
@@ -7138,20 +7138,18 @@ def _sprint_item_cell(title, ident, url):
     if url:
         title = f"<a href='{S.esc(url)}' style='color:{S.INK};text-decoration:none'>{title}</a>"
         ident = f"<a href='{S.esc(url)}' style='color:{S.BRAND_INK};text-decoration:none'>{ident} &rarr;</a>"
-    return S.cell(
-        f"<div dir='{way}' style='font-weight:600;direction:{way};text-align:{side}'>{title}</div>"
-        f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>{ident}</div>", extra="word-break:break-word")
+    return (f"<div dir='{way}' style='font-weight:600;direction:{way};text-align:{side}'>{title}</div>"
+            f"<div style='font-size:12.5px;color:{S.INK3};margin-top:2px'>{ident}</div>")
 
 
-def _sprint_state_cell(state):
-    S = email_style
-    return S.cell(S.pill(state, *email_style.status_colors(state)) if state else "", "right", extra="white-space:nowrap")
+def _sprint_state(state):
+    return email_style.pill(state, *email_style.status_colors(state)) if state else ""
 
 
 def _sprint_stories_table(data, stories):
     S = email_style
     proj, org = data.get("project", ""), data.get("org", AZURE_ORG)
-    rows = ""
+    rows = []
     for s in stories:
         sid = s.get("id", "")
         # data["url_map"] (non-Azure: Jira issue links) wins; the dev.azure.com
@@ -7159,11 +7157,11 @@ def _sprint_stories_table(data, stories):
         wi = ((data.get("url_map") or {}).get(str(sid))
               or (f"https://dev.azure.com/{org}/{proj}/_workitems/edit/{sid}"
                   if (org and proj and sid and not data.get("url_map")) else ""))
-        rows += ("<tr>" + _sprint_item_cell(s.get("title", ""), sid, wi)
-            + S.cell(S.esc(s.get("assigned_to") or "Unassigned"), color=S.INK2 if s.get("assigned_to") else S.INK3)
-            + S.cell(int(s.get("test_cases", 0) or 0), "right")
-            + _sprint_state_cell(str(s.get("state", ""))) + "</tr>")
-    return S.table([("Story", "left"), ("Assigned", "left"), ("Test cases", "right"), ("Status", "right")], rows, 480)
+        who = s.get("assigned_to")
+        rows.append([_sprint_item(s.get("title", ""), sid, wi),
+                     S.tint(S.esc(who or "Unassigned"), S.INK2 if who else S.INK3),
+                     int(s.get("test_cases", 0) or 0), _sprint_state(str(s.get("state", "")))])
+    return S.listing(["Story", ("Assigned", "left", 38), ("Test cases", "right", 22), ("Status", "right", 40)], rows)
 
 
 def _sprint_summary_parts(data):
@@ -7190,12 +7188,13 @@ def build_sprint_summary_email(data, attached=False):
     stories = data.get("stories", [])
     top, cards, footer = _sprint_summary_parts(data)
     sections = S.section("Status breakdown", cards) if cards else ""
-    # Cut like every email's list: a big sprint has hundreds of stories, and some
-    # inboxes clip long mail. The attached page shows them all.
+    # Cut: Gmail shows no more than 102 KB of a mail, about 55 stories. The attached page
+    # has them all; without it the email carries more, like every email's list.
+    cap = 50 if attached else 150
     if stories:
         sections += S.section(
-            "Stories", _sprint_stories_table(data, stories[:150])
-            + S.more(len(stories) - 150, "see the attached file" if attached
+            "Stories", _sprint_stories_table(data, stories[:cap])
+            + S.more(len(stories) - cap, "see the attached file" if attached
                      else "see the full list in the Sprint Report screen"), len(stories),
             "The attached file opens in your browser and lists every story by status, "
             "in sections you can open and close." if attached else "")
@@ -7227,9 +7226,9 @@ def build_sprint_summary_page(data):
         body += S.fold(S.pill(state or "No status", *email_style.status_colors(state)),
                        _sprint_stories_table(data, items), len(items), opened)
     if bugs:
-        rows = "".join("<tr>" + _sprint_item_cell(b.get("title", ""), b.get("id", ""), b.get("url", ""))
-                       + _sprint_state_cell(str(b.get("state", ""))) + "</tr>" for b in bugs)
-        body += S.fold("Bugs", S.table([("Bug", "left"), ("Status", "right")], rows, 320), len(bugs), opened)
+        rows = [[_sprint_item(b.get("title", ""), b.get("id", ""), b.get("url", "")),
+                 _sprint_state(str(b.get("state", "")))] for b in bugs]
+        body += S.fold("Bugs", S.listing(["Bug", ("Status", "right", 100)], rows, 70), len(bugs), opened)
     return S.page(top + body + footer, title=f"Sprint summary \u2014 {data.get('plan_name', '')}", email=False)
 
 
@@ -7545,16 +7544,15 @@ def build_ai_usage_email(report):
     S = email_style
     t = report.get("totals", {})
     rows = report.get("rows", [])
-    body = "".join(
-        "<tr>" + S.cell(S.esc(r.get("date_range", r["date"])), color=S.INK2) + S.cell(S.esc(r["user"]), extra="font-weight:600")
-        + S.cell(S.esc(r["provider"]), color=S.INK2) + S.cell(S.esc(r["model"]), color=S.INK2)
-        + S.cell(S.esc(r.get("module") or "Other"), color=S.INK2)
-        + "".join(S.cell(f"{r[k]:,}", "right") for k in ("calls", "input_tokens", "output_tokens"))
-        + S.cell(f"${r['cost_usd']:.4f}" if r["cost_usd"] is not None else "&mdash;", "right", S.GREEN, "font-weight:700")
-        + "</tr>" for r in rows[:200])
+    body = [[f"<b>{S.esc(r['user'])}</b><div style='font-size:12.5px;color:{S.INK2};margin-top:2px'>"
+             f"{S.esc(r.get('date_range', r['date']))} &middot; {S.esc(r['provider'])} &middot; {S.esc(r['model'])}"
+             f" &middot; {S.esc(r.get('module') or 'Other')}</div>",
+             *(f"{r[k]:,}" for k in ("calls", "input_tokens", "output_tokens")),
+             S.tint(f"${r['cost_usd']:.4f}" if r["cost_usd"] is not None else "&mdash;", S.GREEN, True)]
+            for r in rows[:200]]
     if rows:
-        listing = S.table([(h, "left") for h in ("Date", "User", "Provider", "Model", "Module")]
-                          + [(h, "right") for h in ("Calls", "In", "Out", "Cost")], body, 760) + S.more(
+        listing = S.listing(["User and model", ("Calls", "right", 18), ("In", "right", 29), ("Out", "right", 26),
+                             ("Cost", "right", 27)], body) + S.more(
             len(rows) - 200, "export the report from QA Studio for the full list")
     else:
         listing = S.panel(f"<div style='font-size:13px;color:{S.INK3}'>No AI usage recorded in this range.</div>", "14px 16px")

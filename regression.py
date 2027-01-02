@@ -1398,33 +1398,27 @@ def _plan_html(d):
 
     def _story_row(r):
         bg, fg, lab = _email_pri(r["priority"])
-        return ("<tr>" + S.cell(
-            f"<a href='{S.esc(_wi_url(d['project'], r['id'], d))}' style='color:{S.BRAND_INK};text-decoration:none'>"
-            f"{S.esc(r['id'])}</a>", extra="white-space:nowrap;font-weight:600")
-            + S.cell(S.esc(r["title"]) or "—", extra="word-break:break-word")
-            + S.cell(S.pill(lab, fg, bg), "center")
-            + (S.cell(S.esc(r["cases"]), "right", S.INK2) if show_cases else "")
-            + S.cell(S.esc(r["hours"]), "right", extra="font-weight:700")
-            + S.cell(_who(r.get("assignee", ""), 22)) + "</tr>")
+        return [f"<div style='font-weight:600'>{S.esc(r['title']) or '—'}</div>"
+                f"<a href='{S.esc(_wi_url(d['project'], r['id'], d))}' style='font-size:12.5px;color:{S.BRAND_INK};"
+                f"text-decoration:none'>{S.esc(r['id'])}</a>", S.pill(lab, fg, bg),
+                *([S.tint(S.esc(r["cases"]))] if show_cases else []),
+                S.tint(S.esc(r["hours"]), S.INK, True), _who(r.get("assignee", ""), 22)]
 
     groups = _ODh()
     for r in d["stories"]:
         groups.setdefault((r.get("feature_id"), r.get("feature_name") or "No Feature"), []).append(r)
     # Cut like every email's list: a big plan has hundreds of stories. The app and
     # the attached document show them all. A feature is never shown without a story.
-    cap, shown, rows = 150, 0, ""
+    cap, shown, rows = 150, 0, []
     for (fid, fname), group in groups.items():
         if shown >= cap:
             break
-        rows += (f"<tr><td colspan='{6 if show_cases else 5}' style='padding:9px 6px;border-top:1px solid {S.LINE};"
-                 f"font-size:12.5px;font-weight:700;color:{S.BRAND_INK};background:#E6F6FA;background:rgba(214,244,251,.55)'>"
-                 f"{f'[{S.esc(fid)}] ' if fid else ''}{S.esc(fname)}</td></tr>")
-        for r in group[:cap - shown]:
-            rows += _story_row(r)
+        rows.append(f"{f'[{S.esc(fid)}] ' if fid else ''}{S.esc(fname)}")
+        rows += [_story_row(r) for r in group[:cap - shown]]
         shown += len(group[:cap - shown])
-    stories = S.table([("Story", "left"), ("Title", "left"), ("Priority", "center")]
-                      + ([("Cases", "right")] if show_cases else [])
-                      + [("Hours", "right"), ("Assignee", "left")], rows, 540)
+    stories = S.listing(["Story"] + ([("Priority", "left", 24), ("Cases", "right", 18), ("Hours", "right", 18),
+                                      ("Assignee", "left", 40)] if show_cases else
+                                     [("Priority", "left", 27), ("Hours", "right", 20), ("Assignee", "left", 53)]), rows)
 
     team = ""
     wl = d.get("workload", [])
