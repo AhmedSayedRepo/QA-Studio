@@ -1117,7 +1117,7 @@ def open_sprint_summary(app):
                 _rows = -(-_n_cards // ((816 + 10) // (_MIN_W + 10)))
                 _per_row = -(-_n_cards // _rows)
                 _card_w = (816 - 10 * (_per_row - 1)) / _per_row
-                if _rows == 1:
+                if _n_cards < 4:            # a few cards don't grow into banners
                     _card_w = min(_MAX_W, _card_w)
             def _status_card(label, count, fg, width):
                 _on = (_flt == label)
@@ -1180,14 +1180,15 @@ def open_sprint_summary(app):
             # AI Usage's own results table — so columns keep their natural
             # size and a phone just scrolls sideways to see the rest,
             # instead of every column being squeezed to fit.
-            # STORY fills the remaining width on desktop so the table spans the
-            # dialog instead of leaving a wide gap and ellipsizing titles; phones
-            # keep the narrow fixed width + horizontal scroll (wrapper below).
-            _COL_STORY = 200 if platform_caps.is_mobile() else 420
+            # STORY takes what the other columns leave on desktop, so the table ends
+            # where the cards above it end; phones keep the narrow fixed width +
+            # horizontal scroll (wrapper below).
+            _m_table = platform_caps.is_mobile()
+            _COL_STORY = dict(width=200) if _m_table else dict(expand=True)
             _COL_ASSIGNED, _COL_TC, _COL_STATE, _COL_DEL = 118, 54, 110, 34
             table_header = ft.Row([
                 ft.Container(ft.Text(strings.t("mdl_col_story"), size=10, weight=ft.FontWeight.BOLD,
-                                     color=T.INK_3), width=_COL_STORY),
+                                     color=T.INK_3), **_COL_STORY),
                 ft.Container(ft.Text(strings.t("mdl_col_assigned"), size=10, weight=ft.FontWeight.BOLD,
                                      color=T.INK_3), width=_COL_ASSIGNED),
                 ft.Container(ft.Text(strings.t("mdl_col_tc"), size=10, weight=ft.FontWeight.BOLD,
@@ -1237,7 +1238,7 @@ def open_sprint_summary(app):
                                     text_align=(ft.TextAlign.RIGHT if rtl else ft.TextAlign.LEFT),
                                     max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
                             id_link,
-                        ], spacing=2, width=_COL_STORY),
+                        ], spacing=2, **_COL_STORY),
                         assigned_cell,
                         ft.Container(badge(f"{s['test_cases']} TC", "grey"),
                                     width=_COL_TC, alignment=ft.Alignment.CENTER),
@@ -1460,8 +1461,10 @@ def open_sprint_summary(app):
                                             bgcolor=T.CARD_2,
                                             border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER))),
                                 ft.Column(story_rows, spacing=0, scroll=ft.ScrollMode.AUTO,
-                                         height=240),
-                             ], spacing=0, tight=True)], scroll=ft.ScrollMode.AUTO),
+                                         height=240, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                             ], spacing=0, tight=True, expand=not _m_table,
+                                horizontal_alignment=(None if _m_table else ft.CrossAxisAlignment.STRETCH))],
+                           scroll=(ft.ScrollMode.AUTO if _m_table else None)),
                     bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER),
                     border_radius=T.R, padding=ft.Padding.symmetric(vertical=2, horizontal=4),
                     clip_behavior=ft.ClipBehavior.HARD_EDGE),

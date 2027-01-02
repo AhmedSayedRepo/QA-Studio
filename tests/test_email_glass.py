@@ -135,12 +135,14 @@ class Phone(unittest.TestCase):
 
     def test_cards_and_numbers_never_get_squeezed(self):
         h = S.cards([("Ready for Release", i, S.INK, S.GREY_SOFT) for i in range(9)])
-        self.assertEqual(h.split("<!--[if !mso]>")[1].count("min-width:140px"), 9)
-        self.assertEqual(S.metrics([("A", 1, S.INK, "")] * 4).count("min-width:120px"), 4)
+        self.assertEqual(h.split("<!--[if !mso]>")[1].count("width:50.0%;max-width:196px"), 9)
+        self.assertEqual(S.metrics([("A", 1, S.INK, "")] * 4).count("width:50.0%;"), 4)
 
     def test_a_list_keeps_every_column(self):
         h = S.listing(["Story", ("Cases", "right", 40), ("Status", "left", 60)], ["Group", ["a", "b", "c"]])
-        self.assertEqual(h.count("min-width:236px"), 4)
+        self.assertEqual(h.count("max-width:100%"), 2)         # the titles shrink to a phone's width
+        # Gmail drops flex-wrap, and with other providers' accounts calc() too.
+        self.assertNotRegex(h, r"flex|calc")
         self.assertEqual([x for x in re.findall(r">(\w+)<", h)], ["Story", "Cases", "Status", "Group", "a", "b", "c"])
 
 
