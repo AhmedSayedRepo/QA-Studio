@@ -1,8 +1,8 @@
 """One look for every Excel file QA Studio exports or attaches to an email, in the
 colours of its emails and reports (email_style).
 
-Only the look: no function here writes, moves or renames a value, because people and
-other tools read these sheets by their cells. openpyxl is imported when it is used,
+Only the look: except save_list, no function here writes, moves or renames a value,
+because people and other tools read these sheets by their cells. openpyxl is imported when it is used,
 like in the exporters, so the app starts without it.
 """
 import email_style as S
@@ -11,6 +11,7 @@ import strings
 FONT = "Segoe UI"
 SIZE = 10
 NUMBER, HOURS, MONEY = "#,##0", "#,##0.0#", "#,##0.0000"
+DATE = "yyyy-mm-dd hh:mm"
 # No amber: on a small filled cell it reads as orange.
 PRIORITY = {1: (S.RED, S.RED_SOFT), 2: ("#6D43C9", "#EDE7FB"), 3: (S.INK2, "#E4E8F0"), 4: (S.GREEN, S.GREEN_SOFT)}
 
@@ -155,3 +156,48 @@ def finish(ws, header_row, last_row, limits):
     ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
     ws.print_title_rows = f"{header_row}:{header_row}"
     ws.oddFooter.center.text = "&P / &N"
+
+
+def utc(stamp):
+    """An ISO time as the date Excel can sort and filter, in UTC; any other text as it is."""
+    from datetime import datetime, timezone
+    try:
+        when = datetime.fromisoformat(str(stamp or "").replace("Z", "+00:00"))
+    except ValueError:
+        return str(stamp)
+    if when.tzinfo:
+        when = when.astimezone(timezone.utc)
+    return when.replace(tzinfo=None, microsecond=0)
+
+
+def save_list(path, title, columns, rows, chips=None):
+    """A workbook of one plain list. columns: [(heading, kind, (narrowest, widest))];
+    chips: {column: function that gives the colours of a value, or None}."""
+    from datetime import datetime
+    from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    import engine as E
+    wb = Workbook()
+    ws = wb.active
+    ws.title = title
+    start(ws)
+    kinds = [kind for _, kind, _ in columns]
+    for c, (name, _, _) in enumerate(columns, 1):
+        ws.cell(1, c, name)
+    header(ws, 1, kinds)
+    for r, row in enumerate(rows, 2):
+        for c, value in enumerate(row, 1):
+            # Excel can't hold control characters, and no one sees them in a name.
+            ws.cell(r, c, ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value)
+        body(ws, r, kinds)
+        for c, value in enumerate(row, 1):
+            if isinstance(value, datetime):
+                ws.cell(r, c).number_format = DATE
+        for c, colors in (chips or {}).items():
+            pair = colors(ws.cell(r, c).value)
+            if pair:
+                chip(ws.cell(r, c), pair)
+    finish(ws, 1, len(rows) + 1, [limits for _, _, limits in columns])
+    E.xlsx_literal_strings(wb)          # names are self-chosen: they must never become formulas
+    wb.save(path)
+    return path

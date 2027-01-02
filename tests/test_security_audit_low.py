@@ -35,11 +35,20 @@ class SpreadsheetFormulas(unittest.TestCase):
         self.assertEqual(ws["A1"].value, "=HYPERLINK(\"http://x\",\"y\")")
         self.assertEqual(ws["A2"].value, "plain")
 
-    def test_csv_values_are_neutralized(self):
+    def test_exported_names_never_run_as_formulas(self):
+        import tempfile
+        import openpyxl
+        import orgs_screen
         import users_screen
-        for bad in ("=1+1", "+cmd", "-2", "@SUM(A1)", "\tx", "\rx"):
-            self.assertTrue(users_screen._csv_safe(bad).startswith("'"), bad)
-        self.assertEqual(users_screen._csv_safe("alice"), "alice")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "x.xlsx")
+            for bad in ("=1+1", "+cmd", "-2", "@SUM(A1)"):
+                for cell, save in (("B2", lambda: users_screen.export_users_xlsx([{"name": bad}], path)),
+                                   ("C2", lambda: orgs_screen.export_audit_xlsx([{"org_id": "1"}], {"1": bad}, path))):
+                    save()
+                    book = openpyxl.load_workbook(path)
+                    self.assertEqual((book.active[cell].value, book.active[cell].data_type), (bad, "s"))
+                    book.close()
 
 
 class PdfMarkupEscaping(unittest.TestCase):

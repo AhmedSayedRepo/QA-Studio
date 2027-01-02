@@ -10,7 +10,6 @@ Function (it holds the service_role key). See ADMIN_USERS_SETUP.md to deploy it.
 """
 import threading
 import re
-import csv
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -22,11 +21,18 @@ import strings
 from ui import hover_field
 
 
-def _csv_safe(value):
-    """Prefix a CSV cell that a spreadsheet would run as a formula with '."""
-    if isinstance(value, str) and value.lstrip(" ").startswith(("=", "+", "-", "@", "\t", "\r")):
-        return "'" + value
-    return value
+def export_users_xlsx(users, path):
+    """The users of the list as an Excel file."""
+    import excel_style as X
+    import email_style as S
+    fields = ("email", "name", "org_id", "role", "status", "confirmed")
+    times = ("last_sign_in_at", "access_expires_at", "created_at")
+    return X.save_list(path, "Users", [
+        ("Email", "text", (26, 44)), ("Name", "text", (20, 36)), ("Organization", "text", (18, 42)), ("Role", "center", (12, 18)),
+        ("Status", "center", (14, 20)), ("Confirmed", "center", (14, 16)), ("Last sign-in (UTC)", "center", (22, 24)),
+        ("Access expires (UTC)", "center", (24, 26)), ("Created (UTC)", "center", (20, 24))],
+        [[u.get(k, "") for k in fields] + [X.utc(u[k]) if u.get(k) else "" for k in times] for u in users],
+        chips={5: lambda v: {"active": (S.GREEN, S.GREEN_SOFT), "suspended": (S.RED, S.RED_SOFT)}.get(v)})
 
 
 _ROLES = ["Viewer", "Member", "Admin"]
@@ -764,7 +770,7 @@ def screen(app):
             _refresh_list()
         return _change
 
-    def _export_csv(e=None):
+    def _export_excel(e=None):
         rows, _, _, _ = _compute()
         if not rows:
             app._toast("No users match the current filters.")
@@ -773,15 +779,7 @@ def screen(app):
             try:
                 out_dir = os.path.join(platform_caps.export_base_dir(), "QA Studio", "User Exports")
                 os.makedirs(out_dir, exist_ok=True)
-                path = os.path.join(out_dir, f"Users_{datetime.now():%Y%m%d-%H%M%S}.csv")
-                with open(path, "w", newline="", encoding="utf-8-sig") as f:
-                    writer = csv.DictWriter(f, fieldnames=["email", "name", "organization", "role", "status", "confirmed", "last_sign_in_at", "access_expires_at", "created_at"])
-                    writer.writeheader()
-                    for u in rows:
-                        row = {k: u.get(k, "") for k in writer.fieldnames} | {"organization": u.get("org_id", "")}
-                        # Names are self-chosen: a cell that starts with = + - @
-                        # would run as a formula in Excel, so it is kept as text.
-                        writer.writerow({k: _csv_safe(v) for k, v in row.items()})
+                path = export_users_xlsx(rows, os.path.join(out_dir, f"Users_{datetime.now():%Y%m%d-%H%M%S}.xlsx"))
                 app.ui_safe(lambda: app._toast(f"User export saved: {path}"))
                 if not platform_caps.is_mobile():
                     platform_caps.open_folder(out_dir)
@@ -1119,16 +1117,16 @@ def screen(app):
             seat_label,
             ft.Container(height=4),
             ft.Row([
-                ghost_btn(strings.t("users_export_csv"), icon=ft.Icons.DOWNLOAD,
-                          on_click=_export_csv, tooltip=strings.t("users_tip_export_csv")),
+                ghost_btn(strings.t("users_export_excel"), icon=ft.Icons.DOWNLOAD,
+                          on_click=_export_excel, tooltip=strings.t("users_tip_export_excel")),
                 ghost_btn(strings.t("users_signout_filtered"), icon=ft.Icons.LOGOUT,
                           on_click=_bulk_signout, tooltip=strings.t("users_tip_signout_filtered")),
             ], spacing=8, wrap=True),
         ], spacing=0)
         if _mobile else ft.Row([
             seat_label,
-            ghost_btn(strings.t("users_export_csv"), icon=ft.Icons.DOWNLOAD, on_click=_export_csv,
-                      tooltip=strings.t("users_tip_export_csv")),
+            ghost_btn(strings.t("users_export_excel"), icon=ft.Icons.DOWNLOAD, on_click=_export_excel,
+                      tooltip=strings.t("users_tip_export_excel")),
             ghost_btn(strings.t("users_signout_filtered"), icon=ft.Icons.LOGOUT, on_click=_bulk_signout,
                       tooltip=strings.t("users_tip_signout_filtered")),
         ], spacing=8)

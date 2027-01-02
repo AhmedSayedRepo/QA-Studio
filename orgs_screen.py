@@ -9,7 +9,6 @@ Global organization creation/deletion is SuperAdmin-only. Organization Managers
 can manage the profile, projects and teams of the organization in their verified
 JWT claim. Server-side functions repeat that tenant boundary.
 """
-import csv
 import json
 import os
 import threading
@@ -253,8 +252,21 @@ def _load_tenant_overview(app, org_id, force=False):
     threading.Thread(target=_work, daemon=True).start()
 
 
+def export_audit_xlsx(rows, org_names, path):
+    """Rows of the sender audit as an Excel file. org_names: {organization id: name}."""
+    import excel_style as X
+    import email_style as S
+    return X.save_list(path, "Sender audit", [
+        ("Time (UTC)", "center", (20, 22)), ("Organization ID", "text", (20, 42)), ("Organization", "text", (20, 36)),
+        ("User email", "text", (26, 44)), ("User ID", "text", (20, 42)), ("Event", "center", (26, 34)), ("Details", "text", (30, 70))],
+        [[X.utc(r["created_at"]) if r.get("created_at") else "", str(r.get("org_id") or ""),
+          org_names.get(str(r.get("org_id") or ""), str(r.get("org_id") or "")), r.get("actor_email") or "", r.get("actor_id") or "",
+          r.get("event") or "", json.dumps(r["details"], ensure_ascii=False) if r.get("details") else ""] for r in rows],
+        chips={6: lambda v: {"email_test_succeeded": (S.GREEN, S.GREEN_SOFT), "email_test_failed": (S.RED, S.RED_SOFT)}.get(v)})
+
+
 def _export_sender_audit(app):
-    """Write exactly the rows currently shown by the audit filters to CSV."""
+    """Write exactly the rows currently shown by the audit filters to Excel."""
     rows = list(getattr(app, "_sender_audit_rows", None) or [])
     if not rows:
         app._toast(strings.t("org_audit_export_empty"))
@@ -268,23 +280,8 @@ def _export_sender_audit(app):
             out_dir = os.path.join(pc.export_base_dir(), "QA Studio", "Organization Audits")
             os.makedirs(out_dir, exist_ok=True)
             from datetime import datetime
-            path = os.path.join(out_dir, f"SenderAudit_{datetime.now():%Y%m%d-%H%M%S}.csv")
-            with open(path, "w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.DictWriter(f, fieldnames=[
-                    "timestamp_utc", "organization_id", "organization_name", "actor_email",
-                    "actor_id", "event", "details"])
-                writer.writeheader()
-                for row in rows:
-                    oid = str(row.get("org_id") or "")
-                    writer.writerow({
-                        "timestamp_utc": row.get("created_at") or "",
-                        "organization_id": oid,
-                        "organization_name": org_names.get(oid, oid),
-                        "actor_email": row.get("actor_email") or "",
-                        "actor_id": row.get("actor_id") or "",
-                        "event": row.get("event") or "",
-                        "details": json.dumps(row.get("details") or {}, ensure_ascii=False),
-                    })
+            path = export_audit_xlsx(rows, org_names, os.path.join(
+                out_dir, f"SenderAudit_{datetime.now():%Y%m%d-%H%M%S}.xlsx"))
             if pc.is_mobile():
                 app.ui_safe(lambda: app._mobile_download_popup(
                     path, strings.t("org_audit_exported", path=path)))
@@ -824,7 +821,7 @@ def screen(app):
         except Exception:
             pass
 
-    audit_export_btn = ghost_btn(strings.t("org_audit_export_csv"), icon=ft.Icons.DOWNLOAD,
+    audit_export_btn = ghost_btn(strings.t("org_audit_export_excel"), icon=ft.Icons.DOWNLOAD,
                                  on_click=lambda e: _export_sender_audit(app),
                                  disabled=not bool(app._sender_audit_rows),
                                  tooltip=strings.t("tenant_tip_audit_export"))

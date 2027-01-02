@@ -1,9 +1,10 @@
-"""The four Excel exports share one look (excel_style), and the look never touches the data."""
+"""The Excel exports share one look (excel_style), and the look never touches the data."""
 import os
 import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -91,6 +92,25 @@ class ExcelLook(unittest.TestCase):
         ws = self.usage()
         self.assertEqual((ws.freeze_panes, ws.auto_filter.ref, ws["I2"].value), ("A2", "A1:I2", "—"))
         self.assertEqual((ws["G2"].number_format, ws["I3"].number_format), ("#,##0", "#,##0.0000"))
+
+    def test_users_and_sender_audit(self):
+        import orgs_screen
+        import users_screen
+        path = os.path.join(tempfile.mkdtemp(), "x.xlsx")
+        users_screen.export_users_xlsx([
+            {"email": "a@example.com", "name": "\u0645\u0646\u0649\x07", "org_id": "org", "role": "Admin", "status": "active", "confirmed": True,
+             "last_sign_in_at": "2027-01-01T21:30:05.123+02:00", "access_expires_at": None, "created_at": "soon"}], path)
+        ws = openpyxl.load_workbook(path).active
+        self.assertEqual([c.value for c in ws[2]], ["a@example.com", "\u0645\u0646\u0649", "org", "Admin", "active", True,
+                                                    datetime(2027, 1, 1, 19, 30, 5), None, "soon"])
+        self.assertEqual((ws["G2"].number_format, ws.auto_filter.ref, ws.freeze_panes), ("yyyy-mm-dd hh:mm", "A1:I2", "A2"))
+        orgs_screen.export_audit_xlsx([
+            {"org_id": "1", "created_at": "2027-01-01T10:00:00Z", "actor_email": "a@example.com", "actor_id": "u", "event": "email_test_failed",
+             "details": {"error": "\u062e\u0637\u0623"}}, {"org_id": "gone"}], {"1": "Demo"}, path)
+        ws = openpyxl.load_workbook(path).active
+        self.assertEqual([c.value for c in ws[2]], [datetime(2027, 1, 1, 10), "1", "Demo", "a@example.com", "u", "email_test_failed",
+                                                    '{"error": "\u062e\u0637\u0623"}'])
+        self.assertEqual((ws["C3"].value, ws["G3"].value), ("gone", None))
 
     def test_arabic_app_gives_right_to_left_sheets(self):
         self.assertFalse(self.usage().sheet_view.rightToLeft)
