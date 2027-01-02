@@ -662,7 +662,7 @@ def classify_ai_error(exc):
     Reads typed SDK exception names first, then HTTP status, then message text,
     so it works across the anthropic / openai / google SDKs.
     """
-    prov = T_disp(AI_PROVIDER)
+    prov = ai_name()
     cached_cat = getattr(exc, "ai_category", None)
     if cached_cat:
         return (cached_cat, str(exc))
@@ -798,6 +798,15 @@ def friendly_ai_error(msg):
         return friendly
     except Exception:
         return re.sub(r"\s+", " ", str(msg or "")).strip()[:200]
+
+def ai_name():
+    """Who answers the questions now: Claude when it is chosen, else the provider."""
+    return "Claude" if ai_route() else T_disp(AI_PROVIDER)
+
+
+def _ai_and_model():
+    return ai_name() if ai_route() else "%s (%s)" % (T_disp(AI_PROVIDER), current_model() or "model")
+
 
 def T_disp(name):
     """Pretty provider name without importing the UI theme."""
@@ -1524,7 +1533,7 @@ def _paused_on_error_msg():
     to a different provider than the one currently selected in Setup. Resolved
     at call time, not import time, for exactly that reason."""
     try:
-        prov = T_disp(AI_PROVIDER)
+        prov = ai_name()
     except Exception:
         prov = ""
     if not prov:
@@ -4437,8 +4446,8 @@ def dedupe_existing_suite(project, plan_id, suite_id, cb=None, do_delete=True,
             ai_groups = _ai_duplicate_clusters(
                 items, should_stop=should_stop, story_title=story_title,
                 on_slow=lambda s: cb("log", {
-                    "msg": f"Still checking for duplicates with {T_disp(AI_PROVIDER)} "
-                           f"({current_model() or 'model'}) — {s}s so far. Large models "
+                    "msg": f"Still checking for duplicates with {_ai_and_model()}"
+                           f" — {s}s so far. Large models "
                            f"on free tiers can be slow; the run is not frozen.",
                     "tone": "dim", "ico": "⏳", "hb_id": f"dedupe:{suite_id}"}),
                 on_retry=lambda m: cb("log", {"msg": m, "tone": "warn", "ico": "⏳",
@@ -5445,8 +5454,8 @@ def run_titles(project, plan_id, story_ids, cb, should_stop=lambda: False,
                 on_slow=lambda s: (cb("progress",
                                       {"label": f"Generating test-case titles… {s}s"}),
                                    cb("log", {
-                    "msg": f"Still generating titles with {T_disp(AI_PROVIDER)} "
-                           f"({current_model() or 'model'}) — {s}s so far. Large models "
+                    "msg": f"Still generating titles with {_ai_and_model()}"
+                           f" — {s}s so far. Large models "
                            f"on free tiers can be slow; click Stop to cancel.",
                     "tone": "dim", "ico": "⏳", "hb_id": f"titles:{sid}"})),
                 on_retry=lambda m: cb("log", {"msg": m, "tone": "warn", "ico": "⏳",
@@ -5514,8 +5523,8 @@ def run_titles(project, plan_id, story_ids, cb, should_stop=lambda: False,
                 log=lambda m, t="dim": cb("log", {"msg": m, "tone": t}),
                 should_stop=should_stop,
                 on_slow=lambda s: cb("log", {
-                    "msg": f"Still checking for duplicate titles with {T_disp(AI_PROVIDER)} "
-                           f"({current_model() or 'model'}) — {s}s so far. Large models "
+                    "msg": f"Still checking for duplicate titles with {_ai_and_model()}"
+                           f" — {s}s so far. Large models "
                            f"on free tiers can be slow; the run is not frozen.",
                     "tone": "dim", "ico": "⏳", "hb_id": f"dedupetitles:{sid}"}),
                 on_retry=lambda m: cb("log", {"msg": m, "tone": "warn", "ico": "⏳",
@@ -5630,7 +5639,7 @@ def run_titles(project, plan_id, story_ids, cb, should_stop=lambda: False,
             cb("log", {"msg": _paused_on_error_msg(), "tone": "warn", "ico": "⏸"})
             if on_ai_error(_friendly) == "retry":
                 cb("log", {"msg": f"Retrying story {res.get('sid')} with "
-                                  f"{T_disp(AI_PROVIDER)}…", "tone": "dim"})
+                                  f"{ai_name()}…", "tone": "dim"})
                 continue
             return res
 
@@ -5841,8 +5850,8 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                     log=lambda m, t="warn": cb("log", {"msg": m, "tone": t}),
                     should_stop=should_stop,
                     on_slow=lambda s: cb("log", {
-                        "msg": f"Still generating titles with {T_disp(AI_PROVIDER)} "
-                               f"({current_model() or 'model'}) — {s}s so far. Large models "
+                        "msg": f"Still generating titles with {_ai_and_model()}"
+                               f" — {s}s so far. Large models "
                                f"on free tiers can be slow; click Stop to cancel.",
                         "tone": "dim", "ico": "⏳", "hb_id": f"seedtitles:{sid}"}),
                     on_retry=lambda m: cb("log", {"msg": m, "tone": "warn", "ico": "⏳",
@@ -5903,8 +5912,8 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                 log=lambda m, t="dim": cb("log", {"msg": m, "tone": t}),
                 should_stop=should_stop,
                 on_slow=lambda s: cb("log", {
-                    "msg": f"Still checking for duplicate titles with {T_disp(AI_PROVIDER)} "
-                           f"({current_model() or 'model'}) — {s}s so far. Large models "
+                    "msg": f"Still checking for duplicate titles with {_ai_and_model()}"
+                           f" — {s}s so far. Large models "
                            f"on free tiers can be slow; the run is not frozen.",
                     "tone": "dim", "ico": "⏳", "hb_id": f"dedupetitles:{sid}"}),
                 on_retry=lambda m: cb("log", {"msg": m, "tone": "warn", "ico": "⏳",
@@ -6094,8 +6103,8 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                 verdict = evaluate_existing_steps(
                     tc_title, criteria, existing_xml, should_stop=should_stop,
                     on_slow=lambda s: cb("log", {
-                        "msg": f"Still checking existing steps with {T_disp(AI_PROVIDER)} "
-                               f"({current_model() or 'model'}) — {s}s so far. Large "
+                        "msg": f"Still checking existing steps with {_ai_and_model()}"
+                               f" — {s}s so far. Large "
                                f"models on free tiers can be slow; the run is not frozen.",
                         "tone": "dim", "ico": "⏳", "id": tc_id, "indent": True,
                         "hb_id": f"eval:{tc_id}"}),
@@ -6148,8 +6157,8 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                             lambda: describe_story_ui(
                                 ctx.get("screenshots"), ctx.get("title", ""),
                                 on_slow=lambda s: cb("log", {
-                                    "msg": f"Still describing the UI with {T_disp(AI_PROVIDER)} "
-                                           f"({current_model() or 'model'}) — {s}s so far. "
+                                    "msg": f"Still describing the UI with {_ai_and_model()}"
+                                           f" — {s}s so far. "
                                            f"Vision calls on free-tier providers can be slow.",
                                     "tone": "dim", "ico": "⏳", "indent": True,
                                     "hb_id": f"uidesc:{story_id}"}),
@@ -6190,8 +6199,8 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
                     tc_title, criteria, ui_desc,
                     log=lambda m, t="warn": cb("log", {"msg": m, "tone": t}),
                     on_slow=lambda s: cb("log", {
-                        "msg": f"Still generating steps with {T_disp(AI_PROVIDER)} "
-                               f"({current_model() or 'model'}) — {s}s so far. Large "
+                        "msg": f"Still generating steps with {_ai_and_model()}"
+                               f" — {s}s so far. Large "
                                f"models on free tiers can be slow; the run is not frozen.",
                         "tone": "dim", "ico": "⏳", "id": tc_id, "indent": True,
                         "hb_id": tc_id}),
@@ -6273,7 +6282,7 @@ def run_steps(project, plan_id, story_ids, cb, should_stop=lambda: False,
             cb("log", {"msg": _paused_on_error_msg(), "tone": "warn", "ico": "⏸"})
             if on_ai_error(friendly) == "retry":
                 cb("log", {"msg": (res.get("tc_title") or "") +
-                                  f" — retrying with {T_disp(AI_PROVIDER)}…",
+                                  f" — retrying with {ai_name()}…",
                            "tone": "dim", "id": res.get("tc_id"), "ar": True, "sub": True})
                 continue
             return res
@@ -7970,6 +7979,13 @@ _DROPDOWN_KWS = ("قائمة منسدلة", "قائمه منسدله", "منسد
                  "الاختيار بين", "قائمة اللغات", "dropdown", "drop-down", "drop down")
 
 
+# "Open the orders AFTER signing in" is about the app, not about the login page.
+_AFTER_LOGIN_RE = re.compile(
+    r"\bafter\s+(?:(?:a|an|the|user|users|they|you|being|having|successful|successfully)\s+)*"
+    r"(?:log(?:s|ged|ging)?[\s-]?in|sign(?:s|ed|ing)?[\s-]?in)\b(?!\s+(?:page|screen|form))|"
+    r"بعد\s+(?:نجاح\s+|اتمام\s+|عمليه\s+)*(?:تسجيل\s+(?:ال)?دخول|الدخول)(?!\w)")
+
+
 def _infer_page_context(tc, case_type="interaction"):
     """Decide where this case runs: 'login' (logged-out, language dropdown) or
     'app' (post-login, single language toggle). Read from the case text. Ambiguous
@@ -7981,7 +7997,7 @@ def _infer_page_context(tc, case_type="interaction"):
     # not the thing under test — so infer page context from the TITLE (the case's
     # real intent). Otherwise every app case with a login precondition would be
     # dragged onto the login page (→ everything "logged-out", 0 app cases).
-    title = _norm(tc.get("title", ""))
+    title = _AFTER_LOGIN_RE.sub(" ", _norm(tc.get("title", "")))
     if any(_norm(k) in title for k in _LOGIN_PAGE_KWS) or _AS_VISITOR_RE.search(_tc_blob(tc)):
         return "login"
     if _opens_login_url(tc):
@@ -9451,7 +9467,7 @@ def compile_test_case(tc, story=None, log=None, case_type="interaction",
                 continue
             collapsed.append(it)
         return collapsed
-    except CreditBalanceError:
+    except (CreditBalanceError, StopRequested):     # Stop is the user's, not a failed answer
         raise
     except Exception as e:
         # Recoverable provider errors (expired/invalid key, rate limit, outage)
@@ -10905,6 +10921,8 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
             nonlocal credit_hits, abort_credit
             try:
                 return fn(*a, **k)
+            except StopRequested:       # the walk's own should_stop() ends it
+                return None
             except CreditBalanceError:
                 credit_hits += 1
                 cb(f"AI credit limit hit ({credit_hits}/{CREDIT_STOP}).", "err")
@@ -11203,6 +11221,8 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                 # STAGE 1 — compile messy steps into typed intents (collapses
                 # restated/duplicate steps, routes preconditions away from clicks)
                 intents = compiled.pop(id(tc), None) or _credit_guard(compile_test_case, tc, story, cb, ctype) or []
+                if should_stop():
+                    break
                 if not intents:
                     intents = _intents_from_raw_steps(tc)
                 n_act = sum(1 for it in intents if it["role"] == "action")
@@ -14776,7 +14796,7 @@ def validate_and_sequence_suite(stories_payload, log=None, want_ai=True,
             # above) — otherwise a title that merely MENTIONS password/logout
             # words (menu items, "change password" app screens) would drag the
             # case right back to the login bucket the AI just corrected.
-            _blob = _norm(tc.get("title", ""))
+            _blob = _AFTER_LOGIN_RE.sub(" ", _norm(tc.get("title", "")))
             if any(s in _blob for s in ("password", "username", "كلمة المرور",
                                         "كلمه المرور", "تسجيل الدخول",
                                         "login button", "login field", "login submit")):
@@ -19592,9 +19612,9 @@ public final class Config {
      *  isn't set (instead of typing "" and failing later on a misleading check). */
     public static String need(String name) {
         String v = "APP_USER".equals(name) ? USER : "APP_PASS".equals(name) ? PASS : env(name, "");
-        if (v.isEmpty()) throw new IllegalStateException(name + " is not set: add it to the run "
-            + "configuration's environment variables (IntelliJ: Run > Edit Configurations > "
-            + "Environment variables) or to the system environment, then run again.");
+        if (v.isEmpty()) throw new IllegalStateException(name + " is not set: add it to .env in the "
+            + "project folder or to the run configuration's environment variables (IntelliJ: "
+            + "Run > Edit Configurations > Environment variables), then run again.");
         return v;
     }
     // ── AI self-healing (used only when a seed locator fails at run time) ──
@@ -21319,6 +21339,10 @@ public abstract class BaseTest {
 
     /** Perform a real successful login using the seed login locators + healing. */
     protected void performLogin() {
+        // Without an account this can't work: say so at once, instead of an empty
+        // form and a missing element on the sign-in page later.
+        Config.need("APP_USER");
+        Config.need("APP_PASS");
         heal.act("login.username", "type",
             Healer.toBy("cssSelector", "#username,input[type=email],input[name=email],input[name=username],input[name*=user i],input[id*=user i]"),
             "{\\"target\\":\\"username field\\",\\"kind\\":\\"input\\"}", Config.USER);

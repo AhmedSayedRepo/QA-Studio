@@ -3147,7 +3147,7 @@ def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_o
         if new_open:
             _ensure_built()   # materialise rows lazily on first open
         panel_wrap.visible = new_open
-        arrow_icon.name = (ft.Icons.KEYBOARD_ARROW_UP if new_open
+        arrow_icon.icon = (ft.Icons.KEYBOARD_ARROW_UP if new_open
                            else ft.Icons.KEYBOARD_ARROW_DOWN)
         field_container.border = ft.Border.all(
             1, T.VIOLET if new_open else (T.RED if invalid else T.BORDER))
@@ -3165,7 +3165,7 @@ def _checkbox_multiselect(options, selected, on_toggle, on_all, *, is_open, on_o
     def _close_this():
         if panel_wrap.visible:
             panel_wrap.visible = False
-            arrow_icon.name = ft.Icons.KEYBOARD_ARROW_DOWN
+            arrow_icon.icon = ft.Icons.KEYBOARD_ARROW_DOWN
             field_container.border = ft.Border.all(1, T.RED if invalid else T.BORDER)
             try:
                 on_open()   # sync the flag
@@ -4987,7 +4987,7 @@ def _create_screen(app):
             sc.visible = True
             try:
                 row = sc.content
-                row.controls[0].name = (ft.Icons.CHECK_CIRCLE if ok
+                row.controls[0].icon = (ft.Icons.CHECK_CIRCLE if ok
                                         else ft.Icons.ERROR_OUTLINE)
                 row.controls[0].color = T.GREEN if ok else T.RED
                 row.controls[1].value = text
@@ -5868,7 +5868,7 @@ def screen(app):
         sc.visible = True
         try:
             row = sc.content
-            row.controls[0].name = (ft.Icons.CHECK_CIRCLE if ok
+            row.controls[0].icon = (ft.Icons.CHECK_CIRCLE if ok
                                     else ft.Icons.ERROR_OUTLINE)
             row.controls[0].color = T.GREEN if ok else T.RED
             row.controls[1].value = text

@@ -131,6 +131,7 @@ require('./auth').performLogin(page).then(() => '', (e) => e.message)
                 with open(os.path.join(d, name), "w", encoding="utf-8") as f:
                     f.write(text)
             env = {k: v for k, v in os.environ.items() if k != "OTP_SECRET" and k not in C.ENV}
+            env.update(APP_USER="demo", APP_PASS="pw")
             got = subprocess.run(["node", "run.js"], cwd=d, capture_output=True, encoding="utf-8", timeout=60, env=env)
         self.assertEqual(got.returncode, 0, got.stderr)
         return json.loads(got.stdout.splitlines()[-1])

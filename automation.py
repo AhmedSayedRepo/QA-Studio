@@ -282,6 +282,23 @@ def refresh_run_ui(app, starting=False):
     return True
 
 
+def _stories_line(app):
+    return (strings.t("auto_stories_selected", n=len(app._auto_selected)) if app._auto_selected
+            else strings.t("auto_no_stories"))
+
+
+def _follow_stories(app):
+    """A story is picked in place, without a new screen: the header's count follows."""
+    line = getattr(app, "_header_sub", None)
+    if line is None or backend_setup.automation_uses_file_source(app):
+        return
+    line.value = _stories_line(app)
+    try:
+        line.update()
+    except Exception:
+        pass        # not on the page yet
+
+
 def screen(app):
         # No connect gate: a local CSV/XLSX needs no test-management tool. Only
         # the tracker source does — it's shown disabled with a Setup hint.
@@ -313,6 +330,7 @@ def screen(app):
                     hint.update()
                 except Exception:
                     pass
+            _follow_stories(app)
             auto_wizard.poke(app)
         app._auto_refresh_gen_btn = _auto_refresh_gen_btn
 
@@ -1087,8 +1105,7 @@ def screen(app):
             sub = (strings.t("auto_file_selected", name=os.path.basename(app.auto_test_case_file))
                    if (app.auto_test_case_file or "").strip() else strings.t("auto_file_none"))
         else:
-            sub = (strings.t("auto_stories_selected", n=len(app._auto_selected)) if app._auto_selected
-                   else strings.t("auto_no_stories"))
+            sub = _stories_line(app)
         return app.shell(strings.t("auto_title"), sub, body)
 
     # ---- activity panel: live counters + clean, RTL-aware log lines ----

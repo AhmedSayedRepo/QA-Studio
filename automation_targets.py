@@ -70,6 +70,7 @@ def _with_batch2_js(text):
                 .replace("__API_FN__", json.dumps(_E._API_FN))
                 .replace("__TOTP_FN__", json.dumps(_E._TOTP_FN))
                 .replace("__CODE_FN__", json.dumps(_E.sign_in_code.CODE_FN))
+                .replace("__ACCOUNT_NEED__", json.dumps(_CRED_MISSING))
                 .replace("__CODE_NEED__", _E.sign_in_code.generated_text("need"))
                 .replace("__CODE_EMAIL__", _E.sign_in_code.generated_text("email"))
                 .replace("__CODE_SMS__", _E.sign_in_code.generated_text("sms"))
@@ -2299,7 +2300,16 @@ async function passCodePage(page, has, mark) {
   throw new Error("__CODE_REFUSED__");
 }
 
+// A sign-in without an account can't work: say so at once, instead of an empty
+// form and a missing element on the sign-in page later.
+function needAccount() {
+  for (const k of ['APP_USER', 'APP_PASS']) {
+    if (!String(process.env[k] || '').trim()) throw new Error(__ACCOUNT_NEED__.replace('%s', k));
+  }
+}
+
 async function performLogin(page) {
+  needAccount();
   await openLoginPage(page);
   // Same breadth as QA Studio's explorer login: also '#user-name'-style fields.
   const user = page.locator('#username, input[type=email], input[name=email], input[name=username], '
@@ -4842,7 +4852,15 @@ const codeAnswer = (end, passed, left, used) => {
     tryCode(left - 1, used);
   });
 };
+// A sign-in without an account can't work: say so at once, instead of an empty
+// form and a missing element on the sign-in page later.
+const needAccount = () => {
+  for (const k of ['APP_USER', 'APP_PASS']) {
+    if (!String(Cypress.env(k) || '').trim()) throw new Error(__ACCOUNT_NEED__.replace('%s', k));
+  }
+};
 Cypress.Commands.add('performLogin', () => {
+  needAccount();
   cy.openLoginPage();
   // Same breadth as QA Studio's explorer login: also '#user-name'-style fields.
   cy.get('#username, #user-name, input[type=email], input[name=email], input[name=username], '
@@ -4887,6 +4905,7 @@ Cypress.Commands.add('openAppHome', () => {
 Cypress.Commands.add('loginSession', () => {
   // No test account (APP_USER empty) = a site without a login: nothing to restore.
   if (!Cypress.env('APP_USER')) return;
+  needAccount();      // outside the session, so the message stays as it is
   cy.session('qa-studio-user', () => { cy.performLogin(); },
              { cacheAcrossSpecs: true });
 });

@@ -2669,6 +2669,7 @@ class QAStudio:
         if sub:
             sub_ctl = ft.Text(sub, size=14, color=T.INK_2, weight=ft.FontWeight.W_500)
             left.append(sub_ctl)
+        self._header_sub = sub_ctl      # for a screen that changes it in place
         title_col = ft.Column(left, spacing=3, tight=True)
         _mobile = platform_caps.is_mobile()
         if _mobile:

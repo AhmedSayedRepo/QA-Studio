@@ -97,7 +97,9 @@ def ask_review(app, report, csv_path):
                 _note(strings.t("sr_review_hint")),
                 ft.Column(rows, spacing=8, height=320, scroll=ft.ScrollMode.AUTO),
             ], spacing=10, tight=True)),
-            actions=actions, actions_alignment=ft.MainAxisAlignment.END)
+            # Five buttons are wider than the window in most languages: they wrap.
+            actions=[ft.Row(actions, width=640, wrap=True, spacing=10, run_spacing=10,
+                            alignment=ft.MainAxisAlignment.END)])
 
     return _wait(app, build, "stop")
 

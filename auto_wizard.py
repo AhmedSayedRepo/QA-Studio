@@ -398,7 +398,7 @@ def fold(app, key, title, icon, value, body):
     def toggle(e):
         st["open"].symmetric_difference_update({key})
         holder.visible = key in st["open"]
-        arrow.name = ft.Icons.KEYBOARD_ARROW_UP if holder.visible else ft.Icons.KEYBOARD_ARROW_DOWN
+        arrow.icon = ft.Icons.KEYBOARD_ARROW_UP if holder.visible else ft.Icons.KEYBOARD_ARROW_DOWN
         _safe_update(holder, arrow)
 
     head = ft.Container(
