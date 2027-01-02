@@ -67,13 +67,13 @@ class StepsAfterReplay(unittest.TestCase):
         self.assertEqual(_feed(*self.REPLAYED, "Some unrelated note"), "Replaying 1 / 1")
 
 
-class CounterKeepsLogHeight(unittest.TestCase):
-    def test_counter_lives_in_the_fixed_toolbar_row(self):
+class CounterInPlace(unittest.TestCase):
+    def test_counter_has_its_own_line_and_leaves_the_title_whole(self):
         src = open(os.path.join(ROOT, "automation.py"), encoding="utf-8").read()
         a = src.index("log_toolbar = ft.Container(")
         row = src[a:src.index("border=ft.Border.only(bottom=", a)]
-        self.assertIn("app._auto_case_ctr,", row)
-        self.assertIn("ft.Container(log_toolbar, height=50)", src)
+        self.assertNotIn("_auto_case_ctr", row)
+        self.assertRegex(src, r"ft\.Container\(log_toolbar, height=50\),\s+app\._auto_case_ctr,")
 
     def test_updates_in_place(self):
         src = open(os.path.join(ROOT, "main.py"), encoding="utf-8").read()

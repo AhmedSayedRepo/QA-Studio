@@ -29,6 +29,16 @@ def case_title(msg):
     return m.group(1) if m else None
 
 
+_KEY_RE = re.compile(r"^\W*(?:Story )?(?:[A-Z][A-Z0-9_]*-\d+|\d+)(?!\w)")
+
+
+def is_arabic(text):
+    """The text reads right to left: its first letter is Arabic, not counting a
+    tracker key or number in front ("DEMO-12 · ...", "[345] ...")."""
+    first = next((c for c in _KEY_RE.sub("", text or "") if c.isalpha()), "")
+    return "\u0600" <= first <= "\u06ff"
+
+
 def _closes(line):
     if (line.get("tone") or "") == "story":
         return True

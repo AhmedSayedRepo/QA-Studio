@@ -4887,18 +4887,42 @@ Cypress.Commands.add('performLogin', () => {
 // so a login performed in one test never survives to the next — every
 // app-page test calls cy.loginSession() first, which restores the cached
 // session instantly instead of re-typing credentials each time.
+const hasAccount = () => ['APP_USER', 'APP_PASS'].every((k) => String(Cypress.env(k) || '').trim());
+// A real login form also has a username/email field (a page with only a
+// password input, e.g. a form under test, is not a login). Without an account
+// no session was opened before, so a form that is drawn late gets 2 s to show.
+const whenLoginForm = (found) => {
+  const look = (end) => {
+    cy.get('body', { log: false }).then(($body) => {
+      if ($body.find('input[type=password]:visible').length
+          && $body.find('#username, #user-name, input[type=email], input[name=email], '
+                        + 'input[name=username], input[name*=user], input[id*=user]').length) {
+        found();
+      } else if (Date.now() < end) {
+        cy.wait(200, { log: false });
+        look(end);
+      }
+    });
+  };
+  cy.then(() => { look(hasAccount() ? 0 : Date.now() + 2000); });
+};
 // App cases start here: base URL, logging in first when it shows the login
 // form (some sites' root IS the login page even with a session).
 Cypress.Commands.add('openAppHome', () => {
   cy.visit(Cypress.env('APP_BASE_URL') || '/');
-  cy.get('body', { log: false }).then(($body) => {
-    // A real login form also has a username/email field (a page with only a
-    // password input, e.g. a form under test, is not a login).
-    if ($body.find('input[type=password]:visible').length
-        && $body.find('#username, #user-name, input[type=email], input[name=email], '
-                      + 'input[name=username], input[name*=user], input[id*=user]').length) {
-      cy.performLogin();
-    }
+  whenLoginForm(() => { cy.performLogin(); });
+});
+
+// A case that opens its own address skips openAppHome. Without an account, a
+// site that answers with its sign-in page instead must say so at once.
+Cypress.Commands.add('needAccountAt', (asked) => {
+  if (hasAccount()) return;
+  const plain = (u) => String(u || '').split(/[?#]/)[0].replace(/[/]+$/, '');
+  whenLoginForm(() => {
+    cy.location('href', { log: false }).then((now) => {
+      // The case may be about that very form (a sign-up page): then it is no sign-in.
+      if (plain(now) !== plain(asked) || plain(now) === plain(Cypress.env('APP_BASE_URL'))) needAccount();
+    });
   });
 });
 
@@ -5849,6 +5873,7 @@ def _cy_spec(story, cases, seed_fn, seeds):
         else:
             L.append("  it(%s, () => {" % json.dumps(c.get("title", "case %d" % ci)))
         case_start = len(L)
+        own_page = None             # the step that opens the case's own address, app cases only
         as_authored = _login_steps_as_authored(c)
         if as_authored:
             # Verified login steps run as written (test isolation = logged out).
@@ -5874,6 +5899,8 @@ def _cy_spec(story, cases, seed_fn, seeds):
             if not (first.get("verb") == "navigate" and
                     str(first.get("value") or "").lower().startswith(("http://", "https://"))):
                 L.append("    cy.openAppHome();")
+            else:
+                own_page = first
         intents = c.get("intents", [])
         for ii, intent in enumerate(intents):
             if (bucket == 2 and not as_authored and intent.get("role") == "action") or (
@@ -5899,6 +5926,8 @@ def _cy_spec(story, cases, seed_fn, seeds):
                     L.append("    cy.prepareSameTabWindow();")
             _emit_cy_intent(L, "%s.%d.%d" % (sid, ci, ii), intent, seed_fn, seeds,
                             app_page=(bucket == 3 or explicit_login_flow))
+            if intent is own_page:
+                L.append("    cy.needAccountAt(%s);" % json.dumps(intent.get("value"), ensure_ascii=False))
         # Close the cy.then blocks opened after each remember step.
         L.extend(["    });"] * sum(1 for ln in L[case_start:] if ln == "    cy.then(() => {"))
         L[case_start:] = _wrap_data_literals(L[case_start:], "qaFill")

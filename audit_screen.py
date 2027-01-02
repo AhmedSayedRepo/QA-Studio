@@ -48,11 +48,25 @@ def _as_dict(value):
     return value if isinstance(value, dict) else {}
 
 
+# An empty key shows an empty box, so "All organizations" has one of its own.
+ALL_ORGS = "all"
+
+
 def _person(item, prefix):
     """Prefer an authorized, human directory value; never show UUIDs in UI."""
     name = str(item.get(f"{prefix}_name") or "").strip()
     email = str(item.get(f"{prefix}_email") or "").strip()
     return name or email or strings.t("audit_person_unavailable")
+
+
+def _name_organizations(app):
+    """The sender events come with the organization's ID only: take the name
+    from the directory, as the Excel export does."""
+    names = {str(o.get("id") or ""): str(o.get("name") or "")
+             for o in (getattr(app, "_orgs_list", None) or [])}
+    for item in getattr(app, "_audit_rows", None) or []:
+        if not str(item.get("org_name") or "").strip():
+            item["org_name"] = names.get(str(item.get("org_id") or ""), "")
 
 
 def _organization(item):
@@ -286,7 +300,7 @@ def screen(app):
         pass
     organizations = getattr(app, "_orgs_list", None) or []
     if super_admin:
-        options = [ft.DropdownOption(key="", text=strings.t("audit_all_orgs"))]
+        options = [ft.DropdownOption(key=ALL_ORGS, text=strings.t("audit_all_orgs"))]
         options += [ft.DropdownOption(key=str(item.get("id") or ""),
                                       text=str(item.get("name") or item.get("id") or ""))
                     for item in organizations if item.get("id")]
@@ -299,9 +313,12 @@ def screen(app):
         options = [ft.DropdownOption(key=selected, text=org_name or selected)] if selected else []
 
     _load(app, selected)
+    _name_organizations(app)
 
     def change_org(e):
         chosen = str(getattr(e.control, "value", "") or "")
+        if chosen == ALL_ORGS:
+            chosen = ""
         app._audit_rows = None
         app._audit_page = 0
         _load(app, chosen, force=True)
@@ -309,7 +326,7 @@ def screen(app):
     # A wrapping Row becomes Flutter's Wrap widget. Its children must not use
     # ``expand`` (Flex parent data), otherwise Flet 0.85 raises
     # WrapParentData/FlexParentData and replaces the screen with a gray pane.
-    org_picker = ft.Dropdown(value=selected or None, options=options, on_select=change_org,
+    org_picker = ft.Dropdown(value=selected or (ALL_ORGS if super_admin else None), options=options, on_select=change_org,
                              disabled=not super_admin, width=280, dense=True, text_size=12.5,
                              border_color=T.BORDER, focused_border_color=T.VIOLET,
                              border_radius=T.R, tooltip=strings.t("audit_tip_org"))
@@ -318,13 +335,13 @@ def screen(app):
         """Patch the organization name after the lazy directory request ends."""
         current_orgs = getattr(app, "_orgs_list", None) or []
         if super_admin:
-            org_picker.options = [ft.DropdownOption(key="", text=strings.t("audit_all_orgs"))]
+            org_picker.options = [ft.DropdownOption(key=ALL_ORGS, text=strings.t("audit_all_orgs"))]
             org_picker.options += [
                 ft.DropdownOption(key=str(item.get("id") or ""),
                                   text=str(item.get("name") or item.get("id") or ""))
                 for item in current_orgs if item.get("id")
             ]
-            org_picker.value = str(getattr(app, "_audit_org_id", "") or "") or None
+            org_picker.value = str(getattr(app, "_audit_org_id", "") or "") or ALL_ORGS
         else:
             manager_org = str(auth.org_id_of(user) or "")
             manager_name = next((str(item.get("name") or "").strip()
@@ -338,6 +355,8 @@ def screen(app):
             org_picker.update()
         except Exception:
             pass
+        _name_organizations(app)
+        _refresh_filtered_view(reset_page=False)
 
     app._audit_refresh_directory = _refresh_directory
     refresh = ghost_btn(strings.t("audit_refresh"), icon=ft.Icons.REFRESH,

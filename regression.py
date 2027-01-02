@@ -917,6 +917,21 @@ def _loading_field(text):
         bgcolor=T.CARD, border=ft.Border.all(1, T.BORDER), border_radius=T.R)
 
 
+def _plan_entry(app, key):
+    """A picked plan as {"id", "name"}. Jira's plan ids are text, Azure's are
+    numbers, and the picker's key is always text, so they are compared as text."""
+    text = str(key)
+    name = next((p["name"] for p in (getattr(app, "_plans", None) or []) if str(p["id"]) == text), "")
+    if not name and str(getattr(app, "plan_id", "") or "") == text:
+        name = getattr(app, "plan_name", "") or ""
+    return {"id": int(text) if text.isdigit() else key, "name": name or text}
+
+
+def _feature_label(name):
+    """A feature's heading on the screen; files and emails stay in English."""
+    return strings.t("reg_no_feature") if name == "No Feature" else name
+
+
 def _discover_suite_map(app, plan_id, story_ids):
     """One HTTP call per plan → {story_id: suite_id}. Result cached."""
     story_ids = set(story_ids)
@@ -1283,7 +1298,9 @@ def plan_payload(app):
                      "hours": round(load.get(n, 0.0), 2),
                      "days": (round(load.get(n, 0.0) / WORK_DAY_HOURS, 2)
                               if effort_on else 0.0)} for n in names]
-    plans = list(app._reg_plans_selected or [])
+    # A plan ticked before the list of plans came carries its ID as its name.
+    plans = [dict(p, name=_plan_entry(app, p["id"])["name"]) if p.get("name") in (None, "", str(p["id"])) else p
+             for p in app._reg_plans_selected or []]
     # Show only the sprint number ("Sprint 22") in exports/email instead of the
     # full ADO test-plan name ("<Project>_Sprint 22"). Fall back to the full name
     # if a plan has no recognizable sprint number. Multiple sprints compress to
@@ -1524,7 +1541,7 @@ def export_xlsx(app):
     r = 1
     # A Sprint Plan has no test plan and no minutes per case, so it leaves them out.
     sprint = d.get("mode") == "create"
-    for k, v in ([("Project", d["project"]), ("Test plan", d["plan_name"])]
+    for k, v in ([("Project", d["project"]), ("Sprint" if sprint else "Test plan", d["plan_name"])]
                  + ([] if sprint else [("Plan ID", d["plan_id"])])
                  + [("Generated", d["generated"])]
                  + ([] if sprint else [("Avg min / case", d["avg_minutes_per_case"])])
@@ -1655,7 +1672,7 @@ def export_docx(app):
     meta = doc.add_table(rows=0, cols=2)
     _sty(meta, "Light List Accent 1")
     sprint = d.get("mode") == "create"       # no test plan, no minutes per case
-    for k, v in ([("Project", d["project"]), ("Test plan", d["plan_name"])]
+    for k, v in ([("Project", d["project"]), ("Sprint" if sprint else "Test plan", d["plan_name"])]
                  + ([] if sprint else [("Plan ID", str(d["plan_id"]))])
                  + [("Generated", d["generated"]),
                     ("Resources", str(d["resources_count"])),
@@ -2688,8 +2705,7 @@ def automation_source_card(app):
         pid = int(key)
         ids = [p["id"] for p in app._auto_plans_selected]
         if checked and pid not in ids:
-            name = next((p["name"] for p in (app._plans or []) if p["id"] == pid), str(pid))
-            app._auto_plans_selected.append({"id": pid, "name": name})
+            app._auto_plans_selected.append(_plan_entry(app, key))
         elif not checked:
             app._auto_plans_selected = [p for p in app._auto_plans_selected if p["id"] != pid]
             app._auto_selected = [s for s in app._auto_selected if s.get("plan_id") != pid]
@@ -2698,7 +2714,7 @@ def automation_source_card(app):
         _reload_auto_plan_stories(app)
 
     def _all_plans(checked):
-        app._auto_plans_selected = ([{"id": p["id"], "name": p["name"]}
+        app._auto_plans_selected = ([_plan_entry(app, p["id"])
                                     for p in (app._plans or [])] if checked else [])
         if not checked:
             app._auto_selected = []
@@ -4916,7 +4932,7 @@ def _create_screen(app):
                     is_c = fname in coll
                     fid = frows[0].get("feature_id") if frows else None
                     fl = f"[{fid}]  " if fid else ""
-                    out.append(_feature_header(app, f"{fl}{fname}", len(frows),
+                    out.append(_feature_header(app, f"{fl}{_feature_label(fname)}", len(frows),
                                                is_c, _toggle_cp_feature(fname)))
                     if not is_c:
                         group = _cp_group_rows[fname] = []
@@ -5442,12 +5458,11 @@ def screen(app):
             return
         pid = int(v)
         if pid not in selected_plan_ids:
-            name = next((p["name"] for p in (app._plans or []) if p["id"] == pid), str(pid))
-            app._reg_plans_selected.append({"id": pid, "name": name})
+            app._reg_plans_selected.append(_plan_entry(app, pid))
             # keep app.plan_id pointing at the first selected plan (Setup/back-compat)
             if not app.plan_id:
                 app.plan_id = pid
-                app.plan_name = name
+                app.plan_name = app._reg_plans_selected[-1]["name"]
             app._reg_selected_rows = []
             app._reg_export_msg = app._reg_calc_msg = None
             _reload_plan_stories(app)
@@ -5538,9 +5553,8 @@ def screen(app):
 
     def _use_setup_selection(e):
         # ensure the Setup plan is among the selected plans so its cases count
-        if app.plan_id and app.plan_id not in selected_plan_ids:
-            app._reg_plans_selected.append(
-                {"id": app.plan_id, "name": getattr(app, "plan_name", "") or str(app.plan_id)})
+        if app.plan_id and str(app.plan_id) not in map(str, selected_plan_ids):
+            app._reg_plans_selected.append(_plan_entry(app, app.plan_id))
             _reload_plan_stories(app)
         # Carry Setup's selected story ids over in their NATIVE form (int on
         # Azure, issue KEY on Jira) — the picker stores them the same way and the
@@ -5973,8 +5987,7 @@ def screen(app):
         pid = int(key)
         ids = [p["id"] for p in app._reg_plans_selected]
         if checked and pid not in ids:
-            name = next((p["name"] for p in (app._plans or []) if p["id"] == pid), str(pid))
-            app._reg_plans_selected.append({"id": pid, "name": name})
+            app._reg_plans_selected.append(_plan_entry(app, key))
         elif not checked:
             app._reg_plans_selected = [p for p in app._reg_plans_selected if p["id"] != pid]
             app._reg_selected = [s for s in app._reg_selected if s.get("plan_id") != pid]
@@ -5987,7 +6000,7 @@ def screen(app):
         _reload_plan_stories(app)
 
     def _all_plans(checked):
-        app._reg_plans_selected = ([{"id": p["id"], "name": p["name"]}
+        app._reg_plans_selected = ([_plan_entry(app, p["id"])
                                     for p in (app._plans or [])] if checked else [])
         if not checked:
             app._reg_selected = []
@@ -6399,7 +6412,7 @@ def screen(app):
             ft.Row([ft.Container(width=34),
                     _hd(strings.t("reg_col_story"), 84), _hd(strings.t("reg_col_title"), _rev_title_w, expand=not _m_rev),
                     _hd(strings.t("reg_col_state"), 84),
-                    _hd(strings.t("reg_col_pri"), 44), _hd(strings.t("reg_col_cases"), 52), _hd(strings.t("reg_col_hours"), 128),
+                    _hd(strings.t("reg_col_pri"), 68), _hd(strings.t("reg_col_cases"), 68), _hd(strings.t("reg_col_hours"), 128),
                     _hd(strings.t("reg_col_assignee"), 140)], spacing=4),
             padding=ft.Padding.symmetric(vertical=9, horizontal=8), bgcolor=T.CARD_2,
             border=ft.Border.only(bottom=ft.BorderSide(1, T.BORDER)))
@@ -6442,8 +6455,8 @@ def screen(app):
                     _cell(_rev_title_w, _txt(s["title"] or "—", color=T.INK, no_wrap=False),
                           expand=not _m_rev),
                     _cell(84, _state_pill(s["state"])),
-                    _cell(44, _pri_pill(s["priority"])),
-                    _cell(52, cases_ctl),
+                    _cell(68, _pri_pill(s["priority"])),
+                    _cell(68, cases_ctl),
                     _cell(128, hours_ctl),
                     _cell(140, asg_ctl),
                 ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -6499,7 +6512,7 @@ def screen(app):
                         _refresh_table(open_group=(fn if opening else None))
                     return _h
 
-                rows.append(_feature_header(app, f"{_fl}{fname}", len(fstories),
+                rows.append(_feature_header(app, f"{_fl}{_feature_label(fname)}", len(fstories),
                                             _is_c, _make_tog()))
                 if not _is_c:
                     group = _group_rows[fname] = []
@@ -6552,11 +6565,11 @@ def screen(app):
                 return
             _keep_scroll(app, _off)
 
-        # Mobile: scroll the whole table sideways (columns 34+84+200+84+44+52+
-        # 128+140 + 7×4 spacing + 16 padding ≈ 810) so no column is crushed;
+        # Mobile: scroll the whole table sideways (columns 34+84+200+84+68+68+
+        # 128+140 + 7×4 spacing + 16 padding ≈ 850) so no column is crushed;
         # table_body_col stays a Column so its in-place .update() refresh works.
         _rev_tbl = ft.Column([header, table_body_col], spacing=0,
-                             width=(810 if _m_rev else None))
+                             width=(850 if _m_rev else None))
         table = ft.Container(
             (ft.Row([_rev_tbl], scroll=ft.ScrollMode.AUTO, spacing=0)
              if _m_rev else _rev_tbl),

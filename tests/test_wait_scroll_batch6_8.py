@@ -433,7 +433,7 @@ class ReportFixes(unittest.TestCase):
         with open(os.path.join(ROOT, "automation.py"), encoding="utf-8") as f:
             ui = f.read()
         self.assertIn('ft.Text(strings.t("auto_activity"), size=11, weight=ft.FontWeight.BOLD,\n'
-                      '                           color=T.INK_3, expand=True, no_wrap=True, max_lines=1)', ui)
+                      '                           color=T.INK_3, expand=True, no_wrap=True, max_lines=1,', ui)
 
 
 class EdgeDriverHost(unittest.TestCase):

@@ -10831,6 +10831,8 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                 """Run the login flow on a clean login page. fresh=True clears the
                 session first (used to re-establish auth after a negative-login
                 case). Returns (ok, reason)."""
+                # A fresh sign-in belongs to a case: its lines sit under the case's.
+                say = (lambda msg, tone="dim": cb("    " + msg, tone)) if fresh else cb
                 if fresh:
                     try:
                         driver.delete_all_cookies()
@@ -10838,14 +10840,14 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                         pass
                 codes = sign_in_code.Codes(login)
                 codes.mark()
-                cb("Opening login page\u2026", "dim")
+                say("Opening login page\u2026", "dim")
                 driver.get(login_url)
                 wait_dom_ready()
                 try:
                     user_sel = login.get("user_locator") or (
                         "#username,input[type=email],input[name=email],input[name=username],"
                         "input[name*=user i],input[id*=user i],input[type=text]")
-                    cb("Waiting for the username field\u2026", "dim")
+                    say("Waiting for the username field\u2026", "dim")
                     u = find_first(user_sel, timeout=25)
                     if u is None:
                         raise RuntimeError("username/email field did not appear")
@@ -10868,7 +10870,7 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                         p.submit()
                     else:
                         _login_click(driver, btn)
-                    cb("Submitted login \u2014 verifying\u2026", "dim")
+                    say("Submitted login \u2014 verifying\u2026", "dim")
                     try:
                         WebDriverWait(driver, 20).until(
                             lambda d: (d.current_url or "").rstrip("/") != login_url.rstrip("/")
@@ -10882,10 +10884,10 @@ def explore_and_map(stories_payload, login, site_url, cb=None, should_stop=None,
                 try:
                     code_page = sign_in_code.after_password(driver, *((6,) if codes else (3, 1)))
                     if code_page:
-                        sign_in_code.pass_code(driver, codes, code_page, cb, should_stop)
+                        sign_in_code.pass_code(driver, codes, code_page, say, should_stop)
                 except sign_in_code.CodeProblem as e:
                     return False, str(e)
-                return _verify_logged_in(driver, login_url, cb)
+                return _verify_logged_in(driver, login_url, say)
 
             have_creds = True
             ok, reason = do_login()

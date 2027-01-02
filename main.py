@@ -2229,6 +2229,7 @@ class QAStudio:
                 and getattr(self, "_desktop_rail", None) is not None
                 and getattr(self, "_rail_scroll", None) is not None):
             self._rail_scroll.controls = nav_items
+            self._rail_links_col.controls = self._rail_links()
             # The kept rail still needs a fresh connection card: Connect renders
             # with preserve_rail=True, so the card used to stay on "Not connected"
             # after a successful connection.
@@ -2239,6 +2240,7 @@ class QAStudio:
         _prov = self.current_provider()
         brand_logo = self._organization_logo(48)
         self._rail_brand_logo = brand_logo
+        self._rail_links_col = ft.Column(self._rail_links(), spacing=0)
         return ft.Container(
             width=244, gradient=grad(T.RAIL_GLASS, diagonal=False),
             border=ft.Border.only(right=ft.BorderSide(1, T.RAIL_LINE)),
@@ -2293,51 +2295,7 @@ class QAStudio:
                     border=ft.Border.all(1, T.RAIL_LINE),
                     offset=ft.Offset(0, 0), animate_offset=140,
                     on_hover=self._rail_btn_hover(T.RAIL_BTN)),
-                # Settings entry — shown only to users permitted to open it.
-                (ft.Container(
-                    ft.Row([
-                        ft.Icon(ft.Icons.SETTINGS_OUTLINED, size=16,
-                                color=("#FFFFFF" if self.active == "settings" else T.RAIL_INK)),
-                        ft.Text(strings.t("settings"), size=12, weight=ft.FontWeight.BOLD,
-                                color=("#FFFFFF" if self.active == "settings" else T.RAIL_INK)),
-                        ft.Container(expand=True),
-                    ], spacing=9),
-                    on_click=lambda e: self.goto("settings"),
-                    tooltip=strings.t("main_settings_tip"),
-                    ink=True, padding=ft.Padding.symmetric(vertical=10, horizontal=12),
-                    margin=ft.Margin.only(left=10, right=10, bottom=4),
-                    border_radius=10,
-                    bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if self.active == "settings"
-                             else T.RAIL_BTN),
-                    border=ft.Border.all(1, T.RAIL_LINE),
-                    offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=(self._rail_btn_hover(T.RAIL_BTN)
-                              if self.active != "settings" else None))
-                 if self.can("nav.settings") else ft.Container(height=0)),
-                # Remote Runs — GitHub-executed runs live status/activity viewer
-                # (REMOTE_RUNS.md). Shown only when Supabase sign-in is actually
-                # configured (remote runs don't exist otherwise) and the user can
-                # start runs at all (same cap "Run remotely" itself is gated on).
-                (ft.Container(
-                    ft.Row([
-                        ft.Icon(ft.Icons.CLOUD_QUEUE_OUTLINED, size=16,
-                                color=("#FFFFFF" if self.active == "remote_runs" else T.RAIL_INK)),
-                        ft.Text(strings.t("remote_runs"), size=12, weight=ft.FontWeight.BOLD,
-                                color=("#FFFFFF" if self.active == "remote_runs" else T.RAIL_INK)),
-                        ft.Container(expand=True),
-                    ], spacing=9),
-                    on_click=lambda e: self.goto("remote_runs"),
-                    tooltip=strings.t("main_remote_tip"),
-                    ink=True, padding=ft.Padding.symmetric(vertical=10, horizontal=12),
-                    margin=ft.Margin.only(left=10, right=10, bottom=4),
-                    border_radius=10,
-                    bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if self.active == "remote_runs"
-                             else T.RAIL_BTN),
-                    border=ft.Border.all(1, T.RAIL_LINE),
-                    offset=ft.Offset(0, 0), animate_offset=140,
-                    on_hover=(self._rail_btn_hover(T.RAIL_BTN)
-                              if self.active != "remote_runs" else None))
-                 if auth.configured() and self.can(auth.CAP_RUN) else ft.Container(height=0)),
+                self._rail_links_col,
                 # theme toggle (light default · dark secondary)
                 ft.Container(
                     ft.Row([
@@ -2361,6 +2319,36 @@ class QAStudio:
                 self._new_rail_conn_card(),
             ], spacing=0, expand=True),
         )
+
+    def _rail_links(self):
+        """Settings and Remote Runs, each shown only to users permitted to open
+        it. Drawn again on every navigation: the kept rail used to leave one
+        marked as open after the user had moved on."""
+        def link(screen, icon, label, tip):
+            on = self.active == screen
+            ink = "#FFFFFF" if on else T.RAIL_INK
+            return ft.Container(
+                ft.Row([ft.Icon(icon, size=16, color=ink),
+                        ft.Text(label, size=12, weight=ft.FontWeight.BOLD, color=ink),
+                        ft.Container(expand=True)], spacing=9),
+                on_click=lambda e: self.goto(screen), tooltip=tip,
+                ink=True, padding=ft.Padding.symmetric(vertical=10, horizontal=12),
+                margin=ft.Margin.only(left=10, right=10, bottom=4), border_radius=10,
+                bgcolor=(ft.Colors.with_opacity(0.16, T.VIOLET) if on else T.RAIL_BTN),
+                border=ft.Border.all(1, T.RAIL_LINE),
+                offset=ft.Offset(0, 0), animate_offset=140,
+                on_hover=(None if on else self._rail_btn_hover(T.RAIL_BTN)))
+
+        links = []
+        if self.can("nav.settings"):
+            links.append(link("settings", ft.Icons.SETTINGS_OUTLINED, strings.t("settings"),
+                              strings.t("main_settings_tip")))
+        # Remote runs (REMOTE_RUNS.md) don't exist without Supabase sign-in, and
+        # need the same cap as "Run remotely" itself.
+        if auth.configured() and self.can(auth.CAP_RUN):
+            links.append(link("remote_runs", ft.Icons.CLOUD_QUEUE_OUTLINED, strings.t("remote_runs"),
+                              strings.t("main_remote_tip")))
+        return links
 
     def _rail_conn_row(self):
         """Inside of the desktop rail's connection card (logo, name, status)."""
@@ -7548,7 +7536,7 @@ class QAStudio:
         # the string every backend adapter already accepts.
         self.plan_id = int(_v) if _v.lstrip("-").isdigit() else _v
         for p in self._plans:
-            if p["id"] == self.plan_id:
+            if str(p["id"]) == str(self.plan_id):     # Jira: text, here a number
                 self.plan_name = p["name"]
         # Load this plan's stories right now and patch the picker in place, so the
         # dropdown fills immediately on selection (it used to wait for an unrelated
@@ -9868,11 +9856,13 @@ class QAStudio:
         pill_txt = ft.Text("\u2713", size=11, weight=ft.FontWeight.BOLD, color=T.GREEN)
         pill = ft.Container(pill_txt, width=22, height=18, border_radius=6,
                             alignment=ft.Alignment.CENTER, bgcolor=T.CARD)
-        is_ar = bool(title) and ("\u0600" <= title[0] <= "\u06ff")
+        # An Arabic title reads from the right in an English app too.
+        is_ar = log_view.is_arabic(title)
         row = ft.Container(
             ft.Row([chev,
                     ft.Text(title, size=12, weight=ft.FontWeight.BOLD, color=T.STORY,
                             font_family=(T.F_AR if is_ar else None), expand=True,
+                            rtl=is_ar, text_align=(ft.TextAlign.RIGHT if is_ar else None),
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     pill], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.only(left=2, right=4, top=5, bottom=5),
@@ -9978,13 +9968,17 @@ class QAStudio:
             meta_part, body_part = stripped.split(_sep, 1)
         else:
             meta_part, body_part = None, stripped
+        if tone == "story":         # the row draws its own marker
+            body_part = body_part.lstrip("\u25b8 ")
         # RTL only when the BODY starts in Arabic (a raw story/test-case
         # title). Checking for ANY Arabic character anywhere used to flip
         # lines like "skipping duplicate: <Arabic title> (same as #103921)"
         # \u2014 English scaffolding with an embedded Arabic title \u2014 into full
         # right-aligned RTL too, which garbled the English prefix/suffix
         # around the title.
-        is_ar = bool(body_part) and ("\u0600" <= body_part[0] <= "\u06ff")
+        is_ar = log_view.is_arabic(body_part)
+        if not is_ar and strings.ui_is_rtl():   # keeps an English line's end at its end
+            body_part = "\u200e" + body_part
         weight = ft.FontWeight.BOLD if tone in ("story", "ok", "pause") else ft.FontWeight.W_500
         # A heartbeat line ("\u23f1 0:25") already carries its own leading glyph
         # (in its meta half, or \u2014 for older/unsplit lines \u2014 at the very start
@@ -10034,24 +10028,25 @@ class QAStudio:
         # between every log line in the actual app, confirmed live. Use the
         # "Copy entire log" toolbar button instead until a copy-friendly fix
         # is found that doesn't touch visible layout.
-        # RIGHT-aligning Arabic lines was reverted: in this narrow (384px)
-        # rail, it left the tone icon pinned at the far left and the text
-        # pushed to the far right, reading as a broken/disconnected line
-        # instead of one entry. run.py's _render_one_log never right-aligns
-        # Arabic text either (only swaps the font) — matching that exactly.
+        # An Arabic line is mirrored as a WHOLE row (rtl below): right-aligning
+        # only its text once left the tone icon at the far left, which read as
+        # a disconnected line instead of one entry.
         txt = ft.Text(body_part, size=12, color=color, weight=weight,
                       font_family=(T.F_AR if is_ar else
                                    (T.F_MONO if tone in ("dim", "info", "case") else None)),
-                      text_align=ft.TextAlign.LEFT,
+                      rtl=is_ar,
+                      text_align=ft.TextAlign.RIGHT if is_ar else ft.TextAlign.LEFT,
                       expand=True)
         row_children = [sym_wrap, ft.Container(width=6)]
         if meta_txt is not None:
             row_children += [meta_txt, ft.Container(width=6)]
         row_children.append(txt)
+        on_right = is_ar or strings.ui_is_rtl()     # the side the icon is on
         return ft.Container(
-            ft.Row(row_children, spacing=0,
+            ft.Row(row_children, spacing=0, rtl=is_ar,
                    vertical_alignment=ft.CrossAxisAlignment.START),
-            padding=ft.Padding.only(left=pad, top=1, bottom=1))
+            padding=ft.Padding.only(left=0 if on_right else pad, right=pad if on_right else 0,
+                                    top=1, bottom=1))
 
     def _auto_log_scroll_end(self, col):
         # ft.ListView had auto_scroll=True built in; the plain Column it was
@@ -10116,8 +10111,7 @@ class QAStudio:
             pass
 
     def _auto_refresh_progress(self):
-        """Update the toolbar's case counter IN PLACE (no row added, so the
-        Activity log keeps its height)."""
+        """Update the case counter under the toolbar in place; hidden between runs."""
         ctl = getattr(self, "_auto_case_ctr", None)
         if ctl is None:
             return

@@ -998,24 +998,24 @@ def screen(app):
         # Pinned toolbar: spinner + title + Copy/Clear, fixed at the very top of
         # the log rail (a sibling of the scrollable column, not inside it) so it
         # never scrolls away with the log — only the log content beneath scrolls.
-        # Live case counter ("Inspecting 3 / 31") sits INSIDE this fixed-height
-        # toolbar row, so it never takes height from the log rail; main.py's
-        # _auto_refresh_progress updates it in place.
+        # Live case counter ("Inspecting 3 / 31") has its own line under the
+        # toolbar: inside it, the counter cut the "ACTIVITY" title off. main.py's
+        # _auto_refresh_progress updates it in place and hides it after the run.
         _prog = getattr(app, "_auto_progress_text", "") if app._auto_running else ""
         # The counter is a bold chip ("Inspecting 3 / 31") so it reads as status.
         app._auto_case_txt = ft.Text(_prog, size=11, weight=ft.FontWeight.W_800,
-                                     color=T.VIOLET_INK, no_wrap=True)
+                                     color=T.VIOLET_INK, no_wrap=True,
+                                     overflow=ft.TextOverflow.ELLIPSIS)
         app._auto_case_ctr = ft.Container(
-            app._auto_case_txt, visible=bool(_prog), bgcolor=T.VIOLET_SOFT,
-            border=ft.Border.all(1, T.VIOLET), border_radius=999,
-            padding=ft.Padding.symmetric(horizontal=9, vertical=3))
+            ft.Row([ft.Container(app._auto_case_txt, bgcolor=T.VIOLET_SOFT,
+                                 border=ft.Border.all(1, T.VIOLET), border_radius=999,
+                                 padding=ft.Padding.symmetric(horizontal=9, vertical=3))]),
+            visible=bool(_prog), margin=ft.Margin.only(bottom=10))
         log_toolbar = ft.Container(
             ft.Row([app._auto_spinner_ctr,
-                    # no_wrap: with the case counter showing, a narrow rail
-                    # used to break the label into "ACTIVI / TY".
                     ft.Text(strings.t("auto_activity"), size=11, weight=ft.FontWeight.BOLD,
-                           color=T.INK_3, expand=True, no_wrap=True, max_lines=1),
-                    app._auto_case_ctr,
+                           color=T.INK_3, expand=True, no_wrap=True, max_lines=1,
+                           overflow=ft.TextOverflow.ELLIPSIS),
                     app._auto_log_filter_ctr,
                     _log_tool_btn(ft.Icons.COPY_ALL_OUTLINED, strings.t("auto_copy_log"),
                                  app._copy_auto_log),
@@ -1072,6 +1072,7 @@ def screen(app):
             ft.Container(app._auto_counts_header(), height=76),
             ft.Container(height=12),
             ft.Container(log_toolbar, height=50),
+            app._auto_case_ctr,
             app._auto_result_ctr,
             app._auto_failed_ctr,
             # NOT wrapped in its own ft.SelectionArea — shell() already wraps
