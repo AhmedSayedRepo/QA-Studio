@@ -62,8 +62,8 @@ class CypressParityTests(unittest.TestCase):
         body = h[h.index("Cypress.Commands.add('openAppHome'"):]
         body = body[:body.index("\n});\n")]
         self.assertIn("cy.visit(", body)
-        self.assertIn("input[type=password]", body)
-        self.assertIn("cy.performLogin()", body)
+        self.assertIn("whenLoginForm(() => { cy.performLogin(); })", body)
+        self.assertIn("input[type=password]", h[h.index("const whenLoginForm"):h.index("Cypress.Commands.add('openAppHome'")])
 
     def test_app_cases_start_with_open_app_home(self):
         case = {"title": "Add", "bucket": 3, "intents": []}
