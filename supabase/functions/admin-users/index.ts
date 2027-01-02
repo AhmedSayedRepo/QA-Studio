@@ -274,6 +274,45 @@ Deno.serve(async (req) => {
         return json({ ok: true, id: created.user.id, invited: inviteEmail, role, org_id: org, name: fullName, temp_password: tempPw });
       }
 
+      // -- DELETE an account for good ------------------------------------------
+      // Its own key, not "user_id" + a flag: an older deployment that doesn't
+      // know it answers with an error instead of treating it as an update.
+      if (body.delete_user_id !== undefined) {
+        const delId = (body.delete_user_id || "").toString();
+        if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(delId)) return json({ error: "Invalid user id." }, 400);
+        // Nobody deletes themselves, so a SuperAdmin always remains.
+        if (delId.toLowerCase() === who.user.id.toLowerCase()) return json({ error: "You can't delete your own account." }, 403);
+        const { data: del, error: delErr } = await admin.auth.admin.getUserById(delId);
+        if (delErr || !del || !del.user) return json({ error: "User not found." }, 404);
+        if (!inScope(del.user)) return json({ error: "That user isn't in your organization." }, 403);
+        // The account existed before this org added it: not the manager's to destroy.
+        if (callerIsManager && del.user.app_metadata?.joined_via === "add_existing") {
+          return json({ error: "Only a SuperAdmin can delete this account. You can revoke its access." }, 403);
+        }
+        // Also proves the delete_user migration is there; without it the delete
+        // would erase the organization's AI usage history. Stop if it fails.
+        const { error: prepErr } = await admin.rpc("admin_prepare_user_delete", { p_user_id: delId });
+        if (prepErr) return json({ error: prepErr.message }, 500);
+        const { error: rmErr } = await admin.auth.admin.deleteUser(delId);
+        if (rmErr) return json({ error: rmErr.message }, 500);
+        // The account is gone: nothing below may report the delete as failed.
+        try {
+          await admin.storage.from("qa-studio-images").remove(["jpg", "png", "webp"].map((x) => `avatars/${delId}.${x}`));
+        } catch (_) { /* an orphaned picture is harmless */ }
+        const meta = del.user.user_metadata || {};
+        try {
+          // No target id: the audit row can't reference an account that no longer exists.
+          const { error: auditErr } = await admin.rpc("record_admin_audit", {
+            p_org_id: orgOf(del.user) || null, p_actor_id: who.user.id, p_target_user_id: null,
+            p_action: "user.deleted", p_entity_type: "user", p_entity_id: delId,
+            p_before: { email: del.user.email || "", name: meta.name || meta.full_name || "", role: roleOf(del.user), org_id: orgOf(del.user) },
+            p_after: {}, p_details: { target_email: del.user.email || "" },
+          });
+          if (auditErr) console.error("user.deleted audit failed:", auditErr.message);
+        } catch (e) { console.error("user.deleted audit failed:", String(e)); }
+        return json({ ok: true, deleted: delId });
+      }
+
       // -- UPDATE an existing user (role / caps / org) ------------------------
       const userId = (body.user_id || "").toString();
       if (!userId) return json({ error: "Provide user_id or invite_email." }, 400);

@@ -10826,6 +10826,90 @@ for _language, _values in _AUDIT_READABILITY_I18N.items():
     _STRINGS[_language].update(_values)
 
 
+# Users screen: delete an account for good.
+_DELETE_USER_I18N = {
+    "en": {
+        "users_delete_title": "Delete this user?",
+        "users_delete_msg": "{email} will no longer be able to sign in, and their saved keys, memberships and picture are removed. Their past AI usage and audit events stay in the reports under their email. This can’t be undone. To keep the account, use Revoke access instead.",
+        "users_delete_yes": "Delete user",
+        "users_deleted": "User deleted.",
+        "users_delete_not_ready": "The server isn’t ready to delete users yet. Nothing was changed.",
+        "users_tip_delete_self": "You can’t delete your own account",
+        "users_tip_delete_super": "Only a Super Admin can delete a Super Admin",
+        "audit_action_user_deleted": "User deleted",
+        "upd_note_delete_user": "On the Users screen you can now delete a user for good, not only revoke their access.",
+    },
+    "ar": {
+        "users_delete_title": "حذف هذا المستخدم؟",
+        "users_delete_msg": "لن يتمكن {email} من تسجيل الدخول مرة أخرى، وستُحذف مفاتيحه المحفوظة وعضوياته وصورته. يبقى استخدامه السابق للذكاء الاصطناعي وأحداث التدقيق في التقارير باسم بريده. لا يمكن التراجع عن هذا. للاحتفاظ بالحساب استخدم «إلغاء الوصول».",
+        "users_delete_yes": "حذف المستخدم",
+        "users_deleted": "تم حذف المستخدم.",
+        "users_delete_not_ready": "الخادم غير جاهز لحذف المستخدمين بعد. لم يتغيّر شيء.",
+        "users_tip_delete_self": "لا يمكنك حذف حسابك",
+        "users_tip_delete_super": "لا يحذف المدير العام إلا مدير عام",
+        "audit_action_user_deleted": "تم حذف مستخدم",
+        "upd_note_delete_user": "يمكنك الآن من شاشة المستخدمين حذف المستخدم نهائيًا، وليس إلغاء وصوله فقط.",
+    },
+    "fr": {
+        "users_delete_title": "Supprimer cet utilisateur ?",
+        "users_delete_msg": "{email} ne pourra plus se connecter ; ses clés enregistrées, ses appartenances et sa photo sont supprimées. Son utilisation passée de l’IA et ses événements d’audit restent dans les rapports sous son e-mail. Cette action est irréversible. Pour garder le compte, utilisez plutôt Révoquer l’accès.",
+        "users_delete_yes": "Supprimer l’utilisateur",
+        "users_deleted": "Utilisateur supprimé.",
+        "users_delete_not_ready": "Le serveur n’est pas encore prêt à supprimer des utilisateurs. Rien n’a été modifié.",
+        "users_tip_delete_self": "Vous ne pouvez pas supprimer votre propre compte",
+        "users_tip_delete_super": "Seul un super administrateur peut supprimer un super administrateur",
+        "audit_action_user_deleted": "Utilisateur supprimé",
+        "upd_note_delete_user": "Sur l’écran Utilisateurs, vous pouvez maintenant supprimer définitivement un utilisateur, et pas seulement révoquer son accès.",
+    },
+    "tr": {
+        "users_delete_title": "Bu kullanıcı silinsin mi?",
+        "users_delete_msg": "{email} artık oturum açamaz; kayıtlı anahtarları, üyelikleri ve fotoğrafı silinir. Geçmiş yapay zekâ kullanımı ve denetim olayları e-postasıyla raporlarda kalır. Bu işlem geri alınamaz. Hesabı korumak için Erişimi iptal et’i kullanın.",
+        "users_delete_yes": "Kullanıcıyı sil",
+        "users_deleted": "Kullanıcı silindi.",
+        "users_delete_not_ready": "Sunucu henüz kullanıcı silmeye hazır değil. Hiçbir şey değişmedi.",
+        "users_tip_delete_self": "Kendi hesabınızı silemezsiniz",
+        "users_tip_delete_super": "Bir Süper Yöneticiyi yalnızca Süper Yönetici silebilir",
+        "audit_action_user_deleted": "Kullanıcı silindi",
+        "upd_note_delete_user": "Kullanıcılar ekranında artık yalnızca erişimi iptal etmekle kalmaz, kullanıcıyı kalıcı olarak silebilirsiniz.",
+    },
+    "es": {
+        "users_delete_title": "¿Eliminar este usuario?",
+        "users_delete_msg": "{email} ya no podrá iniciar sesión, y se eliminan sus claves guardadas, membresías y foto. Su uso anterior de IA y sus eventos de auditoría siguen en los informes con su correo. Esta acción no se puede deshacer. Para conservar la cuenta, usa Revocar acceso.",
+        "users_delete_yes": "Eliminar usuario",
+        "users_deleted": "Usuario eliminado.",
+        "users_delete_not_ready": "El servidor aún no está listo para eliminar usuarios. No se cambió nada.",
+        "users_tip_delete_self": "No puedes eliminar tu propia cuenta",
+        "users_tip_delete_super": "Solo un superadministrador puede eliminar a otro",
+        "audit_action_user_deleted": "Usuario eliminado",
+        "upd_note_delete_user": "En la pantalla Usuarios ahora puedes eliminar a un usuario definitivamente, no solo revocar su acceso.",
+    },
+    "de": {
+        "users_delete_title": "Diesen Benutzer löschen?",
+        "users_delete_msg": "{email} kann sich nicht mehr anmelden; gespeicherte Schlüssel, Mitgliedschaften und Bild werden entfernt. Die bisherige KI-Nutzung und Audit-Ereignisse bleiben mit der E-Mail-Adresse in den Berichten. Das kann nicht rückgängig gemacht werden. Um das Konto zu behalten, verwenden Sie „Zugriff widerrufen“.",
+        "users_delete_yes": "Benutzer löschen",
+        "users_deleted": "Benutzer gelöscht.",
+        "users_delete_not_ready": "Der Server kann noch keine Benutzer löschen. Es wurde nichts geändert.",
+        "users_tip_delete_self": "Sie können Ihr eigenes Konto nicht löschen",
+        "users_tip_delete_super": "Nur ein Super-Admin kann einen Super-Admin löschen",
+        "audit_action_user_deleted": "Benutzer gelöscht",
+        "upd_note_delete_user": "Auf der Seite „Benutzer“ können Sie einen Benutzer jetzt endgültig löschen, statt nur den Zugriff zu widerrufen.",
+    },
+    "nl": {
+        "users_delete_title": "Deze gebruiker verwijderen?",
+        "users_delete_msg": "{email} kan niet meer inloggen; opgeslagen sleutels, lidmaatschappen en foto worden verwijderd. Eerder AI-gebruik en auditgebeurtenissen blijven onder het e-mailadres in de rapporten staan. Dit kan niet ongedaan worden gemaakt. Gebruik Toegang intrekken om het account te behouden.",
+        "users_delete_yes": "Gebruiker verwijderen",
+        "users_deleted": "Gebruiker verwijderd.",
+        "users_delete_not_ready": "De server kan nog geen gebruikers verwijderen. Er is niets gewijzigd.",
+        "users_tip_delete_self": "Je kunt je eigen account niet verwijderen",
+        "users_tip_delete_super": "Alleen een superbeheerder kan een superbeheerder verwijderen",
+        "audit_action_user_deleted": "Gebruiker verwijderd",
+        "upd_note_delete_user": "Op het scherm Gebruikers kun je een gebruiker nu definitief verwijderen, niet alleen de toegang intrekken.",
+    },
+}
+for _language, _values in _DELETE_USER_I18N.items():
+    _STRINGS[_language].update(_values)
+
+
 # Login and forced-password-reset labels. These older controls pre-date the
 # interface-language picker, so completing them here ensures every visible
 # login state follows the selected language rather than falling back to English.

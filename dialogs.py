@@ -135,6 +135,29 @@ def close_dialog(app):
         dlg.open = False
         app.page.update()
 
+
+def confirm_modal(app, title, message, on_yes, yes_label, danger=True,
+                  icon=ft.Icons.HELP_OUTLINE):
+    """The confirm as a dialog that stays until answered. For steps that can't be
+    undone: the snackbar of confirm() shows no title and no Cancel."""
+    _yes_btn = danger_btn if danger else green_btn
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Row([ft.Icon(icon, size=20, color=(T.RED if danger else T.VIOLET)),
+                      ft.Text(title, size=16, weight=ft.FontWeight.W_800,
+                              color=T.INK)], spacing=9),
+        content=ft.Container(width=380, content=ft.Text(
+            message, size=13, color=T.INK_2, weight=ft.FontWeight.W_500)),
+        actions=[
+            ghost_btn(strings.t("dlg_cancel"), on_click=lambda e: app._close_dialog()),
+            _yes_btn(yes_label, on_click=lambda e: (app._close_dialog(),
+                                                    on_yes())),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+        shape=ft.RoundedRectangleBorder(radius=T.R_LG))
+    app._show_dialog(dlg)
+
+
 def confirm(app, title, message, on_yes, yes_label=None, danger=True,
              icon=ft.Icons.HELP_OUTLINE):
     """Lightweight confirm via a floating snackbar with an action button. Shows
@@ -179,19 +202,4 @@ def confirm(app, title, message, on_yes, yes_label=None, danger=True,
         app.page.update()
     except Exception:
         # If the action snackbar isn't supported, fall back to the modal dialog.
-        _yes_btn = danger_btn if danger else green_btn
-        dlg = ft.AlertDialog(
-            modal=True,
-            title=ft.Row([ft.Icon(icon, size=20, color=(T.RED if danger else T.VIOLET)),
-                          ft.Text(title, size=16, weight=ft.FontWeight.W_800,
-                                  color=T.INK)], spacing=9),
-            content=ft.Container(width=380, content=ft.Text(
-                message, size=13, color=T.INK_2, weight=ft.FontWeight.W_500)),
-            actions=[
-                ghost_btn(strings.t("dlg_cancel"), on_click=lambda e: app._close_dialog()),
-                _yes_btn(yes_label, on_click=lambda e: (app._close_dialog(),
-                                                        on_yes())),
-            ],
-            actions_alignment=ft.MainAxisAlignment.END,
-            shape=ft.RoundedRectangleBorder(radius=T.R_LG))
-        app._show_dialog(dlg)
+        confirm_modal(app, title, message, on_yes, yes_label, danger, icon)
