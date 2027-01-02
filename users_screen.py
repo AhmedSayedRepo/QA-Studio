@@ -21,8 +21,8 @@ import strings
 from ui import hover_field
 
 
-def export_users_xlsx(users, path):
-    """The users of the list as an Excel file."""
+def export_users_xlsx(users, path, org_names=None):
+    """The users of the list as an Excel file. org_names: {id: name}."""
     import excel_style as X
     import email_style as S
     fields = ("email", "name", "org_id", "role", "status", "confirmed")
@@ -31,7 +31,7 @@ def export_users_xlsx(users, path):
         ("Email", "text", (26, 44)), ("Name", "text", (20, 36)), ("Organization", "text", (18, 42)), ("Role", "center", (12, 18)),
         ("Status", "center", (14, 20)), ("Confirmed", "center", (14, 16)), ("Last sign-in (UTC)", "center", (22, 24)),
         ("Access expires (UTC)", "center", (24, 26)), ("Created (UTC)", "center", (20, 24))],
-        [[u.get(k, "") for k in fields] + [X.utc(u[k]) if u.get(k) else "" for k in times] for u in users],
+        [[(org_names or {}).get(str(u.get(k)), u.get(k, "")) if k == "org_id" else u.get(k, "") for k in fields] + [X.utc(u[k]) if u.get(k) else "" for k in times] for u in users],
         chips={5: lambda v: {"active": (S.GREEN, S.GREEN_SOFT), "suspended": (S.RED, S.RED_SOFT)}.get(v)})
 
 
@@ -779,7 +779,7 @@ def screen(app):
             try:
                 out_dir = os.path.join(platform_caps.export_base_dir(), "QA Studio", "User Exports")
                 os.makedirs(out_dir, exist_ok=True)
-                path = export_users_xlsx(rows, os.path.join(out_dir, f"Users_{datetime.now():%Y%m%d-%H%M%S}.xlsx"))
+                path = export_users_xlsx(rows, os.path.join(out_dir, f"Users_{datetime.now():%Y%m%d-%H%M%S}.xlsx"), dict(_org_name))
                 app.ui_safe(lambda: app._toast(f"User export saved: {path}"))
                 if not platform_caps.is_mobile():
                     platform_caps.open_folder(out_dir)

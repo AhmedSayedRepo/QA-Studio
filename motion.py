@@ -265,12 +265,12 @@ def hover_lift(card, expand=False, rise=0.05):
 
         def _hover(e, _c=card):
             on = e.data in (True, "true", "True")
-            _c.offset = ft.Offset(0, -rise if on else 0)
-            _c.border = ft.Border.all(line, ft.Colors.with_opacity(0.5, T.VIOLET)) if on else rest_border
-            _c.shadow = (ft.BoxShadow(blur_radius=22, blur_style=ft.BlurStyle.OUTER,
-                                      color=ft.Colors.with_opacity(0.24, T.VIOLET_INK))
-                         if on else rest_shadow)
             try:
+                _c.offset = ft.Offset(0, -rise if on else 0)
+                _c.border = ft.Border.all(line, ft.Colors.with_opacity(0.5, T.VIOLET)) if on else rest_border
+                _c.shadow = (ft.BoxShadow(blur_radius=22, blur_style=ft.BlurStyle.OUTER,
+                                          color=ft.Colors.with_opacity(0.24, T.VIOLET_INK))
+                             if on else rest_shadow)
                 _c.update()
             except Exception:
                 pass

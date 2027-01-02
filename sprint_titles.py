@@ -1740,7 +1740,7 @@ def screen(app):
                 app._bg(_w)
 
             image_assets.choose_save_path(
-                app, strings.t("reg_save_dialog_title"), _default, ["docx"], _selected,
+                app, strings.t("reg_save_dialog_title", what=strings.t("nav_titles")), _default, ["docx"], _selected,
                 lambda: app._err(strings.t("file_picker_unavailable")))
 
         def _pick_logo(e=None):

@@ -36,14 +36,14 @@ def _side(color=S.LINE, style="thin"):
     return Side(style=style, color=color.lstrip("#"))
 
 
-def _align(ws, value, kind="text", wrap=False):
+def _align(ws, value, kind="text", wrap=False, indent=1):
     """Text starts on the side the sheet is read from, Arabic text always on the right;
     numbers end on the other side."""
     from openpyxl.styles import Alignment
     arabic, rtl = _arabic(value), bool(ws.sheet_view.rightToLeft)
     side = ("center" if kind == "center" else ("left" if rtl else "right") if kind == "number"
             else "right" if arabic or rtl else "left")
-    return Alignment(horizontal=side, vertical="center", wrap_text=wrap, indent=0 if kind == "center" else 1,
+    return Alignment(horizontal=side, vertical="center", wrap_text=wrap, indent=0 if kind == "center" else indent,
                      readingOrder=2 if arabic else 1)
 
 
@@ -69,7 +69,8 @@ def header(ws, row, kinds):
     for c, kind in enumerate(kinds, 1):
         cell = ws.cell(row, c)
         cell.font, cell.fill = _font("#FFFFFF", bold=True), _fill(S.BRAND_INK)
-        cell.alignment = _align(ws, cell.value, kind, wrap=True)
+        # The filter's arrow sits on the side where a number's heading ends.
+        cell.alignment = _align(ws, cell.value, kind, wrap=True, indent=3 if kind == "number" else 1)
     ws.row_dimensions[row].height = 26
 
 
@@ -136,7 +137,7 @@ def finish(ws, header_row, last_row, limits):
     for c, (low, high) in enumerate(limits, 1):
         # Above the table only the labels count: a long value runs over the empty cells beside it.
         cells = [ws.cell(r, c) for r in range(1 if c == 1 else header_row, ws.max_row + 1)]
-        longest = max((len(str(x.value)) + (3 if x.row == header_row else 0) for x in cells
+        longest = max((len(str(x.value)) + (2 + max(1, int(x.alignment.indent)) if x.row == header_row else 0) for x in cells
                        if x.value is not None and (x.row < header_row or x.alignment.wrap_text or x.alignment.horizontal == "center"
                                                    or isinstance(x.value, (int, float)))), default=0)
         widths.append(min(high, max(low, longest * 1.1 + 3)))

@@ -514,6 +514,9 @@ def _calc_report(app, on_update=None):
             else:
                 res = backend_setup.fetch_task_stats(app, assignee=user,
                                                      start_date=start, end_date=end)
+            if it and not backend_setup.is_azure(app.creds):
+                # Jira's path of a sprint is a number: say its name.
+                res["iteration"] = next((s["name"] for s in app._tm_iterations if s.get("path") == it), it)
             res["assignee_name"] = _tm_display_name(app, res.get("assignee", ""))
             err = None
         except Exception as ex:
@@ -716,6 +719,7 @@ def _tm_export_xlsx(app, res):
     r = 1
     for k, v in (("Project", app.project), ("Sprint", res.get("iteration", "")),
                  ("Assigned to", res.get("assignee_name") or res.get("assignee", "")),
+                 ("Tasks", res.get("count", len(res.get("tasks", [])))),
                  ("Generated", _dt.now().strftime("%Y-%m-%d %H:%M"))):
         ws.cell(r, 1, k)
         ws.cell(r, 2, v)
@@ -741,7 +745,7 @@ def _tm_export_xlsx(app, res):
     ws.cell(r, 5, res.get("total_original_estimate", 0))
     ws.cell(r, 6, res.get("total_completed_work", 0))
     X.total(ws, r, kinds, formats)
-    X.finish(ws, head_row, r - 1, [(14, 20), (30, 60), (24, 46), (14, 24), (16, 24), (16, 24)])
+    X.finish(ws, head_row, r - 1, [(14, 20), (30, 60), (24, 46), (14, 24), (16, 28), (16, 26)])
     p = os.path.join(_tm_out_dir(), _tm_stamp(app, res) + ".xlsx")
     E.xlsx_literal_strings(wb)          # tracker titles must never become formulas
     wb.save(p)
@@ -768,7 +772,8 @@ def _tm_export_pdf(app, res):
              # Paragraph parses its text as markup (<img>, <a>, <font>): escape
              # the tracker values so a name cannot inject tags.
              Paragraph(R._ar(_xml_escape(f"{app.project} · {res.get('iteration', '')} · "
-                                         f"{res.get('assignee_name') or res.get('assignee', '')}")),
+                                         f"{res.get('assignee_name') or res.get('assignee', '')} · "
+                                         f"Tasks: {res.get('count', len(res.get('tasks', [])))}")),
                        styles["Normal"]),
              Spacer(1, 8 * mm)]
     data = [["ID", "Title", "Story", "State", "Est.", "Completed"]]
@@ -866,7 +871,7 @@ def _tm_export_row(app, res):
                 threading.Thread(target=work, daemon=True).start()
 
             image_assets.choose_save_path(
-                app, strings.t("reg_save_dialog_title"), _tm_stamp(app, res) + "." + fmt,
+                app, strings.t("reg_save_dialog_title", what=strings.t("nav_task_manager")), _tm_stamp(app, res) + "." + fmt,
                 [fmt], _selected,
                 lambda: _notify("err", strings.t("file_picker_unavailable")))
         return _do

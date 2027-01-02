@@ -69,8 +69,8 @@ class ExcelLook(unittest.TestCase):
 
     def test_sprint_plan_has_no_cases_column(self):
         ws = self.plan(mode="create")
-        self.assertEqual([c.value for c in ws[9]], ["Feature", "Story ID", "Title", "State", "Priority", "Est. hours", "Assignee"])
-        self.assertEqual((ws["F9"].alignment.horizontal, ws["G9"].alignment.horizontal, ws["F11"].number_format), ("right", "left", "#,##0.0#"))
+        self.assertEqual([c.value for c in ws[7]], ["Feature", "Story ID", "Title", "State", "Priority", "Est. hours", "Assignee"])
+        self.assertEqual((ws["F7"].alignment.horizontal, ws["G7"].alignment.horizontal, ws["F9"].number_format), ("right", "left", "#,##0.0#"))
 
     def test_a_big_team_is_not_cut(self):
         names = ["Person Number %d" % n for n in range(40)]
@@ -81,9 +81,9 @@ class ExcelLook(unittest.TestCase):
 
     def test_workload(self):
         ws = self.workload([{"id": 5, "title": "Task", "parent_title": "", "state": "", "original_estimate": 4, "completed_work": 1.25}])
-        self.assertEqual((ws.title, ws.freeze_panes, ws.auto_filter.ref), ("Task Report", "A7", "A6:F7"))
-        self.assertEqual(ws["A7"].hyperlink.target, "https://dev.azure.com/demo/Shop/_workitems/edit/5")
-        self.assertEqual((ws["D8"].value, ws["F8"].value), ("TOTAL", 1.25))
+        self.assertEqual((ws.title, ws.freeze_panes, ws.auto_filter.ref), ("Task Report", "A8", "A7:F8"))
+        self.assertEqual(ws["A8"].hyperlink.target, "https://dev.azure.com/demo/Shop/_workitems/edit/5")
+        self.assertEqual((ws["D9"].value, ws["F9"].value), ("TOTAL", 1.25))
 
     def test_no_tasks_no_filter(self):
         self.assertIsNone(self.workload([]).auto_filter.ref)

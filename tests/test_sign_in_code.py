@@ -174,9 +174,12 @@ class RealBrowser(unittest.TestCase):
         opts = webdriver.ChromeOptions()
         for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage"):
             opts.add_argument(arg)
+        # For the whole class: explore() starts a second Chrome of its own.
+        home = real_home()
+        home.__enter__()
+        cls.addClassCleanup(home.__exit__, None, None, None)
         try:
-            with real_home():
-                cls.driver = webdriver.Chrome(options=opts)
+            cls.driver = webdriver.Chrome(options=opts)
         except Exception as exc:
             cls.srv.shutdown()
             raise unittest.SkipTest("Chrome can't start here: %s" % type(exc).__name__)
@@ -197,6 +200,14 @@ class RealBrowser(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OTP_SECRET": "", **{k: "" for k in C.ENV}}):
             return X.explore("%s/%s/app" % (self.base, way), {"url": "%s/%s/login" % (self.base, way), "user": "demo", "password": password,
                                                               "otp_secret": secret, **more}, limit=5)
+
+    @unittest.skipUnless("QA_REAL_HOME" in os.environ or "QA_REAL_USERPROFILE" in os.environ, "conftest.py is pytest's")
+    def test_the_apps_own_browser_gets_the_real_home_too(self):
+        with mock.patch.object(X, "explore", lambda *a, **k: dict(os.environ)):
+            seen = self.explore("page")
+        for name in ("USERPROFILE", "HOME"):
+            if "QA_REAL_" + name in os.environ:
+                self.assertEqual(seen[name], os.environ["QA_REAL_" + name])
 
     def test_a_code_by_email(self):
         inbox = Mail.server(Mail.mail("Old", "Your sign-in code: 111111"))
