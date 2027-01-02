@@ -1032,19 +1032,10 @@ def file_bug(app, bug, screenshot=None):
 
 def fetch_task_stats(app, iteration_path=None, assignee=None,
                      start_date=None, end_date=None, project=None):
-    """Task Manager stats in engine's dict shape.
-
-    Azure calls engine directly — unchanged, and it is the only backend that
-    supplies PER-TASK rows (id/title/state/estimate/completed), which the Excel
-    and PDF exports iterate.
-
-    Other backends: the tracker interface's `fetch_task_stats` returns a
-    per-assignee ROLLUP (TaskStats), which genuinely cannot supply those rows.
-    Rather than fabricate them or silently export an empty table, this fills the
-    totals it can prove and flags `partial=True` + `unsupported_detail` so the
-    caller can say "per-task detail isn't available on this backend" instead of
-    showing a blank list as if there were no tasks.
-    """
+    """Task Manager's report in engine's dict shape: the tasks of one person in a
+    sprint or a range of days, and their totals. `tracker` is "jira" when the tasks
+    carry Jira's own details (see tracker.base.fetch_tasks), so the screen and the
+    files show those columns."""
     creds = getattr(app, "creds", {}) or {}
     project = project or getattr(app, "project", "") or ""
     if is_azure(creds):
@@ -1053,17 +1044,21 @@ def fetch_task_stats(app, iteration_path=None, assignee=None,
                                        assignee=assignee, start_date=start_date,
                                        end_date=end_date)
     backend = get_backend(app)
-    rows = backend.fetch_task_stats(_as_project(backend, project),
-                                    sprint_path=iteration_path or "",
-                                    assignee=assignee or "") or []
-    total = sum(int(getattr(r, "total", 0) or 0) for r in rows)
-    est = sum(float(getattr(r, "remaining_hours", 0.0) or 0.0) for r in rows)
-    done = sum(float(getattr(r, "completed_hours", 0.0) or 0.0) for r in rows)
-    return {"iteration": iteration_path or "", "date_range": "",
-            "assignee": assignee or "", "tasks": [], "count": total,
-            "total_original_estimate": est, "total_completed_work": done,
-            "partial": True,
-            "unsupported_detail": "Per-task detail isn't available on this backend."}
+    tasks = backend.fetch_tasks(_as_project(backend, project), sprint_path=iteration_path or "",
+                                assignee=assignee or "", start_date=start_date or "", end_date=end_date or "")
+    return with_task_totals({
+        "tracker": "azure" if reads_stories_from_azure(creds) else "jira",
+        "iteration": iteration_path or "", "date_range": "" if iteration_path else f"{start_date} – {end_date}",
+        "assignee": assignee or "", "tasks": tasks})
+
+
+def with_task_totals(res):
+    """`res` with its count and totals worked out from its tasks again."""
+    for key, field in (("total_original_estimate", "original_estimate"), ("total_completed_work", "completed_work"),
+                       ("total_remaining_work", "remaining_work")):
+        res[key] = round(sum(t.get(field) or 0 for t in res["tasks"]), 2)
+    res["count"] = len(res["tasks"])
+    return res
 
 
 def story_row_url(app, story_id, suite_id=None, plan_id=None):

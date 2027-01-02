@@ -253,9 +253,15 @@ class CompositeBackend(Backend):
     def attach_to_bug(self, project, ref, name, data):
         return self._src.attach_to_bug(project, ref, name, data)
 
-    def fetch_task_stats(self, project, sprint_path="", assignee=""):
-        return self._src.fetch_task_stats(project, sprint_path=sprint_path,
-                                          assignee=assignee)
+    def fetch_tasks(self, project, sprint_path="", assignee="", start_date="", end_date=""):
+        return self._src.fetch_tasks(project, sprint_path=sprint_path, assignee=assignee,
+                                     start_date=start_date, end_date=end_date)
+
+    def fetch_task(self, ref):
+        return self._src.fetch_task(ref)
+
+    def log_work(self, ref, hours, keep_remaining=False):
+        return self._src.log_work(ref, hours, keep_remaining)
 
     def sprint_report_data(self, project, sprint_path):
         # Sprint closure inputs are stories/bugs — SOURCE side, same reasoning.

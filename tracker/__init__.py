@@ -33,7 +33,7 @@ from .errors import (
     PermissionDenied, RateLimited, TrackerError, Unavailable,
 )
 from .models import (
-    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
+    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite,
     TestCase, User,
 )
 
@@ -218,7 +218,7 @@ __all__ = [
     "get_backend", "resolve_name", "register", "available_backends", "validate",
     "DEFAULT_BACKEND", "Backend", "Capability",
     "Ref", "User", "Project", "Sprint", "Story", "Step", "TestCase", "Suite",
-    "Plan", "TaskStats", "ReportData",
+    "Plan", "ReportData",
     "TrackerError", "NotConfigured", "AuthFailed", "PermissionDenied",
     "NotFound", "RateLimited", "Unavailable", "BackendUnsupported",
     "ConflictError",

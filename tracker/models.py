@@ -209,18 +209,6 @@ class Plan:
 
 
 @dataclass(frozen=True)
-class TaskStats:
-    """Task Manager rollup for one assignee."""
-
-    user: User
-    total: int = 0
-    completed: int = 0
-    in_progress: int = 0
-    remaining_hours: float = 0.0
-    completed_hours: float = 0.0
-
-
-@dataclass(frozen=True)
 class ReportData:
     """Sprint-closure inputs. Deliberately flat: the existing PDF/email builders
     consume primitives, so keeping this dumb means Phase 6 is mostly wiring."""
@@ -239,5 +227,5 @@ class ReportData:
 
 __all__ = [
     "Ref", "User", "Project", "Sprint", "Story", "Step",
-    "TestCase", "Suite", "Plan", "TaskStats", "ReportData",
+    "TestCase", "Suite", "Plan", "ReportData",
 ]

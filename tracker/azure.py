@@ -41,7 +41,7 @@ from .errors import (
 )
 from .http import TrackerSession
 from .models import (
-    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite, TaskStats,
+    Plan, Project, Ref, ReportData, Sprint, Step, Story, Suite,
     TestCase, User,
 )
 
@@ -440,23 +440,11 @@ class AzureBackend(Backend):
                           headers={"Content-Type": "application/octet-stream"}, once=True)
         self._relate(project, ref, {"rel": "AttachedFile", "url": made["url"]})
 
-    def fetch_task_stats(self, project, sprint_path="", assignee=""):
+    def fetch_tasks(self, project, sprint_path="", assignee="", start_date="", end_date=""):
         raw = self._call(self._e.fetch_user_task_stats, self._project_name(project),
-                         sprint_path or None, assignee or None) or {}
-        rows = raw.get("rows", raw) if isinstance(raw, dict) else raw
-        out = []
-        for row in rows or []:
-            if not isinstance(row, dict):
-                continue
-            out.append(TaskStats(
-                user=User(id=row.get("assignee") or "",
-                          display_name=row.get("assignee") or ""),
-                total=int(row.get("total") or 0),
-                completed=int(row.get("completed") or 0),
-                in_progress=int(row.get("in_progress") or 0),
-                remaining_hours=float(row.get("remaining") or 0.0),
-                completed_hours=float(row.get("completed_hours") or 0.0)))
-        return out
+                         iteration_path=sprint_path or None, assignee=assignee or None,
+                         start_date=start_date or None, end_date=end_date or None) or {}
+        return raw.get("tasks") or []
 
     def sprint_report_data(self, project, sprint_path):
         raw = self._call(self._e.sprint_report_data,
