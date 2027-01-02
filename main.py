@@ -2444,17 +2444,24 @@ class QAStudio:
         # Keep a direct reference so the asynchronous signed-image refresh can
         # replace just this content rather than rebuilding the entire header.
         self._header_avatar_holder = avatar
-        avatar_wrap = ft.Stack([
-            avatar,
-            ft.Container(width=13, height=13, border_radius=7, bgcolor="#22C55E",
-                         border=ft.Border.all(2, T.CARD), right=-1, bottom=-1),
-        ], width=avatar_size, height=avatar_size, clip_behavior=ft.ClipBehavior.NONE)
-        avatar_display = avatar_wrap
-        if not compact:
-            avatar_display = ft.Container(
-                avatar_wrap, on_click=self._open_profile_picture_editor, ink=True,
-                border_radius=23, padding=3,
+        pad = 3
+        avatar_box = avatar_size + 2 * pad
+        if compact:
+            avatar_ring = ft.Container(avatar, border_radius=avatar_box // 2, padding=pad, tooltip=name)
+        else:
+            avatar_ring = ft.Container(
+                avatar, on_click=self._open_profile_picture_editor, ink=True,
+                border_radius=avatar_box // 2, padding=pad,
                 tooltip=strings.t("avatar_tip_preview" if avatar_url else "profile_choose"))
+        # A Container with border_radius clips what is inside it, so the online
+        # dot lies over the ring, not in it: inside, its corner was cut off.
+        # Its edge is T.MENU because T.CARD is see-through.
+        avatar_display = ft.Stack([
+            avatar_ring,
+            ft.Container(width=13, height=13, border_radius=7, bgcolor="#22C55E",
+                         border=ft.Border.all(2, T.MENU), right=pad - 1, bottom=pad - 1,
+                         ignore_interactions=True),
+        ], width=avatar_box, height=avatar_box)
 
         role_pill = ft.Container(
             ft.Text(strings.t("role_" + str(role).lower()).upper(), size=8.5, weight=ft.FontWeight.W_800, color=role_col,
@@ -2497,7 +2504,7 @@ class QAStudio:
                                  on_click=self._sign_out),
             ]
             return ft.PopupMenuButton(
-                content=ft.Container(avatar_wrap, border_radius=20, padding=3, tooltip=name),
+                content=avatar_display,
                 items=menu_items, menu_position=ft.PopupMenuPosition.UNDER,
                 bgcolor=T.MENU, elevation=4, padding=0,
             )
