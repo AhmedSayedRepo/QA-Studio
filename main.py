@@ -598,6 +598,8 @@ class QAStudio:
             E.set_sender_refresher(self._ensure_org_email_fresh)
         except Exception:
             pass
+        # Today's model prices, so a new model gets its cost without an app update.
+        threading.Thread(target=E.refresh_prices, daemon=True).start()
 
     # Providers with a GENUINELY ongoing free tier — permanent + rate-limited (or
     # local), NOT expiring trial credits. Trial-credit providers (nvidia, minimax,

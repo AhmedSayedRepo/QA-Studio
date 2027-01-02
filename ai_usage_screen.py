@@ -94,7 +94,23 @@ def _load(app):
             app._usage_msg = ("err", res)
         if getattr(app, "active", None) == "ai_usage":
             app.ui_safe(lambda: _refresh_screen(app))
+        if ok:
+            _update_prices(app, res)
     threading.Thread(target=_work, daemon=True).start()
+
+
+def _update_prices(app, report):
+    """After the report is on screen: get newer prices, looking again after an
+    hour instead of a day while a used model has none, and redo the costs.
+    Runs on the loader's thread, so a slow network never delays the numbers."""
+    import ai_prices
+    if not E.refresh_prices(ai_prices.HOUR if report["unpriced_calls"] else ai_prices.DAY):
+        return
+    if app._usage_report is not report:
+        return      # another date range was loaded meanwhile, with these prices
+    app._usage_report = {**report, **E.usage_costs(report["rows"])}
+    if getattr(app, "active", None) == "ai_usage":
+        app.ui_safe(lambda: _refresh_screen(app))
 
 
 def _export(app, fmt):
@@ -246,23 +262,24 @@ def _filtered_rows_and_totals(app, report):
     # stable sort preserves the server's within-day ordering (provider/model).
     filtered = sorted(filtered, key=lambda r: r.get("date", ""), reverse=True)
     totals = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
-    unpriced = 0
+    unpriced, unpriced_models = 0, set()
     for r in filtered:
         totals["calls"] += r["calls"]
         totals["input_tokens"] += r["input_tokens"]
         totals["output_tokens"] += r["output_tokens"]
         if r["cost_usd"] is None:
             unpriced += r["calls"]
+            unpriced_models.add(r["model"])
         else:
             totals["cost_usd"] += r["cost_usd"]
     totals["cost_usd"] = round(totals["cost_usd"], 4)
     providers = sorted({r.get("provider", "") for r in rows if r.get("provider")})
-    return filtered, totals, unpriced, providers
+    return filtered, totals, unpriced, sorted(unpriced_models), providers
 
 
 def _report_body(app, is_org_scope):
     report = app._usage_report
-    rows, t, unpriced, providers = _filtered_rows_and_totals(app, report)
+    rows, t, unpriced, unpriced_models, providers = _filtered_rows_and_totals(app, report)
 
     def _set_provider(prov):
         def _do(e):
@@ -304,7 +321,7 @@ def _report_body(app, is_org_scope):
 
     unpriced_note = (ft.Container(
         ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=15, color=T.AMBER),
-                ft.Text(strings.t("usage_unpriced", n=unpriced), size=11.5, color=T.AMBER,
+                ft.Text(strings.t("usage_unpriced", n=unpriced, models=", ".join(unpriced_models)), size=11.5, color=T.AMBER,
                         weight=ft.FontWeight.W_600, expand=True)], spacing=8),
         bgcolor=T.AMBER_SOFT, border_radius=T.R,
         padding=ft.Padding.symmetric(vertical=8, horizontal=12))
@@ -415,6 +432,10 @@ def _report_body(app, is_org_scope):
                      color=(T.GREEN if status_ok else T.RED),
                      visible=bool(app._usage_email_status))
 
+    import ai_prices
+    _checked = ai_prices.last_checked()
+    prices_note = (ft.Text(strings.t("usage_prices_updated", date=_checked), size=11, color=T.INK_3)
+                   if _checked else ft.Container(height=0))
     truncated_note = (ft.Text(
         strings.t("usage_truncated"), size=11, color=T.AMBER,
         weight=ft.FontWeight.W_600)
@@ -424,6 +445,7 @@ def _report_body(app, is_org_scope):
         provider_filter,
         tiles,
         unpriced_note,
+        prices_note,
         truncated_note,
         ft.Container(height=2),
         table,

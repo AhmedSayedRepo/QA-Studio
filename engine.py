@@ -183,8 +183,10 @@ POWER_RANK = {
 # direct-API* USD rates. They deliberately exclude batch/flex/priority pricing,
 # prompt-cache discounts, regional Azure pricing, and tool charges because the
 # compact usage event does not record enough detail to price those correctly.
-# Update this table when a provider changes published pricing (last reviewed
-# 2026-08).
+# New models and changed prices arrive by themselves: ai_prices downloads the
+# published prices daily and price_for() prefers them. This table is the
+# fallback for a first start without a network, and the price of usage from
+# before the first download, so don't rewrite old rates here.
 PRICING = {
     "anthropic": {
         "claude-opus-4-8":            {"in": 5.0,   "out": 25.0},
@@ -202,6 +204,8 @@ PRICING = {
         # pricing page (reviewed 2026-11). Usage events do not retain cache,
         # processing-mode, or long-context metadata, so those variants cannot
         # be priced exactly. Dated ids (gpt-4o-2024-08-06) use their base rate.
+        "gpt-6.3-astra":  {"in": 8.0,  "out": 40.0},
+        "gpt-6.2-sol":    {"in": 2.0,  "out": 10.0},
         "gpt-6-astra":    {"in": 10.0, "out": 50.0},
         "gpt-6.1-sol":    {"in": 2.0,  "out": 10.0},
         "gpt-6.1-terra":  {"in": 1.0,  "out": 5.0},
@@ -279,6 +283,10 @@ PRICING = {
         "MiniMax-M2.5-highspeed":{"in": 0.6, "out": 2.4},
         "MiniMax-M2.7-highspeed":{"in": 0.6, "out": 2.4},
     },
+    # Retired models, no longer in the downloaded list; last published rates.
+    "groq":     {"llama-3.3-70b-versatile": {"in": 0.59, "out": 0.79},
+                 "qwen/qwen3.6-27b":        {"in": 0.6,  "out": 3.0}},
+    "cerebras": {"zai-glm-4.7":             {"in": 2.25, "out": 2.75}},
     "ollama": {},      # local — always free, handled in price_for()
     "openrouter": {},  # only explicit ':free' model ids are free below
 }
@@ -287,33 +295,43 @@ PRICING = {
 _DATED_MODEL_RE = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$")
 
 
-def price_for(provider, model):
+def price_for(provider, model, day=None):
     """$/1M-token rate for one provider+model, or None if we don't have a
     confident published price for it (never guessed from a similar model).
+    `day` (YYYY-MM-DD) asks for the price on that day, so a later price change
+    leaves the cost of older usage alone. Downloaded prices (ai_prices) win
+    over PRICING.
     The same model under another spelling still matches: any letter case, a
     dated snapshot id (gpt-4o-2024-08-06, claude-haiku-4-5-20251001) and an
     "openai/" style prefix on the provider's own model."""
+    import ai_prices
     provider = str(provider or "").strip().lower()
-    model = str(model or "").strip()
-    if provider == "ollama" or (provider == "openrouter" and model.lower().endswith(":free")):
+    name = str(model or "").strip().lower()
+    # NVIDIA's hosted endpoints are free (rate limited), with no token price.
+    if name and (provider in ("ollama", "nvidia")
+                 or (provider == "openrouter" and name.endswith(":free"))):
         return {"in": 0.0, "out": 0.0}
-    table = PRICING.get(provider) or {}
-    if model in table:
-        return table[model]
-    lower = {k.lower(): v for k, v in table.items()}
-    name = model.lower()
+    lower = {k.lower(): v for k, v in (PRICING.get(provider) or {}).items()}
     if provider in ("openai", "azure_openai") and name.startswith("openai/"):
         name = name[len("openai/"):]
     for cand in (name, _DATED_MODEL_RE.sub("", name)):
-        if cand in lower:
-            return lower[cand]
+        rate = ai_prices.lookup(provider, cand, day) or lower.get(cand)
+        if rate:
+            return rate
     return None
 
 
-def _call_cost(provider, model, input_tokens, output_tokens):
+def refresh_prices(max_age=None):
+    """Bring the model prices up to date (see ai_prices). Blocks on the network;
+    True when a price was added or changed."""
+    import ai_prices
+    return ai_prices.refresh(PRICING, ai_prices.DAY if max_age is None else max_age)
+
+
+def _call_cost(provider, model, input_tokens, output_tokens, day=None):
     """Approximate USD cost for one call from EXACT token counts, or None if
     price_for() has no rate for this model — never a guessed/estimated price."""
-    p = price_for(provider, model)
+    p = price_for(provider, model, day)
     if not p:
         return None
     try:
@@ -1422,7 +1440,9 @@ def ai_complete(prompt_text, images=None, max_tokens=4096, timeout=None,
             # docstring) instead of spawning a new thread per call, so this
             # call returns essentially immediately either way.
             try:
-                record_ai_usage(provider, cfg.get("model"), usage, usage_tag)
+                # Azure's config names a deployment, not a model.
+                record_ai_usage(provider, cfg.get("model") or cfg.get("deployment"),
+                                usage, usage_tag)
             except Exception:
                 pass
             return text
@@ -7273,13 +7293,14 @@ def usage_report_all_users(start_date=None, end_date=None):
                 "input_tokens","output_tokens","cost_usd"}, ...],  # grouped +
                                                                     # summed
       "totals": {"calls","input_tokens","output_tokens","cost_usd"},
-      "unpriced_calls": N,   # calls whose model has no rate in PRICING —
+      "unpriced_calls": N,   # calls whose model has no published rate —
                              # excluded from totals["cost_usd"], never guessed
+      "unpriced_models": [], # the names of those models
       "truncated": bool,     # the server-side row cap was hit (see ai-usage)
     }
     Token counts are EXACT (each row is built from what the provider itself
-    reported for that call — see _norm_usage). Cost is an ESTIMATE from the
-    local PRICING table, computed here (not server-side) so a price update
+    reported for that call — see _norm_usage). Cost is an ESTIMATE from
+    price_for(), computed here (not server-side) so a price update
     never needs redeploying the Edge Function.
     """
     import datetime as _dt
@@ -7323,8 +7344,6 @@ def usage_report_all_users(start_date=None, end_date=None):
                 b["last_time"] = time_str
 
     rows = []
-    totals = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
-    unpriced_calls = 0
     # key=... coerces the tag slot to "" for the sort only (buckets themselves
     # still key on the real None) — plain tuple sort would otherwise raise
     # comparing None against a str the moment two rows share every other
@@ -7332,7 +7351,6 @@ def usage_report_all_users(start_date=None, end_date=None):
     # row next to a freshly-tagged one on the same date/user/provider/model).
     for (date, user, provider, model, tag), b in sorted(
             buckets.items(), key=lambda kv: kv[0][:4] + (kv[0][4] or "",)):
-        cost = _call_cost(provider, model, b["input_tokens"], b["output_tokens"])
         # "date" stays a bare YYYY-MM-DD (used for sorting above and by any
         # machine consumer of the JSON export); "date_range" is the display
         # string every human-facing renderer (screen table, xlsx/docx/pdf,
@@ -7347,21 +7365,35 @@ def usage_report_all_users(start_date=None, end_date=None):
                      "provider": provider, "model": model,
                      "module": _usage_module_label(tag),
                      "calls": b["calls"], "input_tokens": b["input_tokens"],
-                     "output_tokens": b["output_tokens"], "cost_usd": cost})
-        totals["calls"] += b["calls"]
-        totals["input_tokens"] += b["input_tokens"]
-        totals["output_tokens"] += b["output_tokens"]
-        if cost is None:
-            unpriced_calls += b["calls"]
-        else:
-            totals["cost_usd"] += cost
-    totals["cost_usd"] = round(totals["cost_usd"], 4)
+                     "output_tokens": b["output_tokens"], "cost_usd": None})
 
     report = {"start": start_date, "end": end_date,
              "generated": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
-             "rows": rows, "totals": totals, "unpriced_calls": unpriced_calls,
-             "row_count_raw": len(raw_rows)}
+             "row_count_raw": len(raw_rows), **usage_costs(rows)}
     return True, report
+
+
+def usage_costs(rows):
+    """The cost side of a usage report: the rows, each with the price of its own
+    day, plus the totals and which models have no price. Separate from the
+    fetch so the screen can redo it once new prices arrive."""
+    rows = [{**r, "cost_usd": _call_cost(r["provider"], r["model"], r["input_tokens"],
+                                         r["output_tokens"], r["date"])} for r in rows]
+    unpriced = [r for r in rows if r["cost_usd"] is None]
+    return {"rows": rows,
+            "totals": {"calls": sum(r["calls"] for r in rows),
+                       "input_tokens": sum(r["input_tokens"] for r in rows),
+                       "output_tokens": sum(r["output_tokens"] for r in rows),
+                       "cost_usd": round(sum(r["cost_usd"] or 0 for r in rows), 4)},
+            "unpriced_calls": sum(r["calls"] for r in unpriced),
+            "unpriced_models": sorted({r["model"] for r in unpriced})}
+
+
+def _unpriced_note(report):
+    """The one English sentence of every usage export about missing prices."""
+    names = ", ".join(report.get("unpriced_models") or [])
+    return (f"{int(report['unpriced_calls'])} call(s) use a model with no published price"
+            f"{f' yet ({names})' if names else ''} and are excluded from the cost total above.")
 
 
 def _usage_out_dir():
@@ -7436,8 +7468,7 @@ def export_usage_xlsx(report):
     X.total(ws, r, kinds, formats)
     if report.get("unpriced_calls"):
         r += 2
-        ws.cell(r, 1, f"{report['unpriced_calls']} call(s) use a model with no "
-                       "published price and are excluded from the cost total above.")
+        ws.cell(r, 1, _unpriced_note(report))
         X.note(ws, ws.cell(r, 1))
     X.finish(ws, 1, last, [(14, 36), (22, 40), (12, 20), (16, 36), (16, 34), (10, 14), (16, 18), (16, 18), (14, 16)])
     p = os.path.join(_usage_out_dir(), _usage_stamp(report) + ".xlsx")
@@ -7489,8 +7520,7 @@ def export_usage_docx(report):
             for run in para.runs:
                 run.font.bold = True
     if report.get("unpriced_calls"):
-        doc.add_paragraph(f"{report['unpriced_calls']} call(s) use a model with no "
-                          "published price and are excluded from the cost total above.")
+        doc.add_paragraph(_unpriced_note(report))
     p = os.path.join(_usage_out_dir(), _usage_stamp(report) + ".docx")
     doc.save(p)
     return p
@@ -7531,8 +7561,7 @@ def export_usage_pdf(report):
     elems.append(tbl)
     if report.get("unpriced_calls"):
         elems.append(Spacer(1, 4 * mm))
-        elems.append(Paragraph(f"{report['unpriced_calls']} call(s) use a model with no "
-                               "published price and are excluded from the cost total above.",
+        elems.append(Paragraph(_html.escape(_unpriced_note(report)),
                                styles["Normal"]))
     doc.build(elems)
     return p
@@ -7558,12 +7587,12 @@ def build_ai_usage_email(report):
         listing = S.panel(f"<div style='font-size:13px;color:{S.INK3}'>No AI usage recorded in this range.</div>", "14px 16px")
     if report.get("unpriced_calls"):
         listing += (f"<div style='font-size:13px;color:#8A5A00;background:#FFF4DB;border:1px solid #F1D9A6;border-radius:10px;"
-                    f"padding:9px 12px;margin-top:10px'>{int(report['unpriced_calls'])} call(s) use a model with no published "
-                    f"price and are excluded from the cost total above.</div>")
+                    f"padding:9px 12px;margin-top:10px'>"
+                    f"{_html.escape(_unpriced_note(report))}</div>")
 
     footer = email_footer_html(
         note="token counts are exact (from each provider's own response); cost is an "
-             "estimate from a locally maintained price table")
+             "estimate from the providers' published prices, updated daily")
     return S.page(
         S.masthead("AI usage", _dt.date.today().strftime("%d %b %Y"), _logo_tag(40))
         + S.hero("AI usage", f"{S.esc(report.get('start') or 'earliest')} &rarr; {S.esc(report.get('end') or 'latest')}")

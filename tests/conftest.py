@@ -53,3 +53,14 @@ def _real_settings_untouched():
     shutil.rmtree(_TEST_HOME, ignore_errors=True)
     assert not changed, ("tests modified the real settings folder "
                          f"{_REAL_DATA_DIR}: {changed}")
+
+
+@pytest.fixture(autouse=True)
+def _no_price_download(monkeypatch):
+    """An app built in a test starts ai_prices' daily download in the
+    background; prices that arrive mid-run would change what tests see."""
+    import ai_prices
+
+    def offline(*_a, **_k):
+        raise OSError("no price download in tests")
+    monkeypatch.setattr(ai_prices, "_download", offline)

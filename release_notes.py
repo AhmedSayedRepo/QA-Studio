@@ -13,7 +13,7 @@ RELEASE_NOTE_KEYS = {'3.7.1': ('upd_note_tenants', 'upd_note_access', 'upd_note_
 # release-note text never has to guess a version number in advance.
 PENDING_RELEASE_NOTE_KEYS = ("upd_note_bug_drafts", "upd_note_claude_link", "upd_note_site_explore",
                              "upd_note_claude_phone", "upd_note_performance_page", "upd_note_sign_in_code",
-                             "upd_note_progress_look")
+                             "upd_note_progress_look", "upd_note_auto_prices")
 
 FALLBACK_RELEASE_NOTE_KEYS = ("upd_note_release_general",)
 
